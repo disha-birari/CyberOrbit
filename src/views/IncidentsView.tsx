@@ -20,9 +20,13 @@ import {
 
 interface IncidentsViewProps {
   onTriggerToast: (msg: string) => void;
+  onInspectEntity?: (target: string) => void;
 }
 
-export const IncidentsView: React.FC<IncidentsViewProps> = ({ onTriggerToast }) => {
+export const IncidentsView: React.FC<IncidentsViewProps> = ({
+  onTriggerToast,
+  onInspectEntity,
+}) => {
   const [selectedIncident, setSelectedIncident] = useState<CyberIncident | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -373,7 +377,19 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({ onTriggerToast }) 
 
                     {/* Source IP */}
                     <td className="py-3.5 px-3 font-mono-code font-semibold text-[#334d4a]">
-                      {inc.source_ip}
+                      {onInspectEntity ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectEntity(inc.source_ip);
+                          }}
+                          className="font-mono-code font-semibold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          {inc.source_ip}
+                        </button>
+                      ) : (
+                        inc.source_ip
+                      )}
                     </td>
 
                     {/* Target Asset */}
@@ -402,11 +418,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({ onTriggerToast }) 
                             );
                           }}
                           disabled={inc.status === 'ACKNOWLEDGED'}
-                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${
-                            inc.status === 'ACKNOWLEDGED'
-                              ? 'bg-[#d49b28]/20 text-[#d49b28]'
-                              : 'bg-[#d49b28] hover:bg-[#b8821a] text-white'
-                          }`}
+                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${inc.status === 'ACKNOWLEDGED'
+                            ? 'bg-[#d49b28]/20 text-[#d49b28]'
+                            : 'bg-[#d49b28] hover:bg-[#b8821a] text-white'
+                            }`}
                         >
                           Acknowledge
                         </button>
@@ -421,11 +436,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({ onTriggerToast }) 
                             );
                           }}
                           disabled={inc.status === 'RESOLVED'}
-                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${
-                            inc.status === 'RESOLVED'
-                              ? 'bg-[#2d9d78]/20 text-[#2d9d78]'
-                              : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white'
-                          }`}
+                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${inc.status === 'RESOLVED'
+                            ? 'bg-[#2d9d78]/20 text-[#2d9d78]'
+                            : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white'
+                            }`}
                         >
                           Resolve
                         </button>

@@ -5,6 +5,7 @@ import { Toast } from './components/Toast';
 import { RoleSwitcherModal } from './components/RoleSwitcherModal';
 import { LoginFormModal } from './components/LoginFormModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import { EntityDossierDrawer } from './components/EntityDossierDrawer';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
   NavigationTab,
@@ -48,6 +49,7 @@ function CyberOrbitApp() {
   const [activeTab, setActiveTab] = useState<NavigationTab>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [inspectedEntity, setInspectedEntity] = useState<string | null>(null);
 
   const {
     isLoginModalOpen,
@@ -620,14 +622,20 @@ function CyberOrbitApp() {
             onSendMessage={handleSendMessage}
             isCopilotLoading={isCopilotLoading}
             overallConnectionState={globalConnectionState}
+            onInspectEntity={setInspectedEntity}
           />
         )}
 
-        {activeTab === 'incidents' && <IncidentsView onTriggerToast={triggerToast} />}
+        {activeTab === 'incidents' && (
+          <IncidentsView
+            onTriggerToast={triggerToast}
+            onInspectEntity={setInspectedEntity}
+          />
+        )}
 
-        {activeTab === 'traffic' && <LiveTrafficView />}
+        {activeTab === 'traffic' && <LiveTrafficView onInspectEntity={setInspectedEntity} />}
 
-        {activeTab === 'threats' && <ThreatIntelView />}
+        {activeTab === 'threats' && <ThreatIntelView onInspectEntity={setInspectedEntity} />}
 
         {activeTab === 'alerts' && (
           <AlertsConsoleView
@@ -635,6 +643,7 @@ function CyberOrbitApp() {
             onReviewAnomaly={handleReviewAnomaly}
             onAnalyzePayload={handleAnalyzePayload}
             onTriggerToast={triggerToast}
+            onInspectEntity={setInspectedEntity}
           />
         )}
 
@@ -646,7 +655,9 @@ function CyberOrbitApp() {
           />
         )}
 
-        {activeTab === 'replay' && <AttackReplayView />}
+        {activeTab === 'replay' && (
+          <AttackReplayView onInspectEntity={setInspectedEntity} />
+        )}
 
         {activeTab === 'reports' && (
           <ReportsView
@@ -683,6 +694,13 @@ function CyberOrbitApp() {
           setOperator(op);
           triggerToast(`Operator switched to ${op.name}`);
         }}
+      />
+
+      {/* Cross-Entity IP / Host Dossier Drawer */}
+      <EntityDossierDrawer
+        target={inspectedEntity}
+        onClose={() => setInspectedEntity(null)}
+        onTriggerToast={triggerToast}
       />
 
       {/* Bottom Floating Toast */}

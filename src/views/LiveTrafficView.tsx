@@ -3,7 +3,11 @@ import { Activity, ShieldCheck, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useRealtimeNetworkEvents } from '../hooks/useRealtimeNetworkEvents';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 
-export const LiveTrafficView: React.FC = () => {
+interface LiveTrafficViewProps {
+  onInspectEntity?: (target: string) => void;
+}
+
+export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntity }) => {
   const [page, setPage] = useState(1);
   const [protocolFilter, setProtocolFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -168,7 +172,16 @@ export const LiveTrafficView: React.FC = () => {
                       {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                     </td>
                     <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">
-                      {ev.source_ip || 'N/A'}
+                      {ev.source_ip && onInspectEntity ? (
+                        <button
+                          onClick={() => onInspectEntity(ev.source_ip!)}
+                          className="font-mono-code font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          {ev.source_ip}
+                        </button>
+                      ) : (
+                        ev.source_ip || 'N/A'
+                      )}
                     </td>
                     <td className="py-3 px-3 font-mono-code text-[#253835]">
                       {ev.destination_ip || 'N/A'} {ev.destination_port ? `:${ev.destination_port}` : ''}

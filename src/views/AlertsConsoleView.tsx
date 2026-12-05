@@ -32,6 +32,7 @@ interface AlertsConsoleViewProps {
   onReviewAnomaly?: (id: string) => void;
   onAnalyzePayload?: (anomaly: AnomalyEvent) => void;
   onTriggerToast: (msg: string) => void;
+  onInspectEntity?: (target: string) => void;
   client?: SupabaseClientLike | null;
 }
 
@@ -39,6 +40,7 @@ const PAGE_SIZE = 20;
 
 export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   onTriggerToast,
+  onInspectEntity,
   client,
 }) => {
   const { profile, permissions, role } = useAuth();
@@ -157,8 +159,8 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
       item.status === 'UNREVIEWED'
         ? 'CONFIRMED'
         : item.status === 'CONFIRMED'
-        ? 'MITIGATED'
-        : 'UNREVIEWED';
+          ? 'MITIGATED'
+          : 'UNREVIEWED';
 
     const targetStatus = allowed.includes(preferredNext) ? preferredNext : allowed[0];
     const res = await handleTransition(item, targetStatus);
@@ -348,11 +350,10 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               <button
                 key={sev}
                 onClick={() => handleSeverityChange(sev)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-bold border-none cursor-pointer transition-all ${
-                  filterSeverity === sev
-                    ? 'bg-[#334d4a] text-white'
-                    : 'bg-[#f0f5f3] text-[#6c8582] hover:text-[#253835]'
-                }`}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold border-none cursor-pointer transition-all ${filterSeverity === sev
+                  ? 'bg-[#334d4a] text-white'
+                  : 'bg-[#f0f5f3] text-[#6c8582] hover:text-[#253835]'
+                  }`}
               >
                 {sev}
               </button>
@@ -481,15 +482,14 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                     item.status === 'UNREVIEWED'
                       ? 'Confirm'
                       : item.status === 'CONFIRMED'
-                      ? 'Mitigate'
-                      : 'Reopen';
+                        ? 'Mitigate'
+                        : 'Reopen';
 
                   return (
                     <tr
                       key={item.id}
-                      className={`border-b border-[#edf2f0] transition-colors ${
-                        isSelected ? 'bg-[#f0f5f3]' : 'hover:bg-[#f0f5f3]/60'
-                      }`}
+                      className={`border-b border-[#edf2f0] transition-colors ${isSelected ? 'bg-[#f0f5f3]' : 'hover:bg-[#f0f5f3]/60'
+                        }`}
                     >
                       <td className="py-3 px-3">
                         <button
@@ -521,7 +521,16 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                       </td>
                       <td className="py-3 px-3 font-mono-code text-[11px] text-[#334d4a]">
                         <div>
-                          {item.ip}
+                          {onInspectEntity ? (
+                            <button
+                              onClick={() => onInspectEntity(item.ip)}
+                              className="font-mono-code text-[11px] font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                            >
+                              {item.ip}
+                            </button>
+                          ) : (
+                            item.ip
+                          )}
                           {item.destIp ? ` → ${item.destIp}` : ''}
                         </div>
                         <small className="text-[#6c8582] text-[10px]">{item.asset}</small>
@@ -531,15 +540,14 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                       </td>
                       <td className="py-3 px-3">
                         <span
-                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full inline-block ${
-                            item.status === 'MITIGATED'
-                              ? 'bg-[#e8f5e9] text-[#2d9d78]'
-                              : item.status === 'CONFIRMED'
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full inline-block ${item.status === 'MITIGATED'
+                            ? 'bg-[#e8f5e9] text-[#2d9d78]'
+                            : item.status === 'CONFIRMED'
                               ? 'bg-[#fdf3e1] text-[#b8821a]'
                               : item.status === 'DISMISSED'
-                              ? 'bg-[#edf2f0] text-[#6c8582]'
-                              : 'bg-[#dce3e0] text-[#334d4a]'
-                          }`}
+                                ? 'bg-[#edf2f0] text-[#6c8582]'
+                                : 'bg-[#dce3e0] text-[#334d4a]'
+                            }`}
                         >
                           {item.status} · v{item.version ?? 1}
                         </span>

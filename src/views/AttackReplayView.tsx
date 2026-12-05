@@ -150,14 +150,14 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
     incState === 'offline' || alertState === 'offline'
       ? 'offline'
       : incState === 'error' || alertState === 'error'
-      ? 'error'
-      : incState === 'reconnecting' || alertState === 'reconnecting'
-      ? 'reconnecting'
-      : incState === 'loading' || alertState === 'loading'
-      ? 'loading'
-      : incState === 'stale' || alertState === 'stale'
-      ? 'stale'
-      : 'connected';
+        ? 'error'
+        : incState === 'reconnecting' || alertState === 'reconnecting'
+          ? 'reconnecting'
+          : incState === 'loading' || alertState === 'loading'
+            ? 'loading'
+            : incState === 'stale' || alertState === 'stale'
+              ? 'stale'
+              : 'connected';
   const combinedError = incError || alertError;
   const combinedStale = incStale || alertStale;
 
@@ -324,9 +324,8 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                 <button
                   key={spd}
                   onClick={() => setSpeed(spd)}
-                  className={`px-2.5 py-1 rounded-full border-none cursor-pointer ${
-                    speed === spd ? 'bg-white text-[#253835]' : 'bg-transparent text-white/75'
-                  }`}
+                  className={`px-2.5 py-1 rounded-full border-none cursor-pointer ${speed === spd ? 'bg-white text-[#253835]' : 'bg-transparent text-white/75'
+                    }`}
                 >
                   {spd}x
                 </button>
@@ -368,13 +367,12 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
             return (
               <div
                 key={stage}
-                className={`p-2.5 rounded-xl border text-[11px] transition-all ${
-                  reachedByPlayhead
-                    ? 'bg-white text-[#253835] border-[#d49b28] font-bold'
-                    : observedInWindow
+                className={`p-2.5 rounded-xl border text-[11px] transition-all ${reachedByPlayhead
+                  ? 'bg-white text-[#253835] border-[#d49b28] font-bold'
+                  : observedInWindow
                     ? 'bg-white/10 text-white/85 border-white/25'
                     : 'bg-white/5 text-white/40 border-white/10'
-                }`}
+                  }`}
               >
                 <div className="text-[9px] font-mono-code opacity-75">{meta.tacticId}</div>
                 <div className="truncate">{meta.label}</div>

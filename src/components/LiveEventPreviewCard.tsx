@@ -10,6 +10,7 @@ interface LiveEventPreviewCardProps {
   error: string | null;
   stale: boolean;
   onViewAll: () => void;
+  onInspectEntity?: (target: string) => void;
 }
 
 export const LiveEventPreviewCard: React.FC<LiveEventPreviewCardProps> = ({
@@ -19,6 +20,7 @@ export const LiveEventPreviewCard: React.FC<LiveEventPreviewCardProps> = ({
   error,
   stale,
   onViewAll,
+  onInspectEntity,
 }) => {
   const previewRows = events.slice(0, 6);
 
@@ -112,7 +114,16 @@ export const LiveEventPreviewCard: React.FC<LiveEventPreviewCardProps> = ({
                     })}
                   </td>
                   <td className="py-2.5 px-3 font-mono-code text-[#253835] whitespace-nowrap">
-                    <span className="font-bold text-[#334d4a]">{ev.source_ip || 'N/A'}</span>
+                    {ev.source_ip && onInspectEntity ? (
+                      <button
+                        onClick={() => onInspectEntity(ev.source_ip!)}
+                        className="font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer font-mono-code"
+                      >
+                        {ev.source_ip}
+                      </button>
+                    ) : (
+                      <span className="font-bold text-[#334d4a]">{ev.source_ip || 'N/A'}</span>
+                    )}
                     <span className="text-[#6c8582] mx-1.5">→</span>
                     <span>
                       {ev.destination_ip || 'N/A'}

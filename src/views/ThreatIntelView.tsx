@@ -3,7 +3,11 @@ import { Search, ShieldAlert, Database, Download, ShieldCheck } from 'lucide-rea
 import { useRealtimeThreatIntel } from '../hooks/useRealtimeThreatIntel';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 
-export const ThreatIntelView: React.FC = () => {
+interface ThreatIntelViewProps {
+  onInspectEntity?: (target: string) => void;
+}
+
+export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntity }) => {
   const {
     indicators,
     loading,
@@ -226,7 +230,21 @@ export const ThreatIntelView: React.FC = () => {
                     onClick={() => setSelectedRecord(item)}
                     className="border-b border-[#edf2f0] hover:bg-[#f0f5f3] cursor-pointer"
                   >
-                    <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">{item.origin}</td>
+                    <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">
+                      {onInspectEntity ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectEntity(item.origin);
+                          }}
+                          className="font-mono-code font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          {item.origin}
+                        </button>
+                      ) : (
+                        item.origin
+                      )}
+                    </td>
                     <td className="py-3 px-3 font-extrabold text-[#d94b4b]">{item.riskScore}/100</td>
                     <td className="py-3 px-3 text-[#6c8582]">{item.target}</td>
                     <td className="py-3 px-3 font-semibold text-[#253835]">{item.attackType}</td>

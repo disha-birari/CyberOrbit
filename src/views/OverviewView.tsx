@@ -51,6 +51,7 @@ interface OverviewViewProps {
   onSendMessage: (text: string) => void;
   isCopilotLoading: boolean;
   overallConnectionState: RealtimeConnectionState;
+  onInspectEntity?: (target: string) => void;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -88,6 +89,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onSendMessage,
   isCopilotLoading,
   overallConnectionState,
+  onInspectEntity,
 }) => {
   return (
     <div className="flex flex-col gap-5">
@@ -136,6 +138,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         error={eventsError}
         stale={eventsStale}
         onViewAll={onViewAllTraffic}
+        onInspectEntity={onInspectEntity}
       />
 
       {/* Row Bottom: Priority Triage Stream + Orbit AI Copilot */}
@@ -149,6 +152,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             connectionState={alertsConnectionState}
             error={alertsError}
             stale={alertsStale}
+            onInspectEntity={onInspectEntity}
           />
         </div>
         <div className="lg:col-span-1">

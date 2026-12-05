@@ -20,6 +20,7 @@ interface PriorityTriageStreamProps {
   connectionState?: RealtimeConnectionState;
   error?: string | null;
   stale?: boolean;
+  onInspectEntity?: (target: string) => void;
 }
 
 export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
@@ -29,6 +30,7 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
   connectionState = 'connected',
   error = null,
   stale = false,
+  onInspectEntity,
 }) => {
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
   const selectedAnomaly = selectedAlertId
@@ -145,7 +147,19 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-3 font-mono-code text-xs text-[#334d4a] font-semibold">
-                      {item.ip}
+                      {onInspectEntity ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectEntity(item.ip);
+                          }}
+                          className="font-mono-code text-xs text-[#334d4a] font-semibold hover:underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          {item.ip}
+                        </button>
+                      ) : (
+                        item.ip
+                      )}
                     </td>
                     <td className="py-3 px-3 text-[#6c8582] font-mono-code text-xs">
                       {item.asset}
