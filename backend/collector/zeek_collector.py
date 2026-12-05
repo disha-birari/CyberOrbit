@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import time
+import uuid
 import hashlib
 import argparse
 from pathlib import Path
@@ -33,8 +34,9 @@ class ZeekCollector:
     - Duplicate prevention via event fingerprinting
     """
 
-    def __init__(self, log_dir: Optional[Path] = None):
+    def __init__(self, log_dir: Optional[Path] = None, owner_id: Optional[str] = None):
         self.log_dir = Path(log_dir) if log_dir else settings.SECURITY_DATA_DIR / "zeek-output"
+        self.owner_id = (owner_id or os.getenv("COLLECTOR_OWNER_ID") or "").strip() or None
         self.ingested_hashes: Set[str] = set()
         self.file_offsets: Dict[str, int] = {}
         self.supabase_client: Optional[Client] = None
@@ -231,7 +233,10 @@ class ZeekCollector:
         try:
             db_records = []
             for ev in events:
-                db_records.append({
+                fp = self.compute_fingerprint(ev)
+                scoped_fp = hashlib.sha256(f"{self.owner_id or ''}_{fp}".encode()).hexdigest()
+                rec = {
+                    "id": str(uuid.UUID(scoped_fp[:32])),
                     "timestamp": ev.get("timestamp") or datetime.now(timezone.utc).isoformat(),
                     "source_ip": ev.get("source_ip"),
                     "source_port": ev.get("source_port"),
@@ -247,10 +252,13 @@ class ZeekCollector:
                     "application": ev.get("application"),
                     "source": "zeek",
                     "raw_event": ev.get("raw_event", {}),
-                })
+                }
+                if self.owner_id:
+                    rec["owner_id"] = self.owner_id
+                db_records.append(rec)
 
-            self.supabase_client.from_("network_events").insert(db_records).execute()
-            print(f"[ZeekCollector] Inserted {len(db_records)} normalized records into Supabase 'network_events' table.")
+            self.supabase_client.from_("network_events").upsert(db_records, on_conflict="id").execute()
+            print(f"[ZeekCollector] Upserted {len(db_records)} normalized records into Supabase 'network_events' table.")
             return True
         except Exception as err:
             print(f"[ZeekCollector Error] Supabase insert failed: {err}")

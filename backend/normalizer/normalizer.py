@@ -225,9 +225,9 @@ class EventNormalizer:
             return "UNKNOWN"
         if ip in cls.GEO_IP_MOCK:
             return cls.GEO_IP_MOCK[ip]
-        hash_val = int(hashlib.md5(ip.encode()).hexdigest(), 16)
-        origins = ["FRA / DE", "BOM / IN", "SGP / SG", "IHN / US", "TKY / JP", "LON / UK", "AMS / NL"]
-        return origins[hash_val % len(origins)]
+        if ip.startswith("127.") or ip.startswith("10.") or ip.startswith("192.168."):
+            return "LAN / INT"
+        return "UNKNOWN"
 
     @classmethod
     def normalize_suricata_event(cls, raw: Dict[str, Any]) -> Optional[NormalizedEvent]:

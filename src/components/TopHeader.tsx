@@ -1,8 +1,9 @@
-import React from 'react';
-import { Search, Radio, ChevronDown, Play, UserCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
+import type { NotificationRecord } from '../hooks/useRealtimeIncidents';
 
 interface TopHeaderProps {
   activeTab: NavigationTab;
@@ -12,6 +13,8 @@ interface TopHeaderProps {
   isSimulating: boolean;
   connectionState?: RealtimeConnectionState;
   isStale?: boolean;
+  notifications?: NotificationRecord[];
+  onMarkNotificationRead?: (id: string) => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -22,8 +25,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   isSimulating,
   connectionState = 'connected',
   isStale = false,
+  notifications = [],
+  onMarkNotificationRead,
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   const titles: Record<NavigationTab, { breadcrumb: string; main: string }> = {
     overview: { breadcrumb: 'SOC COMMAND / PRODUCTION', main: 'Security Dashboard' },
@@ -118,6 +125,69 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </span>
         </div>
 
+        {/* Notifications Bell */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Open security notifications"
+            onClick={() => setNotifOpen((o) => !o)}
+            className="bg-white p-2 rounded-full border border-[#d4deda]/60 shadow-xs cursor-pointer relative text-[#334d4a]"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadCount > 0 && (
+              <span className="absolute -top-1 -right-1 bg-[#d94b4b] text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-[#d4deda] shadow-xl p-4 z-50">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-xs font-extrabold text-[#253835]">
+                  SOC Notifications ({unreadCount} unread)
+                </span>
+                <button
+                  onClick={() => setNotifOpen(false)}
+                  className="text-[11px] text-[#6c8582] bg-transparent border-none cursor-pointer font-bold"
+                >
+                  Close
+                </button>
+              </div>
+              {notifications.length === 0 ? (
+                <p className="text-xs text-[#6c8582] m-0">No notifications recorded.</p>
+              ) : (
+                <div className="space-y-2 max-h-60 overflow-y-auto">
+                  {notifications.slice(0, 8).map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-2.5 rounded-xl border text-xs ${
+                        n.is_read
+                          ? 'bg-[#f8faf9] border-[#edf2f0] text-[#6c8582]'
+                          : 'bg-[#fdf3e1]/50 border-[#f0cf8e] text-[#253835]'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start gap-2">
+                        <b className="font-bold">{n.title}</b>
+                        {!n.is_read && onMarkNotificationRead && (
+                          <button
+                            onClick={() => onMarkNotificationRead(n.id)}
+                            title="Mark as read"
+                            className="text-[#2d9d78] bg-transparent border-none p-0 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[11px] m-0 mt-0.5">{n.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Profile / Auth Button */}
         <button
           id="profileBtn"
@@ -136,7 +206,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               role
             )}`}
           >
-            {role}
+            {user ? role : `${role} (DEMO)`}
           </span>
           <ChevronDown className="w-3.5 h-3.5 text-[#6c8582]" />
         </button>

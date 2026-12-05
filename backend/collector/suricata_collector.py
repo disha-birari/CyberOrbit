@@ -457,6 +457,24 @@ class SuricataCollector:
 
         return counts
 
+    def read_latest_events(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Reads up to `limit` latest raw JSON lines from self.log_path safely."""
+        if not self.log_path.exists():
+            return []
+        events: List[Dict[str, Any]] = []
+        with open(self.log_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    raw = json.loads(s)
+                    if isinstance(raw, dict):
+                        events.append(raw)
+                except json.JSONDecodeError:
+                    continue
+        return events[-limit:] if limit > 0 else events
+
     def run_once(self) -> Dict[str, int]:
         """
         Processes eve.json from start to finish once and exits.

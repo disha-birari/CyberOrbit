@@ -80,8 +80,6 @@ class HumanInTheLoopResponseManager:
             except Exception as err:
                 print(f"[ResponseManager Warning] Could not initialize Supabase client: {err}")
 
-        self._seed_default_records()
-
     def _seed_default_records(self):
         """Seed baseline pending and executed response action records."""
         now = datetime.now(timezone.utc).isoformat()

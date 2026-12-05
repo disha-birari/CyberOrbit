@@ -96,7 +96,11 @@ class DetectionEngine:
         raw_events = self.collector.read_latest_events(limit=limit)
         return self.process_raw_events(raw_events, source_type="suricata")
 
-    def sync_to_supabase(self, alerts: List[Dict[str, Any]]) -> bool:
+    def sync_to_supabase(
+        self,
+        alerts: List[Dict[str, Any]],
+        owner_id: Optional[str] = None,
+    ) -> bool:
         """
         Syncs generated security detection alerts into Supabase 'alerts' table.
         Does NOT execute automated blocking actions.
@@ -108,19 +112,27 @@ class DetectionEngine:
             now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
             for alt in alerts:
-                db_records.append({
+                rec = {
                     "id": str(uuid.uuid4()),
                     "severity": alt.get("severity", "MEDIUM"),
                     "event": alt.get("rule_name", "CyberOrbit Security Alert"),
                     "ip": alt.get("source_ip", "0.0.0.0"),
+                    "dest_ip": alt.get("destination_ip"),
                     "asset": EventNormalizer.resolve_asset(alt.get("destination_ip", "0.0.0.0"), None),
                     "timestamp": now_iso,
+                    "detected_at": now_iso,
                     "status": "UNREVIEWED",
                     "confidence": alt.get("confidence", 80),
                     "payload_snippet": alt.get("evidence", ""),
                     "geo_origin": EventNormalizer.resolve_geo(alt.get("source_ip", "0.0.0.0")),
                     "attack_vector": alt.get("rule_id", "RL-GENERIC"),
-                })
+                    "rule_id": alt.get("rule_id"),
+                    "rule_name": alt.get("rule_name"),
+                    "source": "detection-engine",
+                }
+                if owner_id:
+                    rec["owner_id"] = owner_id
+                db_records.append(rec)
 
             self.supabase_client.from_("alerts").upsert(db_records).execute()
             print(f"[DetectionEngine] Synced {len(db_records)} security alerts to Supabase 'alerts' table.")

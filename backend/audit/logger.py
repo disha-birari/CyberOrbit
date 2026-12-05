@@ -42,6 +42,8 @@ except ImportError:
 VALID_AUDIT_ACTIONS = {
     "LOGIN",
     "ALERT_ACKNOWLEDGED",
+    "ALERT_STATUS_CHANGED",
+    "ALERT_NOTE_ADDED",
     "INCIDENT_CREATED",
     "INCIDENT_UPDATED",
     "INCIDENT_RESOLVED",
@@ -82,8 +84,6 @@ class AuditLogger:
                 self.supabase_client = create_client(settings.SUPABASE_URL, settings.SUPABASE_KEY)
             except Exception as err:
                 print(f"[AuditLogger Warning] Supabase client initialization failed: {err}")
-
-        self._seed_default_audit_logs()
 
     def _seed_default_audit_logs(self):
         """Seed baseline audit log records for demonstration."""

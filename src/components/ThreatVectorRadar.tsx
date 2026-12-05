@@ -2,6 +2,7 @@ import React from 'react';
 import { ThreatVector } from '../types';
 import { ArrowRight, ShieldAlert, CheckCircle2, WifiOff, AlertTriangle } from 'lucide-react';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
+import { useAuth } from '../context/AuthContext';
 
 interface ThreatVectorRadarProps {
   vector: ThreatVector | null;
@@ -20,6 +21,7 @@ export const ThreatVectorRadar: React.FC<ThreatVectorRadarProps> = ({
   error = null,
   stale = false,
 }) => {
+  const { permissions } = useAuth();
   if (loading && !vector) {
     return (
       <div className="bg-[#334d4a] text-white rounded-2xl p-6 border border-[#253835] flex flex-col justify-center items-center h-full min-h-[260px] text-center">
@@ -121,7 +123,8 @@ export const ThreatVectorRadar: React.FC<ThreatVectorRadarProps> = ({
         <button
           id="isolateBtn"
           onClick={onIsolateVector}
-          className={`w-full mt-2 py-2.5 px-4 rounded-full font-bold text-xs cursor-pointer transition-colors border-none flex items-center justify-center gap-2 ${
+          disabled={vector.isIsolated || !permissions.canApproveResponseActions}
+          className={`w-full mt-2 py-2.5 px-4 rounded-full font-bold text-xs cursor-pointer transition-colors border-none flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
             vector.isIsolated
               ? 'bg-[#2d9d78] text-white'
               : 'bg-[#d49b28] hover:bg-[#b8821a] text-white'

@@ -115,10 +115,10 @@ function applyNetworkQueryFilters(query: any, filters?: NetworkEventsFilter): an
   if (!filters) return query;
   let q = query;
   if (filters.protocol && filters.protocol !== 'ALL') {
-    q = q.eq('protocol', filters.protocol);
+    q = q.ilike('protocol', filters.protocol);
   }
   if (filters.eventType && filters.eventType !== 'ALL') {
-    q = q.eq('event_type', filters.eventType);
+    q = q.ilike('event_type', filters.eventType);
   }
   if (filters.sinceIso) {
     q = q.gte('timestamp', filters.sinceIso);

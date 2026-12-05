@@ -1,9 +1,11 @@
 import React from 'react';
 import { NavigationTab, Operator } from '../types';
+import { useAuth } from '../context/AuthContext';
 import {
   LayoutDashboard,
   Activity,
   ShieldAlert,
+  Crosshair,
   Bell,
   SlidersHorizontal,
   RotateCcw,
@@ -15,21 +17,21 @@ import {
 interface SidebarProps {
   activeTab: NavigationTab;
   onTabChange: (tab: NavigationTab) => void;
-  operator: Operator;
+  operator?: Operator;
   onOpenRoleModal: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onTabChange,
-  operator,
   onOpenRoleModal,
 }) => {
+  const { profile, user } = useAuth();
   const mainMenuNav = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'incidents', label: 'Incidents', icon: ShieldAlert },
     { id: 'traffic', label: 'Live Traffic', icon: Activity },
-    { id: 'threats', label: 'Threat Intel', icon: ShieldAlert },
+    { id: 'threats', label: 'Threat Intel', icon: Crosshair },
     { id: 'alerts', label: 'Alerts Console', icon: Bell },
   ] as const;
 
@@ -122,16 +124,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center gap-3">
             <div
               className="w-10 h-10 rounded-full border-2 border-[#d49b28] bg-[#d49b28]/15 grid place-items-center font-bold text-sm text-[#d49b28] shrink-0"
-              style={{ borderColor: operator.avatarColor, color: operator.avatarColor }}
+              style={{ borderColor: profile.avatarColor, color: profile.avatarColor }}
             >
-              {operator.initials}
+              {profile.initials}
             </div>
             <div className="overflow-hidden">
               <b className="block text-[13.5px] text-white font-semibold truncate">
-                {operator.name}
+                {profile.name}
               </b>
               <small className="text-white/60 text-[11px] block truncate">
-                {operator.role}
+                {profile.role} {user ? '' : '· Demo'}
               </small>
             </div>
           </div>

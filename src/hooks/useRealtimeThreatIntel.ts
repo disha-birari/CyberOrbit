@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { ThreatVector } from '../types';
 import { classifySupabaseError, SupabaseClientLike } from '../lib/realtimeStream';
+import { logAuditAction } from '../lib/auditLogger';
 import { useRealtimeController } from './useRealtimeController';
 
 export interface ThreatIndicatorRecord {
@@ -65,7 +66,8 @@ export function useRealtimeThreatIntel(options: UseRealtimeThreatIntelOptions = 
     channelPrefix: 'realtime:threat_indicators',
   });
 
-  const topIndicator = stream.items[0] || null;
+  const topIndicator =
+    stream.items.find((item) => !item.isIsolated) || stream.items[0] || null;
 
   const primaryVector: ThreatVector | null = useMemo(() => {
     if (!topIndicator) return null;
@@ -123,6 +125,13 @@ export function useRealtimeThreatIntel(options: UseRealtimeThreatIntelOptions = 
         stream.applyLocalMutation((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item))
         );
+        void logAuditAction({
+          user: 'SOC_OPERATOR',
+          action: 'RESPONSE_APPROVED',
+          entity: updated.id,
+          old_value: { is_isolated: false },
+          new_value: { is_isolated: true, origin: updated.origin, target: updated.target },
+        });
         return { ok: true };
       } catch (err) {
         const classified = classifySupabaseError(err);

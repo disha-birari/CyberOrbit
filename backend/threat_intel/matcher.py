@@ -109,6 +109,8 @@ class InternalDatabaseProvider(ThreatIntelProvider):
             return
         try:
             res = self.supabase_client.from_("threat_indicators").select("*").execute()
+            # Replace offline seed cache with authoritative database indicators
+            self.local_cache = {}
             if res.data:
                 for row in res.data:
                     origin = row.get("origin")

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -19,8 +20,24 @@ dotenv.config();
 async function startServer() {
   const app = express();
   const PORT = 3000;
+  const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
-  app.use(express.json());
+  function parseGeminiJson(rawText: string) {
+    const cleaned = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    return JSON.parse(cleaned || '{}');
+  }
+
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '1mb' }));
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   // Initialize Gemini AI client
   const apiKey = process.env.GEMINI_API_KEY;
@@ -61,7 +78,11 @@ async function startServer() {
   // Orbit AI Copilot Chat Endpoint
   app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
     try {
-      const { message, context, history } = req.body;
+      const { message, context, history } = req.body || {};
+      if (!message || typeof message !== 'string' || !message.trim()) {
+        return res.status(400).json({ error: 'message string is required.' });
+      }
+      const safeHistory = Array.isArray(history) ? history : [];
 
       if (!ai) {
         return res.json({
@@ -75,9 +96,9 @@ Be professional, concise, authoritative yet helpful. Use technical security term
 Context about current dashboard state: ${JSON.stringify(context || {})}`;
 
       const contents = [
-        ...(history || []).map((h: { sender: string; text: string }) => ({
+        ...safeHistory.map((h: { sender: string; text: string }) => ({
           role: h.sender === 'user' ? 'user' : 'model',
-          parts: [{ text: h.text }],
+          parts: [{ text: String(h.text || '') }],
         })),
         {
           role: 'user',
@@ -86,7 +107,7 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
       ];
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
+        model: geminiModel,
         contents,
         config: {
           systemInstruction,
@@ -106,7 +127,7 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
   });
 
   // Synthetic Attack Generator Endpoint
-  app.post('/api/simulate-attack', async (req, res) => {
+  app.post('/api/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
     try {
       if (!ai) {
         // Fallback simulation
@@ -140,7 +161,7 @@ Return a JSON object with:
    }`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
+        model: geminiModel,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -149,7 +170,7 @@ Return a JSON object with:
       });
 
       const text = response.text || '{}';
-      const data = JSON.parse(text);
+      const data = parseGeminiJson(text);
       res.json(data);
     } catch (err: any) {
       console.error('Error in /api/simulate-attack:', err);
@@ -170,9 +191,12 @@ Return a JSON object with:
   });
 
   // Deep Anomaly Payload Analyzer Endpoint
-  app.post('/api/analyze-packet', async (req, res) => {
+  app.post('/api/analyze-packet', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
     try {
-      const { anomaly } = req.body;
+      const { anomaly } = req.body || {};
+      if (!anomaly || typeof anomaly !== 'object') {
+        return res.status(400).json({ error: 'anomaly payload object is required.' });
+      }
       if (!ai) {
         return res.json({
           analysis: `Analysis for ${anomaly?.event || 'Event'}: Suspected botnet probe originating from ${anomaly?.ip || 'IP'}. Request payload matches automated vulnerability scanning signatures.`,
@@ -193,7 +217,7 @@ Provide a structured analysis including:
 3. 3-4 clear step-by-step containment & mitigation instructions.`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
+        model: geminiModel,
         contents: prompt,
       });
 
@@ -312,7 +336,7 @@ Respond strictly with a JSON object matching this schema:
 }`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
+        model: geminiModel,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -321,7 +345,7 @@ Respond strictly with a JSON object matching this schema:
       });
 
       const text = response.text || '{}';
-      const parsed = JSON.parse(text);
+      const parsed = parseGeminiJson(text);
       res.json({ ...parsed, similar_cases: similarCases });
     } catch (err: any) {
       console.error('Error in /api/analyze-alert:', err);
@@ -329,47 +353,15 @@ Respond strictly with a JSON object matching this schema:
     }
   });
 
-  // --- Human-in-the-Loop Response Actions Endpoints ---
-  let memoryResponseActions = [
-    {
-      id: 'act-101',
-      requested_by: 'Gemini SOC Copilot',
-      approved_by: 'Pending Analyst Review',
-      action: 'block_ip',
-      target: '198.51.100.99',
-      reason: 'Volumetric HTTP/2 flood & SYN surge detected from source IP.',
-      timestamp: new Date().toISOString(),
-      status: 'PENDING',
-      command_executed: null,
-    },
-    {
-      id: 'act-102',
-      requested_by: 'Gemini SOC Copilot',
-      approved_by: 'Pending Analyst Review',
-      action: 'isolate_host',
-      target: 'auth-gateway-01',
-      reason: 'Potential credential stuffing surge & multi-stage brute force.',
-      timestamp: new Date().toISOString(),
-      status: 'PENDING',
-      command_executed: null,
-    },
-    {
-      id: 'act-103',
-      requested_by: 'Gemini SOC Copilot',
-      approved_by: 'Sarah Chen (SOC Lead)',
-      action: 'investigate_host',
-      target: 'db-cluster-primary',
-      reason: 'Automated vulnerability scanning payload detected.',
-      timestamp: new Date(Date.now() - 3600000).toISOString(),
-      status: 'APPROVED',
-      command_executed: 'soc-collector capture-dump --host=db-cluster-primary',
-    },
-  ];
+  // --- Human-in-the-Loop Response Actions & Audit Logs (Supabase-backed with offline fallback) ---
+  const memoryResponseActions: any[] = [];
+  const memoryAuditLogs: any[] = [];
 
-  // Memory Audit Logs Store
   const VALID_AUDIT_ACTIONS = [
     'LOGIN',
     'ALERT_ACKNOWLEDGED',
+    'ALERT_STATUS_CHANGED',
+    'ALERT_NOTE_ADDED',
     'INCIDENT_CREATED',
     'INCIDENT_UPDATED',
     'INCIDENT_RESOLVED',
@@ -381,33 +373,36 @@ Respond strictly with a JSON object matching this schema:
     'RESPONSE_REJECTED',
   ];
 
-  let memoryAuditLogs: any[] = [
-    {
-      id: 'audit-101',
-      user: 'admin@cyberorbit.sec',
-      action: 'LOGIN',
-      entity: 'session-admin-01',
-      old_value: null,
-      new_value: { status: 'AUTHENTICATED', role: 'ADMIN' },
-      timestamp: new Date(Date.now() - 7200000).toISOString(),
-    },
-    {
-      id: 'audit-102',
-      user: 'sarah.chen@cyberorbit.sec',
-      action: 'RESPONSE_APPROVED',
-      entity: 'act-103',
-      old_value: { status: 'PENDING' },
-      new_value: { status: 'APPROVED', action: 'MONITOR_HOST', target: 'db-cluster-primary' },
-      timestamp: new Date(Date.now() - 3600000).toISOString(),
-    },
-  ];
+  async function persistAuditEntry(entry: Record<string, any>) {
+    if (supabaseServer) {
+      try {
+        await supabaseServer.from('audit_logs').insert([entry]);
+        return;
+      } catch {
+        // Fallback to memory buffer if offline
+      }
+    }
+    memoryAuditLogs.unshift(entry);
+  }
 
-  app.get('/api/audit-logs', (req, res) => {
-    res.json(memoryAuditLogs);
+  app.get('/api/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (supabaseServer) {
+      try {
+        let q = supabaseServer.from('audit_logs').select('*').order('timestamp', { ascending: false }).limit(100);
+        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        const { data, error } = await q;
+        if (!error && Array.isArray(data)) {
+          return res.json(data);
+        }
+      } catch {
+        // Fall back to memoryAuditLogs below
+      }
+    }
+    return res.json(memoryAuditLogs);
   });
 
-  app.post('/api/audit-logs', (req, res) => {
-    const { user, action, entity, old_value = null, new_value = null, timestamp } = req.body;
+  app.post('/api/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { user, action, entity, old_value = null, new_value = null, timestamp } = req.body || {};
     const actionClean = String(action || '').toUpperCase().trim();
 
     if (!VALID_AUDIT_ACTIONS.includes(actionClean)) {
@@ -416,29 +411,42 @@ Respond strictly with a JSON object matching this schema:
       });
     }
 
-    const newRecord = {
-      id: `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      user: user || 'SYSTEM',
+    const newRecord: Record<string, any> = {
+      id: crypto.randomUUID(),
+      user: req.actor?.email || user || 'SYSTEM',
       action: actionClean,
       entity: entity || 'N/A',
       old_value,
       new_value,
       timestamp: timestamp || new Date().toISOString(),
     };
+    if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
 
-    memoryAuditLogs.unshift(newRecord);
-    res.json(newRecord);
+    await persistAuditEntry(newRecord);
+    return res.json(newRecord);
   });
 
-  app.get('/api/response-actions', (req, res) => {
-    res.json(memoryResponseActions);
+  app.get('/api/response-actions', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (supabaseServer) {
+      try {
+        let q = supabaseServer.from('response_actions').select('*').order('timestamp', { ascending: false }).limit(50);
+        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        const { data, error } = await q;
+        if (!error && Array.isArray(data)) {
+          return res.json(data);
+        }
+      } catch {
+        // Fall back to memoryResponseActions
+      }
+    }
+    return res.json(memoryResponseActions);
   });
 
-  app.post('/api/response-actions/recommend', (req, res) => {
-    const { action, target, reason, requested_by } = req.body;
-    const newRecord = {
-      id: `act-${Date.now()}`,
-      requested_by: requested_by || 'Gemini SOC Copilot',
+  app.post('/api/response-actions/recommend', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { action, target, reason, requested_by, incident_id, alert_id } = req.body || {};
+    const newRecord: Record<string, any> = {
+      id: crypto.randomUUID(),
+      requested_by: req.actor?.email || requested_by || 'Gemini SOC Copilot',
       approved_by: 'Pending Analyst Review',
       action: action || 'monitor_traffic',
       target: target || 'Unknown Target',
@@ -446,79 +454,108 @@ Respond strictly with a JSON object matching this schema:
       timestamp: new Date().toISOString(),
       status: 'PENDING', // AI CANNOT DIRECTLY EXECUTE - ALWAYS PENDING
       command_executed: null,
+      incident_id: incident_id || null,
+      alert_id: alert_id || null,
     };
+    if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
 
-    memoryResponseActions.unshift(newRecord);
+    if (supabaseServer) {
+      try {
+        const { data, error } = await supabaseServer.from('response_actions').insert([newRecord]).select();
+        if (error) throw error;
+        if (Array.isArray(data) && data[0]) Object.assign(newRecord, data[0]);
+      } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Failed to persist response recommendation.' });
+      }
+    } else {
+      memoryResponseActions.unshift(newRecord);
+    }
 
-    // Audit log
-    const auditRecord = {
-      id: `audit-${Date.now()}`,
+    await persistAuditEntry({
+      id: crypto.randomUUID(),
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
       user: newRecord.requested_by,
       action: 'RESPONSE_REQUESTED',
       entity: newRecord.id,
       old_value: null,
       new_value: { action: newRecord.action, target: newRecord.target, reason: newRecord.reason, status: 'PENDING' },
       timestamp: newRecord.timestamp,
-    };
-    memoryAuditLogs.unshift(auditRecord);
+    });
 
-    res.json(newRecord);
+    return res.json(newRecord);
   });
 
-  app.post('/api/response-actions/decide', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), (req, res) => {
-    const { action_id, decision, approved_by } = req.body;
-    const record = memoryResponseActions.find((a) => a.id === action_id);
+  app.post('/api/response-actions/decide', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { action_id, decision, approved_by } = req.body || {};
+    if (decision !== 'APPROVED' && decision !== 'REJECTED') {
+      return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
+    }
+
+    let record: Record<string, any> | undefined;
+    if (supabaseServer) {
+      let q = supabaseServer.from('response_actions').select('*').eq('id', action_id).limit(1);
+      if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+      const { data } = await q;
+      record = Array.isArray(data) ? data[0] : undefined;
+    } else {
+      record = memoryResponseActions.find((a) => a.id === action_id);
+    }
 
     if (!record) {
       return res.status(404).json({ error: 'Response action record not found.' });
     }
 
-    if (decision !== 'APPROVED' && decision !== 'REJECTED') {
-      return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
-    }
-
     const oldStatus = record.status;
-    record.approved_by = approved_by || 'Sarah Chen (SOC Lead)';
-    record.status = decision;
-    record.timestamp = new Date().toISOString();
+    const actorName = req.actor?.email || approved_by || 'SOC Lead';
+    const nowIso = new Date().toISOString();
+    let nextStatus: string = decision;
+    let cmd: string | null = null;
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      let cmd = `[SIMULATED] iptables -A INPUT -s ${record.target} -j DROP`;
+      cmd = `[SIMULATED] iptables -A INPUT -s ${record.target} -j DROP`;
       if (act === 'UNBLOCK_IP') cmd = `[SIMULATED] iptables -D INPUT -s ${record.target} -j DROP`;
       else if (act === 'ISOLATE_HOST') cmd = `[SIMULATED] network-cli host isolate --target=${record.target}`;
-      else if (act === 'MONITOR_HOST') cmd = `[SIMULATED] tcpdump -i any host ${record.target} -w /var/log/cyberorbit/monitor-${record.target}.pcap`;
-
-      record.status = 'SIMULATED';
-      record.command_executed = cmd;
-
-      memoryAuditLogs.unshift({
-        id: `audit-${Date.now()}`,
-        user: record.approved_by,
-        action: 'RESPONSE_APPROVED',
-        entity: record.id,
-        old_value: { status: oldStatus },
-        new_value: { status: 'APPROVED', action: record.action, target: record.target, command_executed: cmd },
-        timestamp: record.timestamp,
-      });
-    } else {
-      memoryAuditLogs.unshift({
-        id: `audit-${Date.now()}`,
-        user: record.approved_by,
-        action: 'RESPONSE_REJECTED',
-        entity: record.id,
-        old_value: { status: oldStatus },
-        new_value: { status: 'REJECTED', action: record.action, target: record.target },
-        timestamp: record.timestamp,
-      });
+      else if (act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC') cmd = `[SIMULATED] tcpdump -i any host ${record.target} -w /var/log/cyberorbit/monitor-${record.target}.pcap`;
+      else if (act === 'INVESTIGATE_HOST') cmd = `[SIMULATED] soc-collector capture-dump --host=${record.target}`;
+      nextStatus = 'SIMULATED';
     }
 
-    res.json(record);
+    if (supabaseServer) {
+      let upd = supabaseServer
+        .from('response_actions')
+        .update({ approved_by: actorName, status: nextStatus, command_executed: cmd, timestamp: nowIso })
+        .eq('id', action_id);
+      if (req.actor?.userId) upd = upd.eq('owner_id', req.actor.userId);
+      const { data, error } = await upd.select();
+      if (error) {
+        return res.status(500).json({ error: error.message });
+      }
+      if (Array.isArray(data) && data[0]) record = data[0];
+    } else {
+      record.approved_by = actorName;
+      record.status = nextStatus;
+      record.command_executed = cmd;
+      record.timestamp = nowIso;
+    }
+
+    await persistAuditEntry({
+      id: crypto.randomUUID(),
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+      user: actorName,
+      action: decision === 'APPROVED' ? 'RESPONSE_APPROVED' : 'RESPONSE_REJECTED',
+      entity: record.id,
+      old_value: { status: oldStatus },
+      new_value: { status: nextStatus, action: record.action, target: record.target, command_executed: cmd },
+      timestamp: nowIso,
+    });
+
+    return res.json(record);
   });
 
   // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST)
-  app.post('/api/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), (req, res) => {
-    const { action, target, reason, requested_by, approved_by, incident_id } = req.body;
+  app.post('/api/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { action, target, reason, requested_by, approved_by, incident_id } = req.body || {};
     const actionUpper = String(action || 'BLOCK_IP').toUpperCase();
 
     let cmd = `[SIMULATED] iptables -A INPUT -s ${target} -j DROP`;
@@ -540,10 +577,12 @@ Respond strictly with a JSON object matching this schema:
     }
 
     const timestamp = new Date().toISOString();
-    const actionRecord = {
-      id: `act-${Date.now()}`,
-      requested_by: requested_by || 'Gemini SOC Copilot',
-      approved_by: approved_by || 'Sarah Chen (SOC Lead)',
+    const actorName = req.actor?.email || approved_by || 'SOC Lead';
+    const actionRecord: Record<string, any> = {
+      id: crypto.randomUUID(),
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+      requested_by: req.actor?.email || requested_by || 'Gemini SOC Copilot',
+      approved_by: actorName,
       action: actionUpper,
       target: target || 'Unknown Target',
       reason: reason || `Analyst executed ${actionUpper}`,
@@ -553,19 +592,23 @@ Respond strictly with a JSON object matching this schema:
       incident_id: incident_id || null,
     };
 
-    memoryResponseActions.unshift(actionRecord);
+    if (supabaseServer) {
+      await supabaseServer.from('response_actions').insert([actionRecord]);
+    } else {
+      memoryResponseActions.unshift(actionRecord);
+    }
 
-    const auditEntry = {
-      id: `audit-${Date.now()}`,
-      user: actionRecord.approved_by,
+    const auditEntry: Record<string, any> = {
+      id: crypto.randomUUID(),
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+      user: actorName,
       action: 'RESPONSE_APPROVED',
       entity: actionRecord.id,
       old_value: { status: 'PENDING' },
-      new_value: { status: 'SIMULATED', action: actionUpper, target: target, command_executed: cmd, details },
+      new_value: { status: 'SIMULATED', action: actionUpper, target, command_executed: cmd, details },
       timestamp,
     };
-
-    memoryAuditLogs.unshift(auditEntry);
+    await persistAuditEntry(auditEntry);
 
     res.json({
       response_action: actionRecord,
@@ -580,6 +623,11 @@ Respond strictly with a JSON object matching this schema:
         timestamp,
       },
     });
+  });
+
+  // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   // Vite middleware or production build handling

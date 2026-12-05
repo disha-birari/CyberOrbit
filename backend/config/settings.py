@@ -20,13 +20,18 @@ class Settings:
     PCAP_DIR: Path = SECURITY_DATA_DIR / "pcaps"
     MODEL_DIR: Path = BASE_DIR / "backend" / "ml" / "models"
 
-    # Supabase Credentials
-    SUPABASE_URL: str = os.getenv("VITE_SUPABASE_URL", os.getenv("SUPABASE_URL", ""))
-    SUPABASE_KEY: str = os.getenv("VITE_SUPABASE_ANON_KEY", os.getenv("SUPABASE_SERVICE_ROLE_KEY", os.getenv("SUPABASE_KEY", "")))
+    # Supabase Credentials (Backend prefers service_role key before falling back to anon key)
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")
+    SUPABASE_KEY: str = (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        or os.getenv("SUPABASE_KEY")
+        or os.getenv("VITE_SUPABASE_ANON_KEY")
+        or ""
+    )
 
     # Gemini AI Settings
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
     # Risk Scoring Thresholds
     RISK_THRESHOLD_CRITICAL: int = 80
