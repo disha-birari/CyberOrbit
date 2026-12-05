@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth, UserRole } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import {
@@ -8,6 +8,7 @@ import {
   XCircle,
   Key,
   Copy,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface UserProfileModalProps {
@@ -20,6 +21,64 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
   const [generatedToken, setGeneratedToken] = useState<string | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
+
+  // Phase 1 MFA (TOTP 2FA) state
+  const [mfaFactorCount, setMfaFactorCount] = useState<number>(0);
+  const [mfaQrSvg, setMfaQrSvg] = useState<string | null>(null);
+  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase || !user || !supabase.auth?.mfa) return;
+    supabase.auth.mfa.listFactors().then(({ data }) => {
+      const verified = (data?.totp || []).filter((f: any) => f.status === 'verified');
+      setMfaFactorCount(verified.length);
+    }).catch(() => {});
+  }, [user]);
+
+  const handleEnrollMfa = async () => {
+    if (!supabase?.auth?.mfa || !user) return;
+    setMfaBusy(true);
+    setMfaError(null);
+    try {
+      const { data, error } = await supabase.auth.mfa.enroll({
+        factorType: 'totp',
+        friendlyName: 'CyberOrbit Authenticator',
+      });
+      if (error) throw error;
+      setMfaFactorId(data.id);
+      setMfaQrSvg(data.totp?.qr_code || null);
+    } catch (err: any) {
+      setMfaError(err?.message || 'Failed to start TOTP MFA enrollment.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleVerifyMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase?.auth?.mfa || !mfaFactorId || !mfaCode.trim()) return;
+    setMfaBusy(true);
+    setMfaError(null);
+    try {
+      const { error } = await supabase.auth.mfa.challengeAndVerify({
+        factorId: mfaFactorId,
+        code: mfaCode.trim(),
+      });
+      if (error) throw error;
+      setMfaFactorCount((c) => c + 1);
+      setMfaQrSvg(null);
+      setMfaFactorId(null);
+      setMfaCode('');
+      onTriggerToast('TOTP Multi-Factor Authentication verified & enabled');
+    } catch (err: any) {
+      setMfaError(err?.message || 'Invalid 6-digit verification code.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
 
   const handleGenerateCollectorToken = async () => {
     if (!supabase || !user) {
@@ -253,6 +312,70 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
                     CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN={generatedToken} python -m backend.collector.suricata_collector --watch
                   </div>
                 </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Multi-Factor Authentication (Phase 1 TOTP 2FA) */}
+        <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] mb-5">
+          <div className="flex justify-between items-center gap-2 mb-1.5">
+            <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#2d9d78]" />
+              2FA / TOTP Authenticator
+            </span>
+            {user && mfaFactorCount === 0 && !mfaQrSvg && (
+              <button
+                onClick={handleEnrollMfa}
+                disabled={mfaBusy}
+                className="px-3 py-1 rounded-full bg-[#334d4a] text-white text-[10px] font-bold border-none cursor-pointer disabled:opacity-40"
+              >
+                {mfaBusy ? 'Starting...' : 'Enable 2FA'}
+              </button>
+            )}
+          </div>
+          {!user ? (
+            <p className="text-[11px] text-[#6c8582] m-0">
+              Sign in with Supabase Auth to enroll a TOTP authenticator factor.
+            </p>
+          ) : mfaFactorCount > 0 ? (
+            <p className="text-[11px] font-semibold text-[#2d9d78] m-0">
+              Verified TOTP MFA active ({mfaFactorCount} factor enrolled).
+            </p>
+          ) : (
+            <div className="space-y-2 text-[11px]">
+              {!mfaQrSvg && (
+                <p className="text-[#6c8582] m-0">
+                  No TOTP factor enrolled yet. Recommended for ADMIN and SOC_LEAD accounts.
+                </p>
+              )}
+              {mfaError && <p className="text-[#d94b4b] font-semibold m-0">{mfaError}</p>}
+              {mfaQrSvg && (
+                <form onSubmit={handleVerifyMfa} className="space-y-2 pt-1">
+                  <img
+                    src={mfaQrSvg}
+                    alt="Scan TOTP QR code with authenticator app"
+                    className="w-28 h-28 bg-white p-1.5 rounded-xl border border-[#d4deda]"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="6-digit code"
+                      className="flex-1 px-3 py-1.5 rounded-xl border border-[#d4deda] text-xs font-mono-code bg-white"
+                    />
+                    <button
+                      type="submit"
+                      disabled={mfaBusy || mfaCode.trim().length < 6}
+                      className="px-3.5 py-1.5 rounded-full bg-[#2d9d78] text-white text-[11px] font-bold border-none cursor-pointer disabled:opacity-40"
+                    >
+                      Verify
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
           )}

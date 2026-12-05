@@ -1,10 +1,15 @@
+import argparse
 import hashlib
 import json
+import logging
+import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
+from backend.collector.stream_bus import TelemetryStreamBus
 from backend.normalizer.ocsf import (
     to_ocsf_detection_finding,
     to_ocsf_network_activity,
@@ -13,15 +18,39 @@ from backend.normalizer.ocsf import (
 
 SUSPICIOUS_BINARIES = ("/tmp/", "/dev/shm/", "ncat", "/bin/nc", "python -c", "bash -i")
 
+logger = logging.getLogger("EbpfTetragonCollector")
+
 
 class EbpfTetragonCollector:
     """
     Ingests Cilium Tetragon eBPF JSON telemetry (process_exec, process_kprobe)
     and normalizes it into OCSF-enriched CyberOrbit network_events and alerts.
+    Supports Redis Streams publishing and user-scoped /api/ingest/telemetry delivery.
     """
 
-    def __init__(self, log_path: Optional[Path] = None):
-        self.log_path = Path(log_path) if log_path else Path("/var/log/tetragon/tetragon.log")
+    def __init__(
+        self,
+        log_path: Optional[Path] = None,
+        owner_id: Optional[str] = None,
+        ingest_url: Optional[str] = None,
+        collector_token: Optional[str] = None,
+        stream_bus: Optional[TelemetryStreamBus] = None,
+    ):
+        env_log = os.getenv("EBPF_LOG_PATH")
+        self.log_path = (
+            Path(log_path)
+            if log_path
+            else Path(env_log)
+            if env_log
+            else Path("/var/log/tetragon/tetragon.log")
+        )
+        self.owner_id = (owner_id or os.getenv("COLLECTOR_OWNER_ID") or "").strip() or None
+        self.ingest_url = (ingest_url or os.getenv("CYBERORBIT_INGEST_URL") or "").strip() or None
+        self.collector_token = (
+            collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
+        ).strip() or None
+        self.stream_bus = stream_bus
+        self.seen_ids: Set[str] = set()
 
     @staticmethod
     def _normalize_ts(ts_raw: Any) -> str:
@@ -39,8 +68,9 @@ class EbpfTetragonCollector:
         return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     @staticmethod
-    def _deterministic_id(seed: str) -> str:
-        digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    def _deterministic_id(seed: str, owner_id: Optional[str] = None) -> str:
+        full_seed = f"{owner_id or ''}_{seed}"
+        digest = hashlib.sha256(full_seed.encode("utf-8")).hexdigest()
         return str(uuid.UUID(digest[:32]))
 
     def normalize_tetragon_event(self, raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -74,10 +104,13 @@ class EbpfTetragonCollector:
 
             cmd_full = f"{binary} {arguments}".strip()
             is_suspicious = any(pattern in cmd_full.lower() for pattern in SUSPICIOUS_BINARIES)
-            event_id = self._deterministic_id(f"ebpf_exec_{ts}_{node_name}_{pid}_{binary}")
+            event_id = self._deterministic_id(
+                f"ebpf_exec_{ts}_{node_name}_{pid}_{binary}",
+                owner_id=self.owner_id,
+            )
 
             if is_suspicious:
-                alert_data = {
+                alert_data: Dict[str, Any] = {
                     "id": event_id,
                     "severity": "HIGH",
                     "event": f"eBPF Suspicious Process Execution: {binary}",
@@ -97,26 +130,28 @@ class EbpfTetragonCollector:
                     "detected_at": ts,
                 }
                 alert_data["raw_event"]["ocsf_finding"] = to_ocsf_detection_finding(alert_data)
+                if self.owner_id:
+                    alert_data["owner_id"] = self.owner_id
                 return {"target_table": "alerts", "data": alert_data}
 
-            return {
-                "target_table": "network_events",
-                "data": {
-                    "id": event_id,
-                    "timestamp": ts,
-                    "source_ip": "127.0.0.1",
-                    "destination_ip": None,
-                    "protocol": "SYSCALL",
-                    "event_type": "process_exec",
-                    "bytes_in": 0,
-                    "bytes_out": 0,
-                    "packets_in": 0,
-                    "packets_out": 0,
-                    "application": f"{binary} (pid={pid})",
-                    "source": "ebpf-tetragon",
-                    "raw_event": {"tetragon": raw, "ocsf": ocsf},
-                },
+            ev_data: Dict[str, Any] = {
+                "id": event_id,
+                "timestamp": ts,
+                "source_ip": "127.0.0.1",
+                "destination_ip": None,
+                "protocol": "SYSCALL",
+                "event_type": "process_exec",
+                "bytes_in": 0,
+                "bytes_out": 0,
+                "packets_in": 0,
+                "packets_out": 0,
+                "application": f"{binary} (pid={pid})",
+                "source": "ebpf-tetragon",
+                "raw_event": {"tetragon": raw, "ocsf": ocsf},
             }
+            if self.owner_id:
+                ev_data["owner_id"] = self.owner_id
+            return {"target_table": "network_events", "data": ev_data}
 
         # 2. Kernel Socket Connect (process_kprobe hooking tcp_connect)
         if "process_kprobe" in raw and isinstance(raw["process_kprobe"], dict):
@@ -134,9 +169,10 @@ class EbpfTetragonCollector:
             pid = int(proc.get("pid") or 0)
 
             event_id = self._deterministic_id(
-                f"ebpf_sock_{ts}_{node_name}_{pid}_{src_ip}_{dest_ip}_{dest_port}"
+                f"ebpf_sock_{ts}_{node_name}_{pid}_{src_ip}_{dest_ip}_{dest_port}",
+                owner_id=self.owner_id,
             )
-            ev = {
+            ev: Dict[str, Any] = {
                 "id": event_id,
                 "timestamp": ts,
                 "source_ip": src_ip,
@@ -153,6 +189,8 @@ class EbpfTetragonCollector:
                 "source": "ebpf-tetragon",
             }
             ev["raw_event"] = {"tetragon": raw, "ocsf": to_ocsf_network_activity(ev)}
+            if self.owner_id:
+                ev["owner_id"] = self.owner_id
             return {"target_table": "network_events", "data": ev}
 
         return None
@@ -172,5 +210,98 @@ class EbpfTetragonCollector:
                     continue
                 item = self.normalize_tetragon_event(raw)
                 if item:
+                    rec_id = item["data"]["id"]
+                    if rec_id in self.seen_ids:
+                        continue
+                    self.seen_ids.add(rec_id)
                     normalized.append(item)
         return normalized
+
+    def publish_or_ingest(self, records: List[Dict[str, Any]]) -> Dict[str, int]:
+        counts = {"streamed": 0, "alerts": 0, "network_events": 0, "errors": 0}
+        if not records:
+            return counts
+
+        if self.stream_bus is not None:
+            counts["streamed"] = self.stream_bus.publish_batch(records)
+
+        if self.ingest_url and self.collector_token:
+            grouped: Dict[str, List[Dict[str, Any]]] = {"alerts": [], "network_events": []}
+            for r in records:
+                tbl = r.get("target_table")
+                if tbl in grouped and isinstance(r.get("data"), dict):
+                    grouped[tbl].append(r["data"])
+            try:
+                import requests
+                resp = requests.post(
+                    self.ingest_url,
+                    headers={
+                        "X-Collector-Token": self.collector_token,
+                        "Content-Type": "application/json",
+                    },
+                    json=grouped,
+                    timeout=10,
+                )
+                if resp.status_code in (200, 201):
+                    counts["alerts"] += len(grouped["alerts"])
+                    counts["network_events"] += len(grouped["network_events"])
+                else:
+                    counts["errors"] += len(records)
+            except Exception as err:
+                logger.error(f"eBPF ingest delivery failed: {err}")
+                counts["errors"] += len(records)
+            return counts
+
+        for r in records:
+            tbl = r.get("target_table")
+            if tbl in counts:
+                counts[tbl] += 1
+        return counts
+
+    def run_once(self) -> Dict[str, int]:
+        records = self.parse_file_once()
+        return self.publish_or_ingest(records)
+
+    def watch(self, poll_interval: float = 1.0) -> None:
+        logger.info(f"Watching Tetragon eBPF telemetry at {self.log_path}")
+        self.run_once()
+        with open(self.log_path, "r", encoding="utf-8", errors="ignore") as f:
+            f.seek(0, os.SEEK_END)
+            while True:
+                line = f.readline()
+                if not line:
+                    time.sleep(poll_interval)
+                    continue
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    raw = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                item = self.normalize_tetragon_event(raw)
+                if item and item["data"]["id"] not in self.seen_ids:
+                    self.seen_ids.add(item["data"]["id"])
+                    self.publish_or_ingest([item])
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="CyberOrbit eBPF Cilium Tetragon Collector")
+    parser.add_argument("--once", action="store_true", help="Ingest existing log lines and exit")
+    parser.add_argument("--watch", action="store_true", help="Tail eBPF JSON stream continuously")
+    parser.add_argument("--log-path", type=str, help="Path to tetragon.log JSON file")
+    args = parser.parse_args()
+
+    stream_bus = TelemetryStreamBus() if os.getenv("REDIS_URL") else None
+    collector = EbpfTetragonCollector(
+        log_path=Path(args.log_path) if args.log_path else None,
+        stream_bus=stream_bus,
+    )
+    if args.watch:
+        collector.watch()
+    else:
+        collector.run_once()
+
+
+if __name__ == "__main__":
+    main()

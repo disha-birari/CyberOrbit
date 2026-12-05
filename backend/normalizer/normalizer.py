@@ -326,3 +326,12 @@ class EventNormalizer:
             dest_port=dest_port,
             raw_event_type=event_type
         )
+
+
+def to_ocsf(normalized_event: Dict[str, Any]) -> Dict[str, Any]:
+    """Converts a canonical normalized telemetry dict into an OCSF v1.1 event."""
+    from backend.normalizer.ocsf import to_ocsf_detection_finding, to_ocsf_network_activity
+
+    if str(normalized_event.get("event_type") or "").lower() == "alert" or "severity" in normalized_event:
+        return to_ocsf_detection_finding(normalized_event)
+    return to_ocsf_network_activity(normalized_event)

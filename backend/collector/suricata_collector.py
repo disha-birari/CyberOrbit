@@ -17,6 +17,7 @@ except ImportError:
 
 from backend.detection.rules import DetectionRules
 from backend.detection.scoring import RiskScorer
+from backend.collector.stream_bus import TelemetryStreamBus
 
 # Load environment variables from .env if present
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -66,6 +67,7 @@ class SuricataCollector:
         owner_id: Optional[str] = None,
         ingest_url: Optional[str] = None,
         collector_token: Optional[str] = None,
+        stream_bus: Optional[TelemetryStreamBus] = None,
     ):
         # Resolve EVE JSON path from argument or environment variable
         env_log_path = os.getenv("EVE_JSON_PATH")
@@ -90,6 +92,7 @@ class SuricataCollector:
         self.owner_id = (owner_id or os.getenv("COLLECTOR_OWNER_ID") or "").strip() or None
         self.ingest_url = (ingest_url or os.getenv("CYBERORBIT_INGEST_URL") or "").strip() or None
         self.collector_token = (collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or "").strip() or None
+        self.stream_bus = stream_bus or (TelemetryStreamBus() if os.getenv("REDIS_URL") else None)
         
         self.supabase_client: Optional[Client] = None
         if self.supabase_url and self.supabase_key and HAS_SUPABASE:
@@ -374,6 +377,12 @@ class SuricataCollector:
                 if self.owner_id and "owner_id" not in data:
                     data["owner_id"] = self.owner_id
                 grouped[tbl].append(data)
+
+        if self.stream_bus is not None:
+            try:
+                self.stream_bus.publish_batch(normalized_records)
+            except Exception as err:
+                logger.warning(f"Stream bus publish warning: {err}")
 
         # Prefer user-authenticated CyberOrbit Ingest API when ingest_url + collector_token are set
         if self.ingest_url and self.collector_token:
