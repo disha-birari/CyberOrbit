@@ -259,7 +259,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#334d4a]/10 text-[#334d4a]">
-              SHOWING ({filteredIncidents.length}) · PAGE {page}
+              SHOWING ({incidents.length}) · PAGE {page}
             </span>
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
@@ -279,7 +279,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          {loading && filteredIncidents.length === 0 ? (
+          {loading && incidents.length === 0 ? (
             <div className="py-12 text-center text-xs font-bold text-[#6c8582]">
               Loading correlated incidents from Supabase...
             </div>

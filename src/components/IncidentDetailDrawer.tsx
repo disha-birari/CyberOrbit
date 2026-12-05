@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import {
   X,
   Shield,
@@ -42,7 +42,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
     const defaultLabel = profile?.name ? `${profile.name} (${profile.role.toUpperCase()})` : null;
 
     const loadAnalysts = async () => {
-      if (!isSupabaseConfigured || !supabase) {
+      if (!supabase) {
         if (active) {
           setAnalysts(Array.from(new Set([...(defaultLabel ? [defaultLabel] : []), 'Unassigned'])));
         }

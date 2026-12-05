@@ -107,10 +107,19 @@ class SecurityReportGenerator:
             "top_attack_types": data.get("top_attack_types", []),
             "top_source_ips": data.get("top_source_ips", []),
             "incident_timeline": data.get("incident_timeline", []),
-            "detection_evidence": data.get("detection_evidence", "No detection evidence provided."),
-            "ai_analysis": data.get("ai_analysis", "No AI analysis generated for this report."),
+            "detection_evidence": data.get(
+                "detection_evidence",
+                "No detection evidence provided in telemetry payload."
+            ),
+            "ai_analysis": data.get(
+                "ai_analysis",
+                "No AI analysis generated for this Daily SOC report."
+            ),
             "response_actions": data.get("response_actions", []),
-            "resolution": data.get("resolution", "No resolution summary recorded."),
+            "resolution": data.get(
+                "resolution",
+                "No resolution summary recorded for this reporting window."
+            ),
         }
 
     def _build_incident_payload(self, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -135,10 +144,19 @@ class SecurityReportGenerator:
             "top_attack_types": data.get("top_attack_types", []),
             "top_source_ips": data.get("top_source_ips", []),
             "incident_timeline": data.get("incident_timeline", []),
-            "detection_evidence": data.get("detection_evidence", "No detection evidence recorded."),
-            "ai_analysis": data.get("ai_analysis", "No AI analysis generated for this incident."),
+            "detection_evidence": data.get(
+                "detection_evidence",
+                "No detection evidence recorded in incident telemetry payload."
+            ),
+            "ai_analysis": data.get(
+                "ai_analysis",
+                "No AI analysis generated for this incident investigation."
+            ),
             "response_actions": data.get("response_actions", []),
-            "resolution": data.get("resolution", f"Incident {inc_id} status: {data.get('status', 'OPEN')}."),
+            "resolution": data.get(
+                "resolution",
+                f"Incident {inc_id} status: {data.get('status', 'OPEN')}. Pending analyst verification."
+            ),
         }
 
     def _build_alert_payload(self, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
