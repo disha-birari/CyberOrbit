@@ -4,6 +4,7 @@ import {
   AuthenticatedRequest,
   createRateLimiter,
   createSupabaseAuthMiddleware,
+  embedResolvedIncident,
   hashCollectorToken,
   requireRole,
   resolveIngestOwnerId,
@@ -240,4 +241,57 @@ test('4. Per-user telemetry ingestion resolves collector token hash and enforces
     );
     assert.equal(stamped[0].owner_id, 'user-a-uuid');
   }
+});
+
+test('5. embedResolvedIncident embeds RESOLVED incidents into security_knowledge_embeddings', async () => {
+  let upsertedRows: any[] = [];
+  const mockAi = {
+    models: {
+      embedContent: async () => ({ embedding: { values: [0.25, 0.5, 0.75] } }),
+    },
+  };
+  const mockSupabase = {
+    from(table: string) {
+      assert.equal(table, 'security_knowledge_embeddings');
+      return {
+        upsert: async (rows: any[]) => {
+          upsertedRows = rows;
+          return { error: null };
+        },
+      };
+    },
+  };
+
+  // Non-resolved incident is skipped cleanly
+  const openRes = await embedResolvedIncident({
+    ai: mockAi,
+    supabaseClient: mockSupabase,
+    incident: { id: 'inc-1', status: 'OPEN', title: 'Open Incident' },
+    ownerId: 'user-a-uuid',
+  });
+  assert.equal(openRes.ok, true);
+  assert.equal(openRes.embedded, false);
+
+  // Resolved incident embeds into pgvector table with owner_id
+  const resolvedRes = await embedResolvedIncident({
+    ai: mockAi,
+    supabaseClient: mockSupabase,
+    incident: {
+      id: 'inc-2',
+      status: 'RESOLVED',
+      title: 'C2 Beacon Contained',
+      severity: 'CRITICAL',
+      source_ip: '198.51.100.99',
+      target_asset: 'app-node-01',
+      rule_ids: ['RL-TI-4000'],
+    },
+    ownerId: 'user-a-uuid',
+  });
+  assert.equal(resolvedRes.ok, true);
+  assert.equal(resolvedRes.embedded, true);
+  assert.equal(upsertedRows.length, 1);
+  assert.equal(upsertedRows[0].source_type, 'incident');
+  assert.equal(upsertedRows[0].source_id, 'inc-2');
+  assert.equal(upsertedRows[0].owner_id, 'user-a-uuid');
+  assert.deepEqual(upsertedRows[0].embedding, [0.25, 0.5, 0.75]);
 });

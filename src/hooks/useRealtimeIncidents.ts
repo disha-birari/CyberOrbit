@@ -7,6 +7,7 @@ import {
   SupabaseClientLike,
 } from '../lib/realtimeStream';
 import { useRealtimeController } from './useRealtimeController';
+import { authorizedFetch } from '../lib/apiClient';
 
 export interface NotificationRecord {
   id: string;
@@ -248,6 +249,12 @@ export function useRealtimeIncidents(options: UseRealtimeIncidentsOptions = {}) 
             .map((inc) => (inc.id === normalized.id ? normalized : inc))
             .filter((inc) => matchesIncidentFilter(inc, normalizedFilters))
         );
+        if (newStatus === 'RESOLVED') {
+          void authorizedFetch('/api/incidents/embed', {
+            method: 'POST',
+            body: JSON.stringify({ incident: normalized }),
+          }).catch(() => {});
+        }
         return { ok: true };
       } catch (err) {
         const classified = classifySupabaseError(err);

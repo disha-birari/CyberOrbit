@@ -2,12 +2,22 @@ import argparse
 import logging
 import os
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from backend.collector.stream_bus import TelemetryStreamBus
+from backend.collector.zeek_collector import ZeekCollector
+from backend.config.settings import settings
+from backend.detection.correlation import IncidentCorrelator
 from backend.detection.rules import DetectionRules
 from backend.ml.detector import MLDetector
 from backend.normalizer.ocsf import to_ocsf_detection_finding
+from backend.threat_intel.matcher import InternalDatabaseProvider, ThreatIntelMatcher
+
+try:
+    from supabase import create_client
+except ImportError:
+    create_client = None
 
 logger = logging.getLogger("StreamTelemetryWorker")
 
@@ -27,26 +37,171 @@ class StreamTelemetryWorker:
         consumer_name: str = "worker-01",
         ingest_url: Optional[str] = None,
         collector_token: Optional[str] = None,
+        threat_intel: Optional[ThreatIntelMatcher] = None,
+        correlator: Optional[IncidentCorrelator] = None,
+        supabase_client: Optional[Any] = None,
     ):
         self.stream_bus = stream_bus or TelemetryStreamBus()
         self.group_name = group_name
         self.consumer_name = consumer_name
         self.rules_engine = DetectionRules()
         self.ml_detector = MLDetector()
+        self.threat_intel = threat_intel or ThreatIntelMatcher(
+            providers=[InternalDatabaseProvider()]
+        )
+        self.correlator = correlator or IncidentCorrelator()
+        self.supabase_client = supabase_client
+        if (
+            self.supabase_client is None
+            and create_client is not None
+            and getattr(settings, "SUPABASE_URL", None)
+            and getattr(settings, "SUPABASE_KEY", None)
+        ):
+            try:
+                self.supabase_client = create_client(
+                    settings.SUPABASE_URL, settings.SUPABASE_KEY
+                )
+            except Exception as err:
+                logger.warning(f"Supabase client init failed: {err}")
         self.ingest_url = (ingest_url or os.getenv("CYBERORBIT_INGEST_URL") or "").strip() or None
         self.collector_token = (
             collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
         ).strip() or None
+
+    @staticmethod
+    def _incident_to_db_row(incident: Dict[str, Any], owner_id: Optional[str] = None) -> Dict[str, Any]:
+        inc_key = str(incident.get("incident_id") or uuid.uuid4().hex)
+        scoped_uuid = str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{owner_id or ''}:{inc_key}"))
+        related = []
+        for a in incident.get("alerts", [])[-15:]:
+            related.append({
+                "id": a.get("id") or str(uuid.uuid4()),
+                "rule_id": a.get("rule_id") or "CORRELATED",
+                "rule_name": a.get("rule_name") or a.get("event") or "Security Alert",
+                "severity": a.get("severity") or "MEDIUM",
+                "evidence": a.get("evidence") or a.get("payload_snippet") or "",
+                "timestamp": a.get("timestamp") or incident.get("updated_at"),
+            })
+        row: Dict[str, Any] = {
+            "id": scoped_uuid,
+            "title": incident.get("title") or "Correlated Security Incident",
+            "severity": incident.get("severity") or "MEDIUM",
+            "status": incident.get("status") or "OPEN",
+            "risk_score": int(incident.get("risk_score", 50)),
+            "source_ip": incident.get("source_ip") or "0.0.0.0",
+            "target_asset": incident.get("destination_ip") or "internal-asset",
+            "attack_vector": incident.get("attack_category") or "Correlated Threat",
+            "rule_ids": incident.get("rule_ids") or [],
+            "alert_count": int(incident.get("alert_count", 1)),
+            "evidence_summary": incident.get("evidence_summary") or "",
+            "related_alerts": related,
+            "first_seen_at": incident.get("created_at"),
+            "last_seen_at": incident.get("updated_at"),
+            "created_at": incident.get("created_at"),
+            "updated_at": incident.get("updated_at"),
+        }
+        if owner_id:
+            row["owner_id"] = owner_id
+        return row
+
+    def _enrich_with_threat_intel(self, alert_rec: Dict[str, Any]) -> Dict[str, Any]:
+        matches, enriched = self.threat_intel.match_event(alert_rec)
+        if matches:
+            alert_rec["risk_score"] = enriched.get("risk_score", alert_rec.get("risk_score", 50))
+            alert_rec["severity"] = enriched.get("severity", alert_rec.get("severity", "HIGH"))
+            alert_rec["confidence"] = enriched.get("confidence", alert_rec.get("confidence", 90))
+            alert_rec["payload_snippet"] = enriched.get("payloadSnippet") or alert_rec.get("payload_snippet")
+            alert_rec["evidence"] = enriched.get("evidence") or alert_rec.get("evidence")
+            if isinstance(alert_rec.get("raw_event"), dict):
+                alert_rec["raw_event"]["threat_intel_matches"] = enriched.get("threat_intel_matches", [])
+        elif "risk_score" not in alert_rec:
+            sev_base = {"CRITICAL": 85, "HIGH": 70, "MEDIUM": 50, "LOW": 25}
+            alert_rec["risk_score"] = sev_base.get(str(alert_rec.get("severity", "MEDIUM")).upper(), 50)
+        return alert_rec
+
+    def ingest_zeek_logs(
+        self, log_dir: Optional[str] = None, owner_id: Optional[str] = None
+    ) -> int:
+        collector = ZeekCollector(
+            log_dir=log_dir,
+            owner_id=owner_id,
+            stream_bus=self.stream_bus,
+        )
+        events = collector.run_once()
+        return len(events)
+
+    def embed_resolved_incident(self, incident: Dict[str, Any]) -> bool:
+        """
+        Embeds a resolved incident into public.security_knowledge_embeddings (pgvector)
+        when Gemini API key and Supabase client are configured.
+        """
+        if str(incident.get("status", "")).upper() != "RESOLVED":
+            return False
+        gemini_key = (getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY") or "").strip()
+        if not gemini_key or self.supabase_client is None:
+            return False
+
+        try:
+            import requests
+
+            source_id = str(incident.get("id") or incident.get("incident_id") or "")
+            if not source_id:
+                return False
+            title = str(incident.get("title") or f"Resolved Incident {source_id}")
+            content = (
+                f"Title: {title} | Severity: {incident.get('severity')} | "
+                f"Vector: {incident.get('attack_vector') or incident.get('attack_category')} | "
+                f"Source IP: {incident.get('source_ip')} | Target: {incident.get('target_asset') or incident.get('destination_ip')} | "
+                f"Evidence: {incident.get('evidence_summary') or incident.get('summary') or ''}"
+            )
+            emb_resp = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={gemini_key}",
+                json={
+                    "model": "models/text-embedding-004",
+                    "content": {"parts": [{"text": content}]},
+                },
+                timeout=10,
+            )
+            emb_resp.raise_for_status()
+            values = emb_resp.json().get("embedding", {}).get("values")
+            if not isinstance(values, list) or not values:
+                return False
+
+            row: Dict[str, Any] = {
+                "source_type": "incident",
+                "source_id": source_id,
+                "title": title,
+                "content": content,
+                "metadata": {
+                    "severity": incident.get("severity"),
+                    "source_ip": incident.get("source_ip"),
+                    "rule_ids": incident.get("rule_ids", []),
+                },
+                "embedding": values,
+            }
+            if incident.get("owner_id"):
+                row["owner_id"] = incident["owner_id"]
+
+            self.supabase_client.from_("security_knowledge_embeddings").upsert(
+                [row], on_conflict="source_type,source_id"
+            ).execute()
+            return True
+        except Exception as err:
+            logger.warning(f"Failed to embed resolved incident: {err}")
+            return False
 
     def process_record(self, envelope: Dict[str, Any]) -> Dict[str, Any]:
         target_table = envelope.get("target_table")
         data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
 
         generated_alerts: List[Dict[str, Any]] = []
+        correlated_incidents: Dict[str, Dict[str, Any]] = {}
 
         if target_table == "alerts" and data:
-            generated_alerts.append(data)
+            enriched_alert = self._enrich_with_threat_intel(dict(data))
+            generated_alerts.append(enriched_alert)
         elif target_table == "network_events" and data:
+            ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
             for match in rule_matches:
                 alert_rec = {
@@ -71,6 +226,7 @@ class StreamTelemetryWorker:
                 }
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]
+                self._enrich_with_threat_intel(alert_rec)
                 alert_rec["raw_event"]["ocsf_finding"] = to_ocsf_detection_finding(alert_rec)
                 generated_alerts.append(alert_rec)
 
@@ -102,12 +258,49 @@ class StreamTelemetryWorker:
                 }
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]
+                self._enrich_with_threat_intel(alert_rec)
                 generated_alerts.append(alert_rec)
+
+            if ti_matches and not generated_alerts:
+                alert_rec = {
+                    "severity": ti_alert_base.get("severity", "HIGH"),
+                    "event": ti_alert_base.get("rule_name") or "Threat Intel Match",
+                    "ip": data.get("source_ip") or "0.0.0.0",
+                    "dest_ip": data.get("destination_ip"),
+                    "source_port": data.get("source_port"),
+                    "destination_port": data.get("destination_port"),
+                    "protocol": data.get("protocol"),
+                    "asset": data.get("destination_ip") or "internal-asset",
+                    "timestamp": data.get("timestamp"),
+                    "detected_at": data.get("timestamp"),
+                    "status": "UNREVIEWED",
+                    "confidence": int(ti_alert_base.get("confidence", 90)),
+                    "risk_score": int(ti_alert_base.get("risk_score", 85)),
+                    "payload_snippet": ti_alert_base.get("evidence") or "Threat Intel IOC Match",
+                    "attack_vector": "Threat Intelligence Match",
+                    "rule_id": ti_alert_base.get("rule_id", "RL-TI-4000"),
+                    "rule_name": ti_alert_base.get("rule_name", "Threat Intel Match"),
+                    "source": "stream-worker-ti",
+                    "raw_event": {
+                        "event": data,
+                        "threat_intel_matches": ti_alert_base.get("threat_intel_matches", []),
+                    },
+                }
+                if data.get("owner_id"):
+                    alert_rec["owner_id"] = data["owner_id"]
+                alert_rec["raw_event"]["ocsf_finding"] = to_ocsf_detection_finding(alert_rec)
+                generated_alerts.append(alert_rec)
+
+        for alert_rec in generated_alerts:
+            inc = self.correlator.correlate_alert(alert_rec)
+            db_inc = self._incident_to_db_row(inc, owner_id=alert_rec.get("owner_id"))
+            correlated_incidents[db_inc["id"]] = db_inc
 
         return {
             "target_table": target_table,
             "data": data,
             "generated_alerts": generated_alerts,
+            "correlated_incidents": list(correlated_incidents.values()),
         }
 
     def process_once(self, count: int = 50) -> Dict[str, int]:
@@ -118,10 +311,11 @@ class StreamTelemetryWorker:
             block_ms=200,
         )
         if not entries:
-            return {"processed": 0, "alerts_generated": 0, "acked": 0}
+            return {"processed": 0, "alerts_generated": 0, "incidents_correlated": 0, "acked": 0}
 
         alerts_batch: List[Dict[str, Any]] = []
         events_batch: List[Dict[str, Any]] = []
+        incidents_by_id: Dict[str, Dict[str, Any]] = {}
         msg_ids: List[str] = []
 
         for msg_id, envelope in entries:
@@ -130,8 +324,12 @@ class StreamTelemetryWorker:
             if res["target_table"] == "network_events" and res["data"]:
                 events_batch.append(res["data"])
             alerts_batch.extend(res["generated_alerts"])
+            for inc in res.get("correlated_incidents", []):
+                incidents_by_id[inc["id"]] = inc
 
-        if self.ingest_url and self.collector_token and (alerts_batch or events_batch):
+        incidents_batch = list(incidents_by_id.values())
+
+        if self.ingest_url and self.collector_token and (alerts_batch or events_batch or incidents_batch):
             import requests
             requests.post(
                 self.ingest_url,
@@ -139,14 +337,26 @@ class StreamTelemetryWorker:
                     "X-Collector-Token": self.collector_token,
                     "Content-Type": "application/json",
                 },
-                json={"alerts": alerts_batch, "network_events": events_batch},
+                json={
+                    "alerts": alerts_batch,
+                    "network_events": events_batch,
+                    "incidents": incidents_batch,
+                },
                 timeout=10,
             )
+        elif self.supabase_client is not None and incidents_batch:
+            try:
+                self.supabase_client.from_("incidents").upsert(
+                    incidents_batch, on_conflict="id"
+                ).execute()
+            except Exception as err:
+                logger.warning(f"Failed to upsert correlated incidents: {err}")
 
         acked = self.stream_bus.ack(self.group_name, msg_ids)
         return {
             "processed": len(entries),
             "alerts_generated": len(alerts_batch),
+            "incidents_correlated": len(incidents_batch),
             "acked": acked,
         }
 

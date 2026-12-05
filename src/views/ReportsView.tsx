@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileText, Printer, Sparkles, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { FileText, Printer, Sparkles, AlertTriangle, ShieldCheck, Download } from 'lucide-react';
 import { AnomalyEvent } from '../types';
 import { SocDashboardMetrics, SocServiceHealth } from '../lib/socMetrics';
 import { TrafficAnalyticsResult } from '../lib/trafficAnalytics';
@@ -20,6 +20,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 }) => {
   const reportDate = new Date().toISOString().slice(0, 10);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [copilotError, setCopilotError] = useState<string | null>(null);
   const [aiExecutiveBrief, setAiExecutiveBrief] = useState<string | null>(null);
 
@@ -83,6 +84,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   };
 
+  const handleExportPdf = async () => {
+    setIsExportingPdf(true);
+    setCopilotError(null);
+    try {
+      const res = await authorizedFetch('/api/reports/export-pdf', {
+        method: 'POST',
+        body: JSON.stringify({
+          ai_analysis: aiExecutiveBrief || defaultSummary,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${res.status} exporting PDF report`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cyberorbit-soc-report-${reportDate}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setCopilotError(err?.message || 'Unable to export PDF report.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* Top Controls Banner */}
@@ -105,6 +136,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           >
             <Sparkles className="w-4 h-4 text-[#d49b28]" />
             <span>{isGenerating ? 'Generating...' : 'Refresh Executive Insights'}</span>
+          </button>
+          <button
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            className="bg-[#2d9d78] hover:bg-[#237c5f] text-white px-5 py-2.5 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-2 transition-colors shadow-xs disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" />
+            <span>{isExportingPdf ? 'Exporting PDF...' : 'Download PDF'}</span>
           </button>
           <button
             onClick={() => window.print()}

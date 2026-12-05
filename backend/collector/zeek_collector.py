@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 
 from backend.normalizer.normalizer import normalize_zeek_event
 from backend.config.settings import settings
+from backend.collector.stream_bus import TelemetryStreamBus
 
 try:
     from supabase import create_client, Client
@@ -34,9 +35,17 @@ class ZeekCollector:
     - Duplicate prevention via event fingerprinting
     """
 
-    def __init__(self, log_dir: Optional[Path] = None, owner_id: Optional[str] = None):
+    def __init__(
+        self,
+        log_dir: Optional[Path] = None,
+        owner_id: Optional[str] = None,
+        stream_bus: Optional[TelemetryStreamBus] = None,
+    ):
         self.log_dir = Path(log_dir) if log_dir else settings.SECURITY_DATA_DIR / "zeek-output"
         self.owner_id = (owner_id or os.getenv("COLLECTOR_OWNER_ID") or "").strip() or None
+        self.stream_bus = stream_bus
+        if self.stream_bus is None and os.getenv("ZEEK_PUBLISH_TO_STREAM", "").lower() == "true":
+            self.stream_bus = TelemetryStreamBus()
         self.ingested_hashes: Set[str] = set()
         self.file_offsets: Dict[str, int] = {}
         self.supabase_client: Optional[Client] = None
@@ -204,6 +213,19 @@ class ZeekCollector:
             if norm_events:
                 print(f"[ZeekCollector] Processed {len(norm_events)} new normalized events from {file_path.name}")
                 all_normalized.extend(norm_events)
+
+        if all_normalized and self.stream_bus is not None:
+            stream_records = []
+            for ev in all_normalized:
+                fp = self.compute_fingerprint(ev)
+                scoped_fp = hashlib.sha256(f"{self.owner_id or ''}_{fp}".encode()).hexdigest()
+                enriched_ev = dict(ev)
+                enriched_ev.setdefault("id", str(uuid.UUID(scoped_fp[:32])))
+                enriched_ev.setdefault("source", "zeek")
+                if self.owner_id and not enriched_ev.get("owner_id"):
+                    enriched_ev["owner_id"] = self.owner_id
+                stream_records.append({"target_table": "network_events", "data": enriched_ev})
+            self.stream_bus.publish_batch(stream_records)
 
         if all_normalized and self.supabase_client:
             self.sync_to_supabase(all_normalized)

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -9,6 +10,7 @@ import {
   AuthenticatedRequest,
   createRateLimiter,
   createSupabaseAuthMiddleware,
+  embedResolvedIncident,
   requireRole,
   resolveIngestOwnerId,
   retrieveSimilarSecurityCases,
@@ -249,8 +251,8 @@ Provide a structured analysis including:
         return res.status(503).json({ error: 'Supabase server client not configured.' });
       }
 
-      const { alerts = [], network_events = [], traffic_metrics = [] } = req.body || {};
-      const counts = { alerts: 0, network_events: 0, traffic_metrics: 0 };
+      const { alerts = [], network_events = [], traffic_metrics = [], incidents = [] } = req.body || {};
+      const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
 
       if (Array.isArray(alerts) && alerts.length > 0) {
         const rows = stampTenantOwner(alerts.slice(0, 200), ownerCheck.ownerId);
@@ -271,6 +273,13 @@ Provide a structured analysis including:
         const { error } = await supabaseServer.from('traffic_metrics').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.traffic_metrics = rows.length;
+      }
+
+      if (Array.isArray(incidents) && incidents.length > 0) {
+        const rows = stampTenantOwner(incidents.slice(0, 100), ownerCheck.ownerId);
+        const { error } = await supabaseServer.from('incidents').upsert(rows, { onConflict: 'id' });
+        if (error) throw error;
+        counts.incidents = rows.length;
       }
 
       return res.json({ ok: true, owner_id: ownerCheck.ownerId, ingested: counts });
@@ -638,6 +647,150 @@ Respond strictly with a JSON object matching this schema:
         timestamp,
       },
     });
+  });
+
+  // Embed Resolved Incident into pgvector Knowledge Base
+  app.post('/api/incidents/embed', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { incident } = req.body || {};
+    if (!incident || typeof incident !== 'object') {
+      return res.status(400).json({ error: 'incident object is required.' });
+    }
+    const result = await embedResolvedIncident({
+      ai,
+      supabaseClient: supabaseServer,
+      incident,
+      ownerId: req.actor?.userId ?? null,
+    });
+    if (!result.ok) {
+      return res.status(500).json({ error: result.reason || 'Failed to embed incident.' });
+    }
+    return res.json(result);
+  });
+
+  // Live Tenant PDF Report Export backed by backend/reports/generator.py
+  app.post('/api/reports/export-pdf', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      const aiAnalysisOverride =
+        typeof req.body?.ai_analysis === 'string' && req.body.ai_analysis.trim()
+          ? req.body.ai_analysis.trim()
+          : undefined;
+
+      let totalEvents = 0;
+      let alerts: any[] = [];
+      let incidents: any[] = [];
+      let responseActions: any[] = [];
+
+      if (supabaseServer) {
+        let evQ = supabaseServer.from('network_events').select('id', { count: 'exact', head: true });
+        let alQ = supabaseServer.from('alerts').select('id, event, severity, ip, asset, status, timestamp, payload_snippet').order('timestamp', { ascending: false }).limit(200);
+        let incQ = supabaseServer.from('incidents').select('id, title, severity, status, source_ip, created_at').order('created_at', { ascending: false }).limit(50);
+        let actQ = supabaseServer.from('response_actions').select('action, target, status, timestamp').order('timestamp', { ascending: false }).limit(25);
+
+        if (ownerId) {
+          evQ = evQ.eq('owner_id', ownerId);
+          alQ = alQ.eq('owner_id', ownerId);
+          incQ = incQ.eq('owner_id', ownerId);
+          actQ = actQ.eq('owner_id', ownerId);
+        }
+
+        const [evRes, alRes, incRes, actRes] = await Promise.all([evQ, alQ, incQ, actQ]);
+        totalEvents = evRes.count ?? 0;
+        alerts = Array.isArray(alRes.data) ? alRes.data : [];
+        incidents = Array.isArray(incRes.data) ? incRes.data : [];
+        responseActions = Array.isArray(actRes.data) ? actRes.data : [];
+      }
+
+      const criticalAlerts = alerts.filter((a) => String(a.severity).toUpperCase() === 'CRITICAL').length;
+      const highAlerts = alerts.filter((a) => String(a.severity).toUpperCase() === 'HIGH').length;
+
+      const attackCounts = new Map<string, number>();
+      const ipCounts = new Map<string, number>();
+      for (const a of alerts) {
+        const atk = String(a.event || 'Unknown');
+        attackCounts.set(atk, (attackCounts.get(atk) || 0) + 1);
+        if (a.ip) {
+          const ip = String(a.ip);
+          ipCounts.set(ip, (ipCounts.get(ip) || 0) + 1);
+        }
+      }
+
+      const topAttackTypes = Array.from(attackCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([attack_type, count]) => ({ attack_type, count }));
+
+      const topSourceIps = Array.from(ipCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([ip, count]) => ({ ip, count }));
+
+      const reportPayload: Record<string, any> = {
+        date: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+        executive_summary:
+          alerts.length === 0 && totalEvents === 0
+            ? 'No persisted alerts or network telemetry recorded for this tenant workspace yet.'
+            : `Live tenant SOC snapshot: ${totalEvents} network events, ${alerts.length} alerts (${criticalAlerts} critical, ${highAlerts} high), and ${incidents.length} correlated incidents.`,
+        total_events: totalEvents,
+        total_alerts: alerts.length,
+        critical_alerts: criticalAlerts,
+        high_alerts: highAlerts,
+        incidents_count: incidents.length,
+        top_attack_types: topAttackTypes,
+        top_source_ips: topSourceIps,
+        incident_timeline: incidents.slice(0, 10).map((inc) => ({
+          timestamp: inc.created_at,
+          event: `${inc.title} [${inc.status}]`,
+          ip: inc.source_ip || 'N/A',
+        })),
+        detection_evidence:
+          alerts.slice(0, 5).map((a) => `[${a.severity}] ${a.event} (${a.ip} -> ${a.asset})`).join('\n') ||
+          'No persisted alert evidence recorded.',
+        ...(aiAnalysisOverride ? { ai_analysis: aiAnalysisOverride } : {}),
+        response_actions: responseActions.map((r) => `${r.action} on ${r.target} (${r.status})`),
+        resolution:
+          incidents.filter((i) => String(i.status).toUpperCase() === 'RESOLVED').length > 0
+            ? `${incidents.filter((i) => String(i.status).toUpperCase() === 'RESOLVED').length} incident(s) marked RESOLVED.`
+            : 'No resolved incidents recorded in this reporting window.',
+      };
+
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || 'python').trim();
+      const pyScript = [
+        'import json, sys',
+        'from backend.reports.generator import generate_daily_soc_report',
+        'payload = json.loads(sys.stdin.read() or "{}")',
+        'pdf_bytes = generate_daily_soc_report(data=payload)',
+        'sys.stdout.buffer.write(pdf_bytes)',
+      ].join('; ');
+
+      const pdfBytes = await new Promise<Buffer>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], {
+          cwd: process.cwd(),
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        const stdoutChunks: Buffer[] = [];
+        const stderrChunks: Buffer[] = [];
+        proc.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+        proc.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+        proc.on('error', reject);
+        proc.on('close', (code) => {
+          if (code !== 0) {
+            reject(new Error(Buffer.concat(stderrChunks).toString('utf8') || `Python exited with ${code}`));
+            return;
+          }
+          resolve(Buffer.concat(stdoutChunks));
+        });
+        proc.stdin.write(JSON.stringify(reportPayload));
+        proc.stdin.end();
+      });
+
+      const dateSlug = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="cyberorbit-soc-report-${dateSlug}.pdf"`);
+      return res.send(pdfBytes);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to generate PDF report.' });
+    }
   });
 
   // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)

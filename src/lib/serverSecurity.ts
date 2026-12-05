@@ -208,6 +208,74 @@ export async function retrieveSimilarSecurityCases(params: {
   }
 }
 
+export async function embedResolvedIncident(params: {
+  ai: any;
+  supabaseClient: { from: (table: string) => any } | null;
+  incident: Record<string, any>;
+  ownerId?: string | null;
+}): Promise<{ ok: boolean; embedded: boolean; reason?: string }> {
+  const { ai, supabaseClient, incident, ownerId = null } = params;
+  if (!incident || String(incident.status || '').toUpperCase() !== 'RESOLVED') {
+    return { ok: true, embedded: false, reason: 'Incident is not RESOLVED.' };
+  }
+  if (!ai || !supabaseClient) {
+    return { ok: true, embedded: false, reason: 'Gemini or Supabase client unavailable.' };
+  }
+
+  try {
+    const sourceId = String(incident.id || '');
+    if (!sourceId) {
+      return { ok: false, embedded: false, reason: 'Missing incident id.' };
+    }
+    const title = String(incident.title || `Resolved Incident ${sourceId}`);
+    const content = [
+      `Title: ${title}`,
+      incident.severity ? `Severity: ${incident.severity}` : '',
+      incident.attack_vector ? `Vector: ${incident.attack_vector}` : '',
+      incident.source_ip ? `Source IP: ${incident.source_ip}` : '',
+      incident.target_asset ? `Target: ${incident.target_asset}` : '',
+      incident.evidence_summary || incident.summary ? `Evidence: ${incident.evidence_summary || incident.summary}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const embRes = await ai.models.embedContent({
+      model: 'text-embedding-004',
+      contents: content,
+    });
+    const values = embRes?.embeddings?.[0]?.values || embRes?.embedding?.values;
+    if (!Array.isArray(values) || values.length === 0) {
+      return { ok: false, embedded: false, reason: 'Empty embedding returned.' };
+    }
+
+    const row: Record<string, any> = {
+      source_type: 'incident',
+      source_id: sourceId,
+      title,
+      content,
+      metadata: {
+        severity: incident.severity || null,
+        source_ip: incident.source_ip || null,
+        rule_ids: Array.isArray(incident.rule_ids) ? incident.rule_ids : [],
+      },
+      embedding: values,
+    };
+    if (ownerId) {
+      row.owner_id = ownerId;
+    }
+
+    const { error } = await supabaseClient
+      .from('security_knowledge_embeddings')
+      .upsert([row], { onConflict: 'source_type,source_id' });
+    if (error) {
+      return { ok: false, embedded: false, reason: error.message };
+    }
+    return { ok: true, embedded: true };
+  } catch (err: any) {
+    return { ok: false, embedded: false, reason: err?.message || 'Embedding failed.' };
+  }
+}
+
 export function hashCollectorToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
 }
