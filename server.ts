@@ -398,11 +398,14 @@ Respond strictly with a JSON object matching this schema:
         // Fall back to memoryAuditLogs below
       }
     }
-    return res.json(memoryAuditLogs);
+    const scopedLogs = req.actor?.userId
+      ? memoryAuditLogs.filter((l) => l.owner_id === req.actor?.userId)
+      : memoryAuditLogs;
+    return res.json(scopedLogs);
   });
 
   app.post('/api/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { user, action, entity, old_value = null, new_value = null, timestamp } = req.body || {};
+    const { action, entity, old_value = null, new_value = null, timestamp } = req.body || {};
     const actionClean = String(action || '').toUpperCase().trim();
 
     if (!VALID_AUDIT_ACTIONS.includes(actionClean)) {
@@ -413,7 +416,7 @@ Respond strictly with a JSON object matching this schema:
 
     const newRecord: Record<string, any> = {
       id: crypto.randomUUID(),
-      user: req.actor?.email || user || 'SYSTEM',
+      user: req.actor?.email || 'SYSTEM',
       action: actionClean,
       entity: entity || 'N/A',
       old_value,
@@ -439,14 +442,17 @@ Respond strictly with a JSON object matching this schema:
         // Fall back to memoryResponseActions
       }
     }
-    return res.json(memoryResponseActions);
+    const scopedActions = req.actor?.userId
+      ? memoryResponseActions.filter((a) => a.owner_id === req.actor?.userId)
+      : memoryResponseActions;
+    return res.json(scopedActions);
   });
 
   app.post('/api/response-actions/recommend', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { action, target, reason, requested_by, incident_id, alert_id } = req.body || {};
+    const { action, target, reason, incident_id, alert_id } = req.body || {};
     const newRecord: Record<string, any> = {
       id: crypto.randomUUID(),
-      requested_by: req.actor?.email || requested_by || 'Gemini SOC Copilot',
+      requested_by: req.actor?.email || 'Gemini SOC Copilot',
       approved_by: 'Pending Analyst Review',
       action: action || 'monitor_traffic',
       target: target || 'Unknown Target',
@@ -486,7 +492,7 @@ Respond strictly with a JSON object matching this schema:
   });
 
   app.post('/api/response-actions/decide', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { action_id, decision, approved_by } = req.body || {};
+    const { action_id, decision } = req.body || {};
     if (decision !== 'APPROVED' && decision !== 'REJECTED') {
       return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
     }
@@ -498,7 +504,9 @@ Respond strictly with a JSON object matching this schema:
       const { data } = await q;
       record = Array.isArray(data) ? data[0] : undefined;
     } else {
-      record = memoryResponseActions.find((a) => a.id === action_id);
+      record = memoryResponseActions.find(
+        (a) => a.id === action_id && (!req.actor?.userId || a.owner_id === req.actor.userId)
+      );
     }
 
     if (!record) {
@@ -506,7 +514,7 @@ Respond strictly with a JSON object matching this schema:
     }
 
     const oldStatus = record.status;
-    const actorName = req.actor?.email || approved_by || 'SOC Lead';
+    const actorName = req.actor?.email || 'SOC Lead';
     const nowIso = new Date().toISOString();
     let nextStatus: string = decision;
     let cmd: string | null = null;
@@ -553,9 +561,9 @@ Respond strictly with a JSON object matching this schema:
     return res.json(record);
   });
 
-  // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST)
+  // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST, INVESTIGATE_HOST)
   app.post('/api/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { action, target, reason, requested_by, approved_by, incident_id } = req.body || {};
+    const { action, target, reason, incident_id } = req.body || {};
     const actionUpper = String(action || 'BLOCK_IP').toUpperCase();
 
     let cmd = `[SIMULATED] iptables -A INPUT -s ${target} -j DROP`;
@@ -570,18 +578,22 @@ Respond strictly with a JSON object matching this schema:
       cmd = `[SIMULATED] network-cli host isolate --target=${target} --policy=quarantine-vlan`;
       details = `Simulated quarantining host ${target} into isolated VLAN segment.`;
       incStatus = 'CONTAINED';
-    } else if (actionUpper === 'MONITOR_HOST') {
+    } else if (actionUpper === 'MONITOR_HOST' || actionUpper === 'MONITOR_TRAFFIC') {
       cmd = `[SIMULATED] tcpdump -i any host ${target} -w /var/log/cyberorbit/monitor-${target}.pcap`;
       details = `Simulated deep packet capture stream initiated for host ${target}.`;
+      incStatus = 'INVESTIGATING';
+    } else if (actionUpper === 'INVESTIGATE_HOST') {
+      cmd = `[SIMULATED] soc-collector capture-dump --host=${target}`;
+      details = `Simulated forensic artifact capture initiated for host ${target}.`;
       incStatus = 'INVESTIGATING';
     }
 
     const timestamp = new Date().toISOString();
-    const actorName = req.actor?.email || approved_by || 'SOC Lead';
+    const actorName = req.actor?.email || 'SOC Lead';
     const actionRecord: Record<string, any> = {
       id: crypto.randomUUID(),
       ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
-      requested_by: req.actor?.email || requested_by || 'Gemini SOC Copilot',
+      requested_by: actorName,
       approved_by: actorName,
       action: actionUpper,
       target: target || 'Unknown Target',
@@ -593,7 +605,10 @@ Respond strictly with a JSON object matching this schema:
     };
 
     if (supabaseServer) {
-      await supabaseServer.from('response_actions').insert([actionRecord]);
+      const { error } = await supabaseServer.from('response_actions').insert([actionRecord]);
+      if (error) {
+        return res.status(500).json({ error: error.message });
+      }
     } else {
       memoryResponseActions.unshift(actionRecord);
     }
@@ -628,6 +643,12 @@ Respond strictly with a JSON object matching this schema:
   // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Explicit JSON error handler for /api/* (e.g. malformed JSON bodies from express.json())
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = err?.status || err?.statusCode || 500;
+    res.status(status).json({ error: err?.message || 'Internal server error.' });
   });
 
   // Vite middleware or production build handling
