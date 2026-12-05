@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { authorizedFetch } from '../lib/apiClient';
+import { useAuth } from '../context/AuthContext';
 import {
   ShieldAlert,
   CheckCircle,
@@ -10,7 +11,6 @@ import {
   AlertTriangle,
   Clock,
   Radio,
-  Search,
   Lock,
 } from 'lucide-react';
 
@@ -33,10 +33,13 @@ interface HumanInTheLoopResponsePanelProps {
 
 export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelProps> = ({
   onTriggerToast,
-  currentOperatorName = 'Sarah Chen (SOC Lead)',
+  currentOperatorName,
 }) => {
+  const { profile, permissions, role } = useAuth();
+  const effectiveOperatorName = currentOperatorName || profile.name;
   const [actions, setActions] = useState<ResponseActionRecordUI[]>([]);
   const [loading, setLoading] = useState(false);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchActions = async () => {
@@ -62,14 +65,21 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
   }, []);
 
   const handleDecide = async (actionId: string, decision: 'APPROVED' | 'REJECTED') => {
+    if (!permissions.canApproveResponseActions) {
+      const msg = `Permission Denied: Role '${role}' cannot approve or reject containment actions.`;
+      setActionError(msg);
+      onTriggerToast(msg);
+      return;
+    }
     setActionError(null);
+    setBusyActionId(actionId);
     try {
       const res = await authorizedFetch('/api/response-actions/decide', {
         method: 'POST',
         body: JSON.stringify({
           action_id: actionId,
           decision,
-          approved_by: currentOperatorName,
+          approved_by: effectiveOperatorName,
         }),
       });
 
@@ -83,12 +93,14 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
         prev.map((a) => (a.id === actionId ? updatedRecord : a))
       );
       onTriggerToast(
-        `Action ${updatedRecord.action} on ${updatedRecord.target} was ${decision} by ${currentOperatorName}`
+        `Action ${updatedRecord.action} on ${updatedRecord.target} was ${decision} by ${effectiveOperatorName}`
       );
     } catch (err: any) {
       const msg = err?.message || 'Failed to persist response decision.';
       setActionError(msg);
       onTriggerToast(msg);
+    } finally {
+      setBusyActionId(null);
     }
   };
 
@@ -168,7 +180,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
             </span>
           </h3>
           <span className="text-[11px] font-bold text-[#6c8582]">
-            Current Operator: <span className="text-[#334d4a] font-extrabold">{currentOperatorName}</span>
+            Current Operator: <span className="text-[#334d4a] font-extrabold">{effectiveOperatorName}</span>
           </span>
         </div>
 
@@ -222,15 +234,17 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                   {/* Approve / Reject Decision Buttons */}
                   <div className="flex items-center gap-2.5">
                     <button
+                      disabled={!permissions.canApproveResponseActions || busyActionId === rec.id}
                       onClick={() => handleDecide(rec.id, 'APPROVED')}
-                      className="bg-[#2d9d78] hover:bg-[#238062] text-white px-5 py-2.5 rounded-full font-extrabold text-xs border-none cursor-pointer flex items-center gap-1.5 shadow-xs hover:shadow transition-all"
+                      className="bg-[#2d9d78] hover:bg-[#238062] text-white px-5 py-2.5 rounded-full font-extrabold text-xs border-none cursor-pointer flex items-center gap-1.5 shadow-xs hover:shadow transition-all disabled:opacity-50"
                     >
                       <CheckCircle className="w-4 h-4" />
-                      <span>Approve</span>
+                      <span>{busyActionId === rec.id ? 'Saving...' : 'Approve'}</span>
                     </button>
                     <button
+                      disabled={!permissions.canApproveResponseActions || busyActionId === rec.id}
                       onClick={() => handleDecide(rec.id, 'REJECTED')}
-                      className="bg-[#f0f5f3] hover:bg-[#e3eae7] text-[#d94b4b] border border-[#d4deda] hover:border-[#f8b4b4] px-4 py-2.5 rounded-full font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all"
+                      className="bg-[#f0f5f3] hover:bg-[#e3eae7] text-[#d94b4b] border border-[#d4deda] hover:border-[#f8b4b4] px-4 py-2.5 rounded-full font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all disabled:opacity-50"
                     >
                       <XCircle className="w-4 h-4 text-[#d94b4b]" />
                       <span>Reject</span>
@@ -247,22 +261,22 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
         <h3 className="font-display text-base font-extrabold text-[#253835] m-0 mb-4 flex items-center gap-2">
           <Activity className="w-4 h-4 text-[#334d4a]" />
-          <span>Response Decisions Audit Log (`response_actions`)</span>
+          <span>Response Decisions Audit Log ({historyActions.length})</span>
         </h3>
 
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr className="border-b border-[#d4deda]">
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">ACTION & TARGET</th>
-                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">REQUESTED BY</th>
+                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">ACTION &amp; TARGET</th>
+                <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">REASON / COMMAND</th>
                 <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">APPROVED BY</th>
                 <th className="text-left py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">TIMESTAMP</th>
                 <th className="text-right py-3 px-3 text-[10px] font-bold text-[#6c8582] uppercase">STATUS</th>
               </tr>
             </thead>
             <tbody>
-              {actions.map((rec) => {
+              {historyActions.map((rec) => {
                 const badge = getActionBadge(rec.action);
                 return (
                   <tr key={rec.id} className="border-b border-[#edf2f0] hover:bg-[#f0f5f3]">
@@ -274,7 +288,12 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                         <span className="font-mono-code font-bold text-[#253835]">{rec.target}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-3 font-semibold text-[#334d4a]">{rec.requested_by}</td>
+                    <td className="py-3 px-3 text-[#334d4a]">
+                      <div className="font-medium">{rec.reason}</div>
+                      {rec.command_executed && (
+                        <code className="text-[10px] text-[#6c8582] block mt-0.5">{rec.command_executed}</code>
+                      )}
+                    </td>
                     <td className="py-3 px-3 font-semibold text-[#253835]">{rec.approved_by}</td>
                     <td className="py-3 px-3 font-mono-code text-[11px] text-[#6c8582]">
                       {new Date(rec.timestamp).toLocaleString()}
@@ -282,7 +301,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                     <td className="py-3 px-3 text-right">
                       <span
                         className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase inline-block border ${
-                          rec.status === 'APPROVED' || rec.status === 'EXECUTED'
+                          rec.status === 'APPROVED' || rec.status === 'EXECUTED' || rec.status === 'SIMULATED'
                             ? 'bg-[#e8f5e9] text-[#2d9d78] border-[#a5d6a7]'
                             : rec.status === 'REJECTED'
                             ? 'bg-[#fde8e8] text-[#d94b4b] border-[#f8b4b4]'

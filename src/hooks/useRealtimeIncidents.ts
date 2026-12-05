@@ -137,7 +137,7 @@ function combineStates(states: RealtimeConnectionState[]): RealtimeConnectionSta
 export function useRealtimeIncidents(options: UseRealtimeIncidentsOptions = {}) {
   const {
     enabled = true,
-    includeNotifications = true,
+    includeNotifications = false,
     page = 1,
     pageSize = 30,
     notificationsPageSize = 20,

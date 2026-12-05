@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   X,
   Shield,
@@ -20,18 +21,10 @@ import {
 interface IncidentDetailDrawerProps {
   incident: CyberIncident | null;
   onClose: () => void;
-  onUpdateStatus: (incidentId: string, status: IncidentStatusType) => void;
-  onAssignAnalyst: (incidentId: string, analystName: string) => void;
+  onUpdateStatus: (incidentId: string, status: IncidentStatusType) => Promise<{ ok: boolean; error?: string }>;
+  onAssignAnalyst: (incidentId: string, analystName: string) => Promise<{ ok: boolean; error?: string }>;
   onTriggerToast: (msg: string) => void;
 }
-
-const ANALYSTS = [
-  'Sarah Chen (SOC Lead)',
-  'Alex Mercer (Senior Threat Hunter)',
-  'Elena Rostova (Incident Responder)',
-  'Marcus Vance (SecOps Engineer)',
-  'Unassigned',
-];
 
 export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   incident,
@@ -40,8 +33,53 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   onAssignAnalyst,
   onTriggerToast,
 }) => {
-  const { profile } = useAuth();
+  const { profile, permissions } = useAuth();
+  const [analysts, setAnalysts] = useState<string[]>(['Unassigned']);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const defaultLabel = profile?.name ? `${profile.name} (${profile.role.toUpperCase()})` : null;
+
+    const loadAnalysts = async () => {
+      if (!isSupabaseConfigured || !supabase) {
+        if (active) {
+          setAnalysts(Array.from(new Set([...(defaultLabel ? [defaultLabel] : []), 'Unassigned'])));
+        }
+        return;
+      }
+      const { data } = await supabase
+        .from('user_profiles')
+        .select('name, role')
+        .in('role', ['admin', 'analyst', 'soc_lead', 'responder'])
+        .limit(25);
+      if (!active) return;
+      const loaded = (data ?? [])
+        .map((row: { name?: string | null; role?: string | null }) =>
+          row.name ? `${row.name}${row.role ? ` (${row.role.toUpperCase()})` : ''}` : null
+        )
+        .filter((v): v is string => Boolean(v));
+      setAnalysts(
+        Array.from(
+          new Set([
+            ...(defaultLabel ? [defaultLabel] : []),
+            ...loaded,
+            ...(incident?.assigned_to ? [incident.assigned_to] : []),
+            'Unassigned',
+          ])
+        )
+      );
+    };
+
+    void loadAnalysts();
+    return () => {
+      active = false;
+    };
+  }, [profile?.name, profile?.role, incident?.assigned_to]);
+
   if (!incident) return null;
+
+  const canTriage = permissions.canTriageAlerts && !busy;
 
   const getSeverityStyle = (severity: SeverityLevel) => {
     switch (severity) {
@@ -86,33 +124,40 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
     return 'text-[#2d9d78] bg-[#e8f5e9] border-[#a5d6a7]';
   };
 
-  const handleAcknowledge = () => {
-    onUpdateStatus(incident.id, 'ACKNOWLEDGED');
-    logAuditAction({
-      user: profile?.email || 'ANALYST',
-      action: 'INCIDENT_UPDATED',
-      entity: incident.id,
-      old_value: { status: incident.status },
-      new_value: { status: 'ACKNOWLEDGED' },
-    });
-    onTriggerToast(`Incident ${incident.id} marked as ACKNOWLEDGED`);
+  const handleStatusTransition = async (nextStatus: IncidentStatusType) => {
+    if (!canTriage) return;
+    setBusy(true);
+    try {
+      const res = await onUpdateStatus(incident.id, nextStatus);
+      if (!res.ok) {
+        onTriggerToast(res.error || `Failed to update incident ${incident.id} to ${nextStatus}`);
+        return;
+      }
+      await logAuditAction({
+        user: profile?.email || 'ANALYST',
+        action: nextStatus === 'RESOLVED' ? 'INCIDENT_RESOLVED' : 'INCIDENT_UPDATED',
+        entity: incident.id,
+        old_value: { status: incident.status },
+        new_value: { status: nextStatus },
+      });
+      onTriggerToast(`Incident ${incident.id} marked as ${nextStatus}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleResolve = () => {
-    onUpdateStatus(incident.id, 'RESOLVED');
-    logAuditAction({
-      user: profile?.email || 'ANALYST',
-      action: 'INCIDENT_RESOLVED',
-      entity: incident.id,
-      old_value: { status: incident.status },
-      new_value: { status: 'RESOLVED' },
-    });
-    onTriggerToast(`Incident ${incident.id} marked as RESOLVED`);
-  };
+  const handleAcknowledge = () => void handleStatusTransition('ACKNOWLEDGED');
+
+  const handleResolve = () => void handleStatusTransition('RESOLVED');
 
   return (
     <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-3xl h-full flex flex-col shadow-2xl border-l border-[#d4deda] overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Incident ${incident.id}`}
+        className="bg-white w-full max-w-3xl h-full flex flex-col shadow-2xl border-l border-[#d4deda] overflow-hidden"
+      >
         {/* Header */}
         <div className="p-6 bg-[#334d4a] text-white flex justify-between items-start shrink-0">
           <div>
@@ -163,10 +208,10 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
               <div className="flex items-baseline gap-1.5 mt-1">
                 <span
                   className={`text-2xl font-extrabold font-display px-2 py-0.5 rounded-lg border ${getRiskScoreColor(
-                    incident.risk_score || 70
+                    incident.risk_score ?? 0
                   )}`}
                 >
-                  {incident.risk_score || 70}
+                  {incident.risk_score ?? 0}
                 </span>
                 <span className="text-xs text-[#6c8582] font-semibold">/100</span>
               </div>
@@ -211,11 +256,11 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleAcknowledge}
-                  disabled={incident.status === 'ACKNOWLEDGED'}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all ${
-                    incident.status === 'ACKNOWLEDGED'
-                      ? 'bg-[#d49b28]/20 text-[#d49b28] cursor-default'
-                      : 'bg-[#d49b28] hover:bg-[#b8821a] text-white shadow-sm'
+                  disabled={!canTriage || incident.status === 'ACKNOWLEDGED'}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold border-none flex items-center gap-1.5 transition-all ${
+                    !canTriage || incident.status === 'ACKNOWLEDGED'
+                      ? 'bg-[#d49b28]/20 text-[#d49b28] cursor-not-allowed opacity-70'
+                      : 'bg-[#d49b28] hover:bg-[#b8821a] text-white shadow-sm cursor-pointer'
                   }`}
                 >
                   <UserCheck className="w-4 h-4" />
@@ -224,11 +269,11 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
 
                 <button
                   onClick={handleResolve}
-                  disabled={incident.status === 'RESOLVED'}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all ${
-                    incident.status === 'RESOLVED'
-                      ? 'bg-[#2d9d78]/20 text-[#2d9d78] cursor-default'
-                      : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white shadow-sm'
+                  disabled={!canTriage || incident.status === 'RESOLVED'}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold border-none flex items-center gap-1.5 transition-all ${
+                    !canTriage || incident.status === 'RESOLVED'
+                      ? 'bg-[#2d9d78]/20 text-[#2d9d78] cursor-not-allowed opacity-70'
+                      : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white shadow-sm cursor-pointer'
                   }`}
                 >
                   <CheckCircle2 className="w-4 h-4" />
@@ -238,12 +283,12 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                 {/* Status Dropdown Selector */}
                 <select
                   value={incident.status}
+                  disabled={!canTriage}
                   onChange={(e) => {
                     const st = e.target.value as IncidentStatusType;
-                    onUpdateStatus(incident.id, st);
-                    onTriggerToast(`Status changed to ${st}`);
+                    void handleStatusTransition(st);
                   }}
-                  className="bg-[#f0f5f3] text-[#253835] text-xs font-bold py-2 px-3 rounded-xl border border-[#d4deda] outline-none cursor-pointer"
+                  className="bg-[#f0f5f3] text-[#253835] text-xs font-bold py-2 px-3 rounded-xl border border-[#d4deda] outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <option value="OPEN">Set Status: OPEN</option>
                   <option value="ACKNOWLEDGED">Set Status: ACKNOWLEDGED</option>
@@ -260,13 +305,24 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                 <span className="text-xs font-bold text-[#6c8582]">Assignee:</span>
                 <select
                   value={incident.assigned_to || 'Unassigned'}
-                  onChange={(e) => {
-                    onAssignAnalyst(incident.id, e.target.value);
-                    onTriggerToast(`Assigned to ${e.target.value}`);
+                  disabled={!canTriage}
+                  onChange={async (e) => {
+                    const analyst = e.target.value;
+                    setBusy(true);
+                    try {
+                      const res = await onAssignAnalyst(incident.id, analyst);
+                      onTriggerToast(
+                        res.ok
+                          ? `Assigned to ${analyst}`
+                          : res.error || `Failed to assign ${analyst}`
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
                   }}
-                  className="bg-[#334d4a]/10 text-[#334d4a] text-xs font-bold py-2 px-3 rounded-xl border border-[#334d4a]/20 outline-none cursor-pointer"
+                  className="bg-[#334d4a]/10 text-[#334d4a] text-xs font-bold py-2 px-3 rounded-xl border border-[#334d4a]/20 outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {ANALYSTS.map((name) => (
+                  {analysts.map((name) => (
                     <option key={name} value={name}>
                       {name}
                     </option>
@@ -320,7 +376,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-[#6c8582] mt-0.5">
-                  Correlated {incident.rule_ids?.join(', ') || 'RL-2001'} rule detections into unified campaign.
+                  Correlated {incident.rule_ids?.length ? incident.rule_ids.join(', ') : 'correlated'} rule detections into unified campaign.
                 </p>
               </div>
 
@@ -385,7 +441,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                   ) : (
                     <tr className="border-b border-[#edf2f0]">
                       <td className="py-2.5 px-2 font-mono-code font-bold text-[#334d4a]">
-                        {incident.rule_ids?.[0] || 'RL-2001'}
+                        {incident.rule_ids?.[0] || 'CORRELATED'}
                       </td>
                       <td className="py-2.5 px-2 font-semibold text-[#253835]">
                         {incident.title}

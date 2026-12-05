@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Activity, ShieldCheck, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useRealtimeNetworkEvents } from '../hooks/useRealtimeNetworkEvents';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
+import { NetworkEvent } from '../types/network';
 
 interface LiveTrafficViewProps {
   onInspectEntity?: (target: string) => void;
@@ -11,10 +12,12 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
   const [page, setPage] = useState(1);
   const [protocolFilter, setProtocolFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedEvent, setSelectedEvent] = useState<NetworkEvent | null>(null);
   const pageSize = 50;
 
   const {
     networkEvents,
+    eventsTotalCount,
     loading,
     connectionState,
     error,
@@ -100,7 +103,8 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
         <div className="flex justify-between items-center mb-4">
           <div className="font-display text-base font-extrabold text-[#253835]">
-            Active Connection Sockets ({networkEvents.length}) · Page {page}
+            Persisted Network Events ({networkEvents.length}
+            {eventsTotalCount !== null ? ` of ${eventsTotalCount}` : ''}) · Page {page}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -167,14 +171,21 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
               </thead>
               <tbody>
                 {networkEvents.map((ev) => (
-                  <tr key={ev.id} className="border-b border-[#edf2f0] hover:bg-[#f0f5f3]">
+                  <tr
+                    key={ev.id}
+                    onClick={() => setSelectedEvent(ev)}
+                    className="border-b border-[#edf2f0] hover:bg-[#f0f5f3] cursor-pointer"
+                  >
                     <td className="py-3 px-3 font-mono-code text-[11px] text-[#6c8582]">
                       {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                     </td>
                     <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">
                       {ev.source_ip && onInspectEntity ? (
                         <button
-                          onClick={() => onInspectEntity(ev.source_ip!)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspectEntity(ev.source_ip!);
+                          }}
                           className="font-mono-code font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
                         >
                           {ev.source_ip}
@@ -204,6 +215,42 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
           )}
         </div>
       </div>
+
+      {/* Packet / Flow Detail Drawer */}
+      {selectedEvent && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end">
+          <div className="bg-white w-full max-w-xl h-full flex flex-col shadow-2xl border-l border-[#d4deda]">
+            <div className="p-5 bg-[#334d4a] text-white flex justify-between items-center">
+              <div>
+                <div className="text-[10px] font-bold text-[#d49b28] uppercase">
+                  Network Event Detail · {selectedEvent.source || 'suricata'}
+                </div>
+                <div className="font-mono-code text-sm font-bold">
+                  {selectedEvent.source_ip || 'N/A'}:{selectedEvent.source_port ?? '*'} →{' '}
+                  {selectedEvent.destination_ip || 'N/A'}:{selectedEvent.destination_port ?? '*'}
+                </div>
+              </div>
+              <button
+                onClick={() => setSelectedEvent(null)}
+                className="p-1.5 rounded-full bg-white/10 text-white border-none cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 bg-[#f8faf9] p-3.5 rounded-xl border border-[#d4deda]">
+                <div><span className="text-[#6c8582] block">Protocol / Type</span><b>{selectedEvent.protocol || 'N/A'} · {selectedEvent.event_type || 'flow'}</b></div>
+                <div><span className="text-[#6c8582] block">Application</span><b>{selectedEvent.application || 'Unclassified'}</b></div>
+                <div><span className="text-[#6c8582] block">Bytes (In / Out)</span><b>{selectedEvent.bytes_in} / {selectedEvent.bytes_out}</b></div>
+                <div><span className="text-[#6c8582] block">Packets (In / Out)</span><b>{selectedEvent.packets_in} / {selectedEvent.packets_out}</b></div>
+              </div>
+              <pre className="bg-[#253835] text-[#86efac] p-3.5 rounded-xl font-mono-code text-[11px] overflow-x-auto m-0">
+                {JSON.stringify(selectedEvent.raw_event || selectedEvent, null, 2)}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

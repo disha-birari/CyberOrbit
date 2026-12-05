@@ -1,27 +1,25 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { Toast } from './components/Toast';
-import { RoleSwitcherModal } from './components/RoleSwitcherModal';
 import { LoginFormModal } from './components/LoginFormModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { EntityDossierDrawer } from './components/EntityDossierDrawer';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
   NavigationTab,
-  Operator,
   AnomalyEvent,
   SecurityRule,
   ThreatVector,
   TrafficPoint,
   ChatMessage,
 } from './types';
-import { OPERATOR_PROFILES } from './data/mockData';
 
 import { useRealtimeAlerts } from './hooks/useRealtimeAlerts';
 import { useRealtimeNetworkEvents } from './hooks/useRealtimeNetworkEvents';
 import { useRealtimeRules } from './hooks/useRealtimeRules';
 import { useRealtimeThreatIntel } from './hooks/useRealtimeThreatIntel';
+import { useRealtimeIncidents } from './hooks/useRealtimeIncidents';
 import { RealtimeStatusBanner } from './components/RealtimeStatusBanner';
 import { supabase } from './lib/supabase';
 import { RealtimeConnectionState } from './lib/realtimeStream';
@@ -37,13 +35,28 @@ import {
 } from './lib/trafficAnalytics';
 
 import { OverviewView } from './views/OverviewView';
-import { IncidentsView } from './views/IncidentsView';
-import { LiveTrafficView } from './views/LiveTrafficView';
-import { ThreatIntelView } from './views/ThreatIntelView';
-import { AlertsConsoleView } from './views/AlertsConsoleView';
-import { RulesEngineView } from './views/RulesEngineView';
-import { AttackReplayView } from './views/AttackReplayView';
-import { ReportsView } from './views/ReportsView';
+
+const IncidentsView = lazy(() =>
+  import('./views/IncidentsView').then((m) => ({ default: m.IncidentsView }))
+);
+const LiveTrafficView = lazy(() =>
+  import('./views/LiveTrafficView').then((m) => ({ default: m.LiveTrafficView }))
+);
+const ThreatIntelView = lazy(() =>
+  import('./views/ThreatIntelView').then((m) => ({ default: m.ThreatIntelView }))
+);
+const AlertsConsoleView = lazy(() =>
+  import('./views/AlertsConsoleView').then((m) => ({ default: m.AlertsConsoleView }))
+);
+const RulesEngineView = lazy(() =>
+  import('./views/RulesEngineView').then((m) => ({ default: m.RulesEngineView }))
+);
+const AttackReplayView = lazy(() =>
+  import('./views/AttackReplayView').then((m) => ({ default: m.AttackReplayView }))
+);
+const ReportsView = lazy(() =>
+  import('./views/ReportsView').then((m) => ({ default: m.ReportsView }))
+);
 
 function CyberOrbitApp() {
   const [activeTab, setActiveTab] = useState<NavigationTab>('overview');
@@ -61,10 +74,6 @@ function CyberOrbitApp() {
     profile,
     user,
   } = useAuth();
-
-  // Operator Profile
-  const [operator, setOperator] = useState<Operator>(OPERATOR_PROFILES[0]);
-  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
 
   // Simulation & Stream Control
   const [isSimulating, setIsSimulating] = useState(false);
@@ -150,6 +159,12 @@ function CyberOrbitApp() {
     pageSize: 20,
   });
   const { primaryVector, primaryVectorId, isolateThreatVector } = threatStream;
+
+  const notificationsStream = useRealtimeIncidents({
+    enabled: Boolean(user),
+    includeNotifications: true,
+    pageSize: 1,
+  });
 
   const activeConnectionStates: RealtimeConnectionState[] = [
     alertsStream.connectionState,
@@ -556,7 +571,6 @@ function CyberOrbitApp() {
       <Sidebar
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        operator={operator}
         onOpenRoleModal={() => setIsProfileModalOpen(true)}
       />
 
@@ -570,6 +584,8 @@ function CyberOrbitApp() {
           isSimulating={isSimulating}
           connectionState={globalConnectionState}
           isStale={globalIsStale}
+          notifications={notificationsStream.notifications}
+          onMarkNotificationRead={notificationsStream.markNotificationRead}
         />
 
         {(activeTab === 'overview' || activeTab === 'alerts' || activeTab === 'rules') && (
@@ -626,47 +642,55 @@ function CyberOrbitApp() {
           />
         )}
 
-        {activeTab === 'incidents' && (
-          <IncidentsView
-            onTriggerToast={triggerToast}
-            onInspectEntity={setInspectedEntity}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="py-16 text-center text-xs font-bold text-[#6c8582]">
+              Loading module...
+            </div>
+          }
+        >
+          {activeTab === 'incidents' && (
+            <IncidentsView
+              onTriggerToast={triggerToast}
+              onInspectEntity={setInspectedEntity}
+            />
+          )}
 
-        {activeTab === 'traffic' && <LiveTrafficView onInspectEntity={setInspectedEntity} />}
+          {activeTab === 'traffic' && <LiveTrafficView onInspectEntity={setInspectedEntity} />}
 
-        {activeTab === 'threats' && <ThreatIntelView onInspectEntity={setInspectedEntity} />}
+          {activeTab === 'threats' && <ThreatIntelView onInspectEntity={setInspectedEntity} />}
 
-        {activeTab === 'alerts' && (
-          <AlertsConsoleView
-            anomalies={filteredAnomalies}
-            onReviewAnomaly={handleReviewAnomaly}
-            onAnalyzePayload={handleAnalyzePayload}
-            onTriggerToast={triggerToast}
-            onInspectEntity={setInspectedEntity}
-          />
-        )}
+          {activeTab === 'alerts' && (
+            <AlertsConsoleView
+              anomalies={filteredAnomalies}
+              onReviewAnomaly={handleReviewAnomaly}
+              onAnalyzePayload={handleAnalyzePayload}
+              onTriggerToast={triggerToast}
+              onInspectEntity={setInspectedEntity}
+            />
+          )}
 
-        {activeTab === 'rules' && (
-          <RulesEngineView
-            rules={rules}
-            onToggleRule={handleToggleRule}
-            onAddRule={handleAddRule}
-          />
-        )}
+          {activeTab === 'rules' && (
+            <RulesEngineView
+              rules={rules}
+              onToggleRule={handleToggleRule}
+              onAddRule={handleAddRule}
+            />
+          )}
 
-        {activeTab === 'replay' && (
-          <AttackReplayView onInspectEntity={setInspectedEntity} />
-        )}
+          {activeTab === 'replay' && (
+            <AttackReplayView onInspectEntity={setInspectedEntity} />
+          )}
 
-        {activeTab === 'reports' && (
-          <ReportsView
-            metrics={socMetrics}
-            anomalies={anomalies}
-            trafficAnalytics={trafficAnalytics}
-            serviceHealth={serviceHealth}
-          />
-        )}
+          {activeTab === 'reports' && (
+            <ReportsView
+              metrics={socMetrics}
+              anomalies={anomalies}
+              trafficAnalytics={trafficAnalytics}
+              serviceHealth={serviceHealth}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Login & Sign Up Modal */}
@@ -684,17 +708,6 @@ function CyberOrbitApp() {
           onTriggerToast={triggerToast}
         />
       )}
-
-      {/* Legacy Role Switcher Backup */}
-      <RoleSwitcherModal
-        isOpen={isRoleModalOpen}
-        onClose={() => setIsRoleModalOpen(false)}
-        currentOperator={operator}
-        onSelectOperator={(op) => {
-          setOperator(op);
-          triggerToast(`Operator switched to ${op.name}`);
-        }}
-      />
 
       {/* Cross-Entity IP / Host Dossier Drawer */}
       <EntityDossierDrawer

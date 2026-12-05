@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
+import { IncidentStatusType, SeverityLevel } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer';
 import { HumanInTheLoopResponsePanel } from '../components/HumanInTheLoopResponsePanel';
@@ -27,7 +28,8 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
   onTriggerToast,
   onInspectEntity,
 }) => {
-  const [selectedIncident, setSelectedIncident] = useState<CyberIncident | null>(null);
+  const { permissions } = useAuth();
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [severityFilter, setSeverityFilter] = useState<string>('ALL');
@@ -99,21 +101,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
     return 'text-[#2d9d78] bg-[#e8f5e9] border-[#a5d6a7]';
   };
 
-  // Filter logic
-  const filteredIncidents = incidents.filter((inc) => {
-    const matchesSearch =
-      inc.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inc.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inc.source_ip.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      inc.target_asset.toLowerCase().includes(searchQuery.toLowerCase());
-
-    const matchesStatus =
-      statusFilter === 'ALL' || inc.status.toUpperCase() === statusFilter.toUpperCase();
-    const matchesSeverity =
-      severityFilter === 'ALL' || inc.severity.toUpperCase() === severityFilter.toUpperCase();
-
-    return matchesSearch && matchesStatus && matchesSeverity;
-  });
+  const selectedIncident = incidents.find((inc) => inc.id === selectedIncidentId) ?? null;
 
   // Calculate Metrics
   const totalCount = incidents.length;
@@ -295,7 +283,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
             <div className="py-12 text-center text-xs font-bold text-[#6c8582]">
               Loading correlated incidents from Supabase...
             </div>
-          ) : filteredIncidents.length === 0 ? (
+          ) : incidents.length === 0 ? (
             <div className="py-12 px-4 text-center bg-[#f8faf9] rounded-2xl border border-dashed border-[#c2d1cc]">
               <CheckCircle2 className="w-8 h-8 text-[#2d9d78] mx-auto mb-2 opacity-70" />
               <p className="text-xs font-bold text-[#334d4a] m-0">
@@ -324,10 +312,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {filteredIncidents.map((inc) => (
+                {incidents.map((inc) => (
                   <tr
                     key={inc.id}
-                    onClick={() => setSelectedIncident(inc)}
+                    onClick={() => setSelectedIncidentId(inc.id)}
                     className="border-b border-[#edf2f0] hover:bg-[#f0f5f3] transition-colors cursor-pointer group"
                   >
                     {/* Incident Title & ID */}
@@ -357,10 +345,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                     <td className="py-3.5 px-3">
                       <span
                         className={`text-xs font-extrabold font-display px-2.5 py-0.5 rounded-md border inline-block ${getRiskScoreColor(
-                          inc.risk_score || 70
+                          inc.risk_score ?? 0
                         )}`}
                       >
-                        {inc.risk_score || 70}/100
+                        {inc.risk_score ?? 0}/100
                       </span>
                     </td>
 
@@ -410,6 +398,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           onClick={async () => {
+                            if (!permissions.canTriageAlerts) return;
                             const res = await updateIncidentStatus(inc.id, 'ACKNOWLEDGED');
                             onTriggerToast(
                               res.ok
@@ -417,10 +406,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                                 : res.error || `Failed to acknowledge incident ${inc.id}`
                             );
                           }}
-                          disabled={inc.status === 'ACKNOWLEDGED'}
-                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${inc.status === 'ACKNOWLEDGED'
-                            ? 'bg-[#d49b28]/20 text-[#d49b28]'
-                            : 'bg-[#d49b28] hover:bg-[#b8821a] text-white'
+                          disabled={!permissions.canTriageAlerts || inc.status === 'ACKNOWLEDGED'}
+                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none transition-all ${!permissions.canTriageAlerts || inc.status === 'ACKNOWLEDGED'
+                            ? 'bg-[#d49b28]/20 text-[#d49b28] cursor-not-allowed opacity-70'
+                            : 'bg-[#d49b28] hover:bg-[#b8821a] text-white cursor-pointer'
                             }`}
                         >
                           Acknowledge
@@ -428,6 +417,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
 
                         <button
                           onClick={async () => {
+                            if (!permissions.canTriageAlerts) return;
                             const res = await updateIncidentStatus(inc.id, 'RESOLVED');
                             onTriggerToast(
                               res.ok
@@ -435,17 +425,17 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                                 : res.error || `Failed to resolve incident ${inc.id}`
                             );
                           }}
-                          disabled={inc.status === 'RESOLVED'}
-                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none cursor-pointer transition-all ${inc.status === 'RESOLVED'
-                            ? 'bg-[#2d9d78]/20 text-[#2d9d78]'
-                            : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white'
+                          disabled={!permissions.canTriageAlerts || inc.status === 'RESOLVED'}
+                          className={`text-[11px] font-bold py-1 px-2.5 rounded-lg border-none transition-all ${!permissions.canTriageAlerts || inc.status === 'RESOLVED'
+                            ? 'bg-[#2d9d78]/20 text-[#2d9d78] cursor-not-allowed opacity-70'
+                            : 'bg-[#2d9d78] hover:bg-[#237c5f] text-white cursor-pointer'
                             }`}
                         >
                           Resolve
                         </button>
 
                         <button
-                          onClick={() => setSelectedIncident(inc)}
+                          onClick={() => setSelectedIncidentId(inc.id)}
                           className="p-1 rounded-lg bg-[#334d4a]/10 hover:bg-[#334d4a]/20 text-[#334d4a] border-none cursor-pointer"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -464,25 +454,9 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
       {selectedIncident && (
         <IncidentDetailDrawer
           incident={selectedIncident}
-          onClose={() => setSelectedIncident(null)}
-          onUpdateStatus={async (id, st) => {
-            const res = await updateIncidentStatus(id, st);
-            if (res.ok) {
-              setSelectedIncident((prev) => (prev && prev.id === id ? { ...prev, status: st } : prev));
-            } else {
-              onTriggerToast(res.error || 'Failed to update incident status');
-            }
-          }}
-          onAssignAnalyst={async (id, analyst) => {
-            const res = await assignAnalyst(id, analyst);
-            if (res.ok) {
-              setSelectedIncident((prev) =>
-                prev && prev.id === id ? { ...prev, assigned_to: analyst } : prev
-              );
-            } else {
-              onTriggerToast(res.error || 'Failed to assign analyst');
-            }
-          }}
+          onClose={() => setSelectedIncidentId(null)}
+          onUpdateStatus={updateIncidentStatus}
+          onAssignAnalyst={assignAnalyst}
           onTriggerToast={onTriggerToast}
         />
       )}
