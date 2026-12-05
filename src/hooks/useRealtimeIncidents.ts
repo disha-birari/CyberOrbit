@@ -50,10 +50,10 @@ export function normalizeIncidentRecord(row: Record<string, any>): CyberIncident
       typeof row.risk_score === 'number'
         ? row.risk_score
         : row.severity === 'CRITICAL'
-        ? 88
-        : row.severity === 'HIGH'
-        ? 68
-        : 45,
+          ? 88
+          : row.severity === 'HIGH'
+            ? 68
+            : 45,
     summary: row.summary || row.payload_snippet || '',
     assigned_to: row.assigned_to || 'Unassigned',
     rule_ids: Array.isArray(row.rule_ids) ? row.rule_ids : ['RL-2001'],
@@ -253,7 +253,7 @@ export function useRealtimeIncidents(options: UseRealtimeIncidentsOptions = {}) 
           void authorizedFetch('/api/incidents/embed', {
             method: 'POST',
             body: JSON.stringify({ incident: normalized }),
-          }).catch(() => {});
+          }).catch(() => { });
         }
         return { ok: true };
       } catch (err) {
