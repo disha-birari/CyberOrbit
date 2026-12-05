@@ -1,10 +1,46 @@
-import React, { useState } from 'react';
-import { RotateCcw, ShieldCheck, Zap, Server, Globe } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+} from 'recharts';
+import {
+  RotateCcw,
+  ShieldCheck,
+  Play,
+  Pause,
+  SkipBack,
+  AlertTriangle,
+  WifiOff,
+  Loader2,
+} from 'lucide-react';
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
 import { useRealtimeAlerts } from '../hooks/useRealtimeAlerts';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
+import { supabase } from '../lib/supabase';
+import { SupabaseClientLike } from '../lib/realtimeStream';
+import {
+  AttackReplayDataset,
+  fetchAttackReplayDataset,
+  MITRE_STAGE_META,
+  MITRE_STAGE_ORDER,
+} from '../lib/attackReplay';
 
-export const AttackReplayView: React.FC = () => {
+interface AttackReplayViewProps {
+  onInspectEntity?: (target: string) => void;
+  client?: SupabaseClientLike | null;
+}
+
+type PlaybackSpeed = 1 | 2 | 5;
+
+export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
+  onInspectEntity,
+  client = supabase,
+}) => {
   const {
     incidents,
     loading: incidentsLoading,
@@ -13,7 +49,8 @@ export const AttackReplayView: React.FC = () => {
     stale: incStale,
     lastSyncedAt: incSynced,
     reload: reloadIncidents,
-  } = useRealtimeIncidents({ includeNotifications: false, pageSize: 20 });
+  } = useRealtimeIncidents({ includeNotifications: false, pageSize: 20, client });
+
   const {
     alerts,
     loading: alertsLoading,
@@ -21,7 +58,93 @@ export const AttackReplayView: React.FC = () => {
     error: alertError,
     stale: alertStale,
     reload: reloadAlerts,
-  } = useRealtimeAlerts({ pageSize: 20 });
+  } = useRealtimeAlerts({ pageSize: 20, client });
+
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+
+  const activeIncident =
+    incidents.find((i) => i.id === selectedIncidentId) || incidents[0] || null;
+  const fallbackAlert = !activeIncident
+    ? alerts.find((a) => a.id === selectedAlertId) || alerts[0] || null
+    : null;
+
+  const [dataset, setDataset] = useState<AttackReplayDataset | null>(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+
+  const [playheadSec, setPlayheadSec] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1);
+
+  useEffect(() => {
+    if (!activeIncident && !fallbackAlert) {
+      setDataset(null);
+      return;
+    }
+
+    let cancelled = false;
+    setReplayLoading(true);
+    setIsPlaying(false);
+    setPlayheadSec(0);
+
+    fetchAttackReplayDataset({
+      client,
+      incident: activeIncident,
+      fallbackAlert,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setDataset(res);
+          setPlayheadSec(res.durationSeconds);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setReplayLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeIncident?.id, fallbackAlert?.id, client]);
+
+  const maxSec = dataset?.durationSeconds ?? 1;
+
+  // Real timer loop for Play/Pause at 1x / 2x / 5x speed
+  useEffect(() => {
+    if (!isPlaying || !dataset || dataset.events.length === 0) return;
+
+    const interval = setInterval(() => {
+      setPlayheadSec((prev) => {
+        const next = prev + speed;
+        if (next >= maxSec) {
+          setIsPlaying(false);
+          return maxSec;
+        }
+        return next;
+      });
+    }, 500);
+
+    return () => clearInterval(interval);
+  }, [isPlaying, speed, maxSec, dataset]);
+
+  const visibleEvents = useMemo(() => {
+    if (!dataset) return [];
+    return dataset.events.filter((e) => e.offsetSeconds <= playheadSec);
+  }, [dataset, playheadSec]);
+
+  const activeStages = useMemo(() => {
+    return new Set(visibleEvents.map((e) => e.stage));
+  }, [visibleEvents]);
+
+  const chartData = useMemo(() => {
+    if (!dataset || dataset.events.length === 0) return [];
+    return dataset.events.map((e) => ({
+      offset: `T+${e.offsetSeconds}s`,
+      kb: Number((e.bytesTotal / 1024).toFixed(2)),
+      events: 1,
+      active: e.offsetSeconds <= playheadSec,
+    }));
+  }, [dataset, playheadSec]);
 
   const combinedState =
     incState === 'offline' || alertState === 'offline'
@@ -37,38 +160,32 @@ export const AttackReplayView: React.FC = () => {
       : 'connected';
   const combinedError = incError || alertError;
   const combinedStale = incStale || alertStale;
+
   const handleRetry = () => {
     void reloadIncidents();
     void reloadAlerts();
   };
-  
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
-  const [timelineSec, setTimelineSec] = useState(30);
 
-  const activeIncident = incidents.find((i) => i.id === selectedIncidentId) || incidents[0];
-
-  // If loading
   if (incidentsLoading || alertsLoading) {
     return (
-      <div className="bg-white rounded-[32px] p-12 border border-[#d4deda] text-center text-[#6c8582]">
-        <RotateCcw className="w-8 h-8 animate-spin mx-auto mb-3 text-[#2d9d78]" />
-        <p className="text-sm font-bold">Loading incident forensics & telemetry sequence...</p>
+      <div className="bg-white rounded-2xl p-12 border border-[#d4deda] text-center text-[#6c8582]">
+        <Loader2 className="w-8 h-8 animate-spin mx-auto mb-3 text-[#2d9d78]" />
+        <p className="text-sm font-bold m-0">Loading persisted incidents and alerts for replay...</p>
       </div>
     );
   }
 
-  // Empty / Offline / Error state when no incidents or alerts exist
-  if (!activeIncident && alerts.length === 0) {
+  if (!activeIncident && !fallbackAlert) {
     return (
       <div className="flex flex-col gap-5">
-        <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm flex flex-wrap justify-between items-center gap-4">
+        <div className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs flex flex-wrap justify-between items-center gap-4">
           <div>
-            <h2 className="font-display text-lg font-extrabold text-[#253835] mb-1 flex items-center gap-2 m-0">
+            <h2 className="font-display text-lg font-extrabold text-[#253835] flex items-center gap-2 m-0">
               <RotateCcw className="w-5 h-5 text-[#d49b28]" />
-              <span>Incident Forensics & Attack Sequence Replay</span>
+              <span>Incident Forensics &amp; Attack Sequence Replay</span>
             </h2>
             <p className="text-xs text-[#6c8582] m-0 mt-1">
-              Scrub through historical attack telemetry to analyze vector propagation and response timelines.
+              Chronological replay of persisted flows, alerts, triage history, and response actions.
             </p>
           </div>
           <RealtimeStatusBadge connectionState={combinedState} stale={combinedStale} />
@@ -83,168 +200,272 @@ export const AttackReplayView: React.FC = () => {
           sourceName="Forensics Telemetry"
         />
 
-        <div className="bg-white rounded-[32px] p-12 border border-[#d4deda] shadow-sm text-center">
-          <ShieldCheck className="w-12 h-12 text-[#2d9d78] mx-auto mb-3 opacity-80" />
+        <div className="bg-white rounded-2xl p-12 border border-[#d4deda] shadow-xs text-center">
+          {combinedState === 'offline' ? (
+            <WifiOff className="w-10 h-10 text-[#8a5d0b] mx-auto mb-3" />
+          ) : combinedState === 'error' ? (
+            <AlertTriangle className="w-10 h-10 text-[#a61b1b] mx-auto mb-3" />
+          ) : (
+            <ShieldCheck className="w-10 h-10 text-[#2d9d78] mx-auto mb-3 opacity-80" />
+          )}
           <h3 className="font-display text-lg font-bold text-[#253835] mb-1">
             {combinedState === 'offline' || combinedState === 'error'
               ? 'Forensics Telemetry Unavailable'
-              : 'No Security Incidents Available for Replay'}
+              : 'No Security Incidents or Alerts Available for Replay'}
           </h3>
           <p className="text-xs text-[#6c8582] max-w-md mx-auto m-0">
             {combinedState === 'offline' || combinedState === 'error'
               ? combinedError || 'Unable to query incidents or alerts from Supabase.'
-              : 'The database currently contains no active or recorded security incidents. Attack sequence replay will become available automatically when network telemetry triggers an incident.'}
+              : 'Persisted incidents or alerts will automatically appear here for chronological MITRE ATT&CK replay.'}
           </p>
         </div>
       </div>
     );
   }
 
-  // Derive replay phases based on the selected real database incident / alerts
-  const incidentTitle = activeIncident?.title || 'Realtime Telemetry Sequence';
-  const sourceIp = activeIncident?.source_ip || alerts[0]?.ip || '0.0.0.0';
-  const targetAsset = activeIncident?.target_asset || alerts[0]?.asset || 'internal-network';
-  const vector = activeIncident?.attack_vector || alerts[0]?.attackVector || 'Network Spike';
-  const severity = activeIncident?.severity || alerts[0]?.severity || 'MEDIUM';
-
-  const getPhaseInfo = (sec: number) => {
-    if (sec < 15) {
-      return {
-        phase: `Phase 1: Initial Reconnaissance & ${vector} Signal`,
-        status: 'INITIAL TELEMETRY',
-        gbps: '0.45 Gbps',
-        desc: `Observed initial traffic anomaly targeting asset ${targetAsset} from IP ${sourceIp}.`,
-        mitigation: 'Ingestion scrubber logging incoming packet header flags.',
-      };
-    } else if (sec < 35) {
-      return {
-        phase: `Phase 2: Active ${vector} Escalation`,
-        status: `${severity} SURGE DETECTED`,
-        gbps: '2.80 Gbps',
-        desc: `Surge in events from ${sourceIp}. Risk score reached ${activeIncident?.risk_score || 75}/100.`,
-        mitigation: 'Automated firewall rule evaluation & rate limiter active.',
-      };
-    } else if (sec < 50) {
-      return {
-        phase: 'Phase 3: Automated Mitigation & Rule Execution',
-        status: 'CONTAINMENT IN PROGRESS',
-        gbps: '1.10 Gbps',
-        desc: `Mitigation rule applied for target ${targetAsset}. Dropping malicious payload flows.`,
-        mitigation: 'Quarantine state applied to suspicious source subnet.',
-      };
-    } else {
-      return {
-        phase: 'Phase 4: Post-Mitigation Telemetry Normalization',
-        status: 'STABILIZED / REVIEWED',
-        gbps: '0.20 Gbps',
-        desc: `Threat vector neutralized. Asset ${targetAsset} returning to baseline throughput.`,
-        mitigation: 'Audit log entry generated and analyst review pending.',
-      };
-    }
-  };
-
-  const currentPhase = getPhaseInfo(timelineSec);
-
   return (
     <div className="flex flex-col gap-5">
-      {/* Top Banner */}
-      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      {/* Header & Target Selector */}
+      <div className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h2 className="font-display text-lg font-extrabold text-[#253835] mb-1 flex items-center gap-2 m-0">
+          <h2 className="font-display text-lg font-extrabold text-[#253835] flex items-center gap-2 m-0">
             <RotateCcw className="w-5 h-5 text-[#d49b28]" />
-            <span>Incident Forensics & Attack Sequence Replay</span>
+            <span>Incident Forensics &amp; Attack Sequence Replay</span>
           </h2>
           <p className="text-xs text-[#6c8582] m-0 mt-1">
-            Scrub through historical DDoS & intrusion telemetry to analyze vector propagation and mitigation response times.
+            Replaying persisted rows from <code>network_events</code>, <code>alerts</code>,{' '}
+            <code>alert_status_history</code>, and <code>response_actions</code>.
           </p>
         </div>
 
-        {incidents.length > 0 && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-[#6c8582]">Select Incident:</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {incidents.length > 0 ? (
             <select
-              value={activeIncident?.id}
+              aria-label="Select incident to replay"
+              value={activeIncident?.id || ''}
               onChange={(e) => setSelectedIncidentId(e.target.value)}
-              className="bg-[#e8eceb] text-[#253835] font-mono-code text-xs font-bold px-3 py-1.5 rounded-xl border border-[#d4deda] focus:outline-none"
+              className="bg-[#f0f5f3] text-[#253835] font-mono-code text-xs font-bold px-3 py-2 rounded-xl border border-[#d4deda] focus:outline-none"
             >
               {incidents.map((inc) => (
                 <option key={inc.id} value={inc.id}>
-                  {inc.id} - {inc.title.slice(0, 30)}...
+                  {inc.id.slice(0, 8)} · {inc.title.slice(0, 36)}
                 </option>
               ))}
             </select>
-          </div>
-        )}
+          ) : (
+            <select
+              aria-label="Select alert to replay"
+              value={fallbackAlert?.id || ''}
+              onChange={(e) => setSelectedAlertId(e.target.value)}
+              className="bg-[#f0f5f3] text-[#253835] font-mono-code text-xs font-bold px-3 py-2 rounded-xl border border-[#d4deda] focus:outline-none"
+            >
+              {alerts.map((al) => (
+                <option key={al.id} value={al.id}>
+                  {al.id.slice(0, 8)} · {al.event.slice(0, 36)}
+                </option>
+              ))}
+            </select>
+          )}
+          <RealtimeStatusBadge connectionState={combinedState} stale={combinedStale} />
+        </div>
       </div>
 
-      {/* Interactive Scrub Control */}
-      <div className="bg-[#334d4a] text-white rounded-[32px] p-6 border border-white/10 shadow-xl">
-        <div className="flex justify-between items-center mb-4">
+      {dataset?.errors && dataset.errors.length > 0 && (
+        <div className="bg-[#fde8e8] border border-[#f8b4b4] text-[#a61b1b] px-4 py-3 rounded-2xl text-xs font-semibold">
+          {dataset.errors.join(' | ')}
+        </div>
+      )}
+
+      {/* Playback Controller & MITRE Kill-Chain Strip */}
+      <div className="bg-[#334d4a] text-white rounded-2xl p-6 border border-[#253835] shadow-xs space-y-5">
+        <div className="flex flex-wrap justify-between items-start gap-3">
           <div>
             <span className="text-[10px] font-bold text-[#d49b28] uppercase tracking-wider block">
-              REPLAY TARGET: {activeIncident ? activeIncident.id : 'TELEMETRY STREAM'}
+              REPLAY TARGET · {dataset?.targetAsset || 'asset'}
             </span>
-            <h3 className="font-display text-xl font-bold text-white m-0">
-              {currentPhase.phase}
+            <h3 className="font-display text-lg font-bold text-white m-0">
+              {dataset?.targetLabel || 'Loading sequence...'}
             </h3>
+            {dataset?.sourceIp && dataset.sourceIp !== '0.0.0.0' && (
+              <button
+                onClick={() => onInspectEntity?.(dataset.sourceIp)}
+                className="mt-1 text-xs font-mono-code text-[#86efac] underline bg-transparent border-none p-0 cursor-pointer"
+              >
+                Inspect Source IP Dossier: {dataset.sourceIp}
+              </button>
+            )}
           </div>
-          <span className="text-xs font-mono-code bg-white/10 px-3 py-1 rounded-full text-[#d49b28] font-bold">
-            T + {timelineSec} SECONDS
-          </span>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                setIsPlaying(false);
+                setPlayheadSec(0);
+              }}
+              aria-label="Reset replay"
+              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white border-none cursor-pointer"
+            >
+              <SkipBack className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                if (playheadSec >= maxSec) setPlayheadSec(0);
+                setIsPlaying((p) => !p);
+              }}
+              disabled={!dataset || dataset.events.length === 0}
+              className="px-4 py-2 rounded-full bg-[#d49b28] hover:bg-[#b8821a] text-white text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-40"
+            >
+              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{isPlaying ? 'Pause' : 'Play'}</span>
+            </button>
+
+            <div className="bg-white/10 p-1 rounded-full flex gap-1 text-[11px] font-bold">
+              {([1, 2, 5] as PlaybackSpeed[]).map((spd) => (
+                <button
+                  key={spd}
+                  onClick={() => setSpeed(spd)}
+                  className={`px-2.5 py-1 rounded-full border-none cursor-pointer ${
+                    speed === spd ? 'bg-white text-[#253835]' : 'bg-transparent text-white/75'
+                  }`}
+                >
+                  {spd}x
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Timeline Slider */}
-        <div className="my-6">
+        {/* Timeline Scrubber */}
+        <div>
           <input
             type="range"
+            aria-label="Replay timeline scrubber"
             min={0}
-            max={60}
-            value={timelineSec}
-            onChange={(e) => setTimelineSec(Number(e.target.value))}
+            max={maxSec}
+            value={Math.min(playheadSec, maxSec)}
+            onChange={(e) => {
+              setIsPlaying(false);
+              setPlayheadSec(Number(e.target.value));
+            }}
             className="w-full accent-[#d49b28] h-2 bg-white/20 rounded-lg cursor-pointer"
           />
-          <div className="flex justify-between text-[10px] font-mono-code text-white/60 mt-2">
-            <span>T+0s (Recon)</span>
-            <span>T+15s (Surge)</span>
-            <span>T+30s (Peak Threat)</span>
-            <span>T+45s (Mitigation)</span>
-            <span>T+60s (Stabilized)</span>
+          <div className="flex justify-between text-[11px] font-mono-code text-white/70 mt-1.5">
+            <span>{dataset?.windowStartIso || ''}</span>
+            <span className="text-[#d49b28] font-bold">
+              T+{playheadSec}s / {maxSec}s ({visibleEvents.length}/{dataset?.events.length ?? 0}{' '}
+              events)
+            </span>
+            <span>{dataset?.windowEndIso || ''}</span>
           </div>
         </div>
 
-        {/* Topology Flow Graph */}
-        <div className="bg-white/5 rounded-2xl p-6 border border-white/10 my-4 grid grid-cols-1 md:grid-cols-3 gap-6 text-center">
-          <div className="p-4 bg-white/5 rounded-xl border border-white/10 flex flex-col items-center justify-center">
-            <Globe className="w-8 h-8 text-[#d94b4b] mb-2 animate-pulse" />
-            <b className="text-xs font-bold text-white block">Threat Source IP</b>
-            <span className="text-[10px] text-white/60 font-mono-code">{sourceIp}</span>
-          </div>
+        {/* MITRE ATT&CK Kill-Chain Stage Markers */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          {MITRE_STAGE_ORDER.map((stage) => {
+            const meta = MITRE_STAGE_META[stage];
+            const observedInWindow = dataset?.stagesObserved.includes(stage);
+            const reachedByPlayhead = activeStages.has(stage);
+            return (
+              <div
+                key={stage}
+                className={`p-2.5 rounded-xl border text-[11px] transition-all ${
+                  reachedByPlayhead
+                    ? 'bg-white text-[#253835] border-[#d49b28] font-bold'
+                    : observedInWindow
+                    ? 'bg-white/10 text-white/85 border-white/25'
+                    : 'bg-white/5 text-white/40 border-white/10'
+                }`}
+              >
+                <div className="text-[9px] font-mono-code opacity-75">{meta.tacticId}</div>
+                <div className="truncate">{meta.label}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
-          <div className="p-4 bg-white/5 rounded-xl border border-white/10 flex flex-col items-center justify-center relative">
-            <div className="text-xs font-bold text-[#d49b28] mb-1">
-              Estimated Rate: {currentPhase.gbps}
+      {/* Synchronized Telemetry Volume Chart & Chronological Event Feed */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="bg-white rounded-2xl p-5 border border-[#d4deda] shadow-xs">
+          <h3 className="text-xs font-extrabold text-[#334d4a] uppercase tracking-wider mb-3 m-0">
+            Observed Payload Volume (KB)
+          </h3>
+          {replayLoading ? (
+            <div className="h-[200px] grid place-items-center text-xs text-[#6c8582]">
+              Loading timeline telemetry...
             </div>
-            <Zap className="w-8 h-8 text-[#d49b28] mb-2" />
-            <b className="text-xs font-bold text-white block">Perimeter Edge Scrubber</b>
-            <span className="text-[10px] text-white/60 font-mono-code">{vector}</span>
-          </div>
-
-          <div className="p-4 bg-white/5 rounded-xl border border-white/10 flex flex-col items-center justify-center">
-            <Server className="w-8 h-8 text-[#2d9d78] mb-2" />
-            <b className="text-xs font-bold text-white block">Target Asset</b>
-            <span className="text-[10px] text-white/60 font-mono-code">{targetAsset}</span>
-          </div>
+          ) : chartData.length === 0 ? (
+            <div className="h-[200px] grid place-items-center text-xs text-[#6c8582] text-center">
+              No persisted events found within this incident window.
+            </div>
+          ) : (
+            <div className="h-[200px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#edf2f0" vertical={false} />
+                  <XAxis dataKey="offset" fontSize={10} stroke="#6c8582" />
+                  <YAxis fontSize={10} stroke="#6c8582" />
+                  <Tooltip />
+                  <Bar dataKey="kb" fill="#d49b28" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
-        {/* Phase Details Box */}
-        <div className="bg-white/10 p-4 rounded-xl border border-white/10 text-xs flex justify-between items-center">
-          <div>
-            <b className="text-[#d49b28] block mb-0.5">Mitigation Action:</b>
-            <span className="text-white/90">{currentPhase.mitigation}</span>
-          </div>
-          <span className="font-extrabold text-[#d49b28] text-sm font-display">
-            {currentPhase.status}
-          </span>
+        <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-[#d4deda] shadow-xs">
+          <h3 className="text-xs font-extrabold text-[#334d4a] uppercase tracking-wider mb-3 m-0">
+            Chronological Forensic Timeline ({visibleEvents.length})
+          </h3>
+          {replayLoading ? (
+            <p className="text-xs text-[#6c8582] m-0">Correlating database tables...</p>
+          ) : visibleEvents.length === 0 ? (
+            <p className="text-xs text-[#6c8582] m-0">
+              No events up to T+{playheadSec}s. Press Play or scrub forward to inspect persisted events.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+              {visibleEvents.map((ev) => {
+                const stageMeta = MITRE_STAGE_META[ev.stage];
+                return (
+                  <div
+                    key={ev.id}
+                    className="p-3 rounded-xl bg-[#f8faf9] border border-[#edf2f0] text-xs flex flex-wrap justify-between items-start gap-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-code text-[10px] font-bold text-[#334d4a] bg-[#dce3e0] px-1.5 py-0.5 rounded">
+                          T+{ev.offsetSeconds}s
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${stageMeta.colorClass}`}
+                        >
+                          {stageMeta.label}
+                        </span>
+                        <span className="text-[10px] font-mono-code text-[#6c8582]">
+                          {ev.sourceTable}
+                        </span>
+                      </div>
+                      <div className="font-bold text-[#253835]">{ev.title}</div>
+                      <div className="text-[11px] text-[#6c8582]">{ev.subtitle}</div>
+                    </div>
+
+                    <div className="text-right font-mono-code text-[10px] text-[#6c8582]">
+                      <div>{ev.timestamp}</div>
+                      {ev.sourceIp && onInspectEntity && (
+                        <button
+                          onClick={() => onInspectEntity(ev.sourceIp!)}
+                          className="mt-1 text-[#334d4a] font-bold underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          Dossier: {ev.sourceIp}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>
