@@ -1,8 +1,11 @@
 import argparse
+import json
 import logging
 import os
+import threading
 import time
 import uuid
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Dict, List, Optional
 
 from backend.collector.stream_bus import TelemetryStreamBus
@@ -67,6 +70,14 @@ class StreamTelemetryWorker:
         self.collector_token = (
             collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
         ).strip() or None
+        self.metrics: Dict[str, Any] = {
+            "started_at": time.time(),
+            "processed_total": 0,
+            "alerts_generated_total": 0,
+            "incidents_correlated_total": 0,
+            "errors_total": 0,
+            "last_batch_timestamp": 0.0,
+        }
         self._last_rule_sync = 0.0
         if self.supabase_client is not None:
             self.rules_engine.sync_from_supabase(self.supabase_client)
@@ -361,6 +372,7 @@ class StreamTelemetryWorker:
                 )
                 resp.raise_for_status()
             except Exception as err:
+                self.metrics["errors_total"] += 1
                 logger.error(f"Ingest delivery failed, leaving batch unacked: {err}")
                 return {
                     "processed": len(entries),
@@ -383,15 +395,81 @@ class StreamTelemetryWorker:
                         incidents_batch, on_conflict="id"
                     ).execute()
             except Exception as err:
+                self.metrics["errors_total"] += 1
                 logger.warning(f"Failed to upsert stream batch to Supabase: {err}")
 
         acked = self.stream_bus.ack(self.group_name, msg_ids)
+        self.metrics["processed_total"] += len(entries)
+        self.metrics["alerts_generated_total"] += len(alerts_batch)
+        self.metrics["incidents_correlated_total"] += len(incidents_batch)
+        self.metrics["last_batch_timestamp"] = time.time()
         return {
             "processed": len(entries),
             "alerts_generated": len(alerts_batch),
             "incidents_correlated": len(incidents_batch),
             "acked": acked,
         }
+
+    def get_health(self) -> Dict[str, Any]:
+        return {
+            "status": "ok",
+            "backend_mode": self.stream_bus.backend_mode,
+            "stream_name": self.stream_bus.stream_name,
+            "uptime_seconds": round(time.time() - self.metrics["started_at"], 1),
+            "active_incidents_cached": len(self.correlator.incidents),
+            "custom_rules_loaded": len(self.rules_engine.custom_rules),
+        }
+
+    def get_prometheus_metrics(self) -> str:
+        uptime = round(time.time() - self.metrics["started_at"], 1)
+        lines = [
+            "# HELP cyberorbit_worker_uptime_seconds StreamTelemetryWorker uptime in seconds.",
+            "# TYPE cyberorbit_worker_uptime_seconds gauge",
+            f"cyberorbit_worker_uptime_seconds {uptime}",
+            "# HELP cyberorbit_worker_processed_total Total telemetry envelopes processed.",
+            "# TYPE cyberorbit_worker_processed_total counter",
+            f"cyberorbit_worker_processed_total {self.metrics['processed_total']}",
+            "# HELP cyberorbit_worker_alerts_generated_total Total alerts emitted by worker.",
+            "# TYPE cyberorbit_worker_alerts_generated_total counter",
+            f"cyberorbit_worker_alerts_generated_total {self.metrics['alerts_generated_total']}",
+            "# HELP cyberorbit_worker_incidents_correlated_total Total incident updates correlated.",
+            "# TYPE cyberorbit_worker_incidents_correlated_total counter",
+            f"cyberorbit_worker_incidents_correlated_total {self.metrics['incidents_correlated_total']}",
+            "# HELP cyberorbit_worker_errors_total Total worker delivery or persistence errors.",
+            "# TYPE cyberorbit_worker_errors_total counter",
+            f"cyberorbit_worker_errors_total {self.metrics['errors_total']}",
+            "",
+        ]
+        return "\n".join(lines)
+
+    def start_metrics_server(self, port: int = 9108) -> HTTPServer:
+        worker_ref = self
+
+        class WorkerObservabilityHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/healthz" or self.path == "/readyz":
+                    body = json.dumps(worker_ref.get_health()).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path == "/metrics":
+                    body = worker_ref.get_prometheus_metrics().encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+        server = HTTPServer(("0.0.0.0", port), WorkerObservabilityHandler)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        return server
 
     def run_forever(self, poll_interval: float = 0.5) -> None:
         logger.info(
@@ -407,9 +485,12 @@ class StreamTelemetryWorker:
 def main() -> None:
     parser = argparse.ArgumentParser(description="CyberOrbit Telemetry Stream Consumer Worker")
     parser.add_argument("--once", action="store_true", help="Drain one batch and exit")
+    parser.add_argument("--metrics-port", type=int, default=int(os.getenv("WORKER_METRICS_PORT", "0")), help="Optional HTTP port for /healthz and /metrics")
     args = parser.parse_args()
 
     worker = StreamTelemetryWorker()
+    if args.metrics_port > 0:
+        worker.start_metrics_server(args.metrics_port)
     if args.once:
         print(worker.process_once())
     else:

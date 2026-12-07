@@ -75,6 +75,66 @@ async function startServer() {
     requireAuth: requireApiAuth,
   });
 
+  let totalHttpRequests = 0;
+  let totalApiErrors = 0;
+  app.use((req, res, next) => {
+    totalHttpRequests += 1;
+    res.on('finish', () => {
+      if (req.path.startsWith('/api') && res.statusCode >= 500) {
+        totalApiErrors += 1;
+      }
+    });
+    next();
+  });
+
+  app.get('/healthz', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'cyberorbit-web',
+      uptime_seconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/readyz', async (_req, res) => {
+    if (!supabaseServer) {
+      return res.status(200).json({ status: 'ready', supabase: 'unconfigured' });
+    }
+    try {
+      const { error } = await supabaseServer.from('alerts').select('id', { count: 'exact', head: true });
+      if (error) {
+        return res.status(503).json({ status: 'degraded', supabase: error.message });
+      }
+      return res.json({ status: 'ready', supabase: 'connected' });
+    } catch (err: any) {
+      return res.status(503).json({ status: 'degraded', supabase: err?.message || 'error' });
+    }
+  });
+
+  app.get('/metrics', (_req, res) => {
+    const mem = process.memoryUsage();
+    const lines = [
+      '# HELP cyberorbit_uptime_seconds Express server uptime in seconds.',
+      '# TYPE cyberorbit_uptime_seconds gauge',
+      `cyberorbit_uptime_seconds ${Math.round(process.uptime())}`,
+      '# HELP cyberorbit_http_requests_total Total HTTP requests handled.',
+      '# TYPE cyberorbit_http_requests_total counter',
+      `cyberorbit_http_requests_total ${totalHttpRequests}`,
+      '# HELP cyberorbit_api_errors_total Total HTTP 5xx responses on /api/*.',
+      '# TYPE cyberorbit_api_errors_total counter',
+      `cyberorbit_api_errors_total ${totalApiErrors}`,
+      '# HELP cyberorbit_memory_rss_bytes Resident set size in bytes.',
+      '# TYPE cyberorbit_memory_rss_bytes gauge',
+      `cyberorbit_memory_rss_bytes ${mem.rss}`,
+      '# HELP cyberorbit_process_heap_bytes V8 heap used in bytes.',
+      '# TYPE cyberorbit_process_heap_bytes gauge',
+      `cyberorbit_process_heap_bytes ${mem.heapUsed}`,
+      '',
+    ];
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(lines.join('\n'));
+  });
+
   app.use('/api', apiRateLimiter, verifySupabaseJwt);
 
   // --- API Routes ---
