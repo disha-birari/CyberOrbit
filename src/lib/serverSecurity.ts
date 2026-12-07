@@ -22,10 +22,21 @@ export interface RateLimiterOptions {
 export function createRateLimiter(options: RateLimiterOptions) {
   const { windowMs, maxRequests, nowFn = () => Date.now() } = options;
   const buckets = new Map<string, { count: number; resetAt: number }>();
+  let lastSweep = nowFn();
 
   return function rateLimitMiddleware(req: Request, res: Response, next: NextFunction) {
     const key = req.ip || req.socket?.remoteAddress || 'unknown';
     const now = nowFn();
+
+    if (buckets.size > 1000 || now - lastSweep >= windowMs) {
+      for (const [bucketKey, entry] of buckets.entries()) {
+        if (now >= entry.resetAt) {
+          buckets.delete(bucketKey);
+        }
+      }
+      lastSweep = now;
+    }
+
     const existing = buckets.get(key);
 
     if (!existing || now >= existing.resetAt) {
