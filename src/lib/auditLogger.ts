@@ -1,8 +1,11 @@
 import { supabase } from './supabase';
+import { authorizedFetch } from './apiClient';
 
 export type AuditActionType =
   | 'LOGIN'
   | 'ALERT_ACKNOWLEDGED'
+  | 'ALERT_STATUS_CHANGED'
+  | 'ALERT_NOTE_ADDED'
   | 'INCIDENT_CREATED'
   | 'INCIDENT_UPDATED'
   | 'INCIDENT_RESOLVED'
@@ -26,6 +29,8 @@ export interface AuditLogRecord {
 export const VALID_AUDIT_ACTIONS: AuditActionType[] = [
   'LOGIN',
   'ALERT_ACKNOWLEDGED',
+  'ALERT_STATUS_CHANGED',
+  'ALERT_NOTE_ADDED',
   'INCIDENT_CREATED',
   'INCIDENT_UPDATED',
   'INCIDENT_RESOLVED',
@@ -82,9 +87,8 @@ export async function logAuditAction(params: {
 
   // 2. Sync to Express API server endpoint
   try {
-    await fetch('/api/audit-logs', {
+    await authorizedFetch('/api/audit-logs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(record),
     });
   } catch (err) {
@@ -112,7 +116,7 @@ export async function fetchAuditLogs(): Promise<AuditLogRecord[]> {
 
   // Fallback to Express backend API
   try {
-    const res = await fetch('/api/audit-logs');
+    const res = await authorizedFetch('/api/audit-logs');
     if (res.ok) {
       const data = await res.json();
       return data;

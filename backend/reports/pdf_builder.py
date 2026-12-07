@@ -25,6 +25,7 @@ import os
 import io
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
+from xml.sax.saxutils import escape as xml_escape
 
 try:
     from reportlab.lib.pagesizes import letter
@@ -168,7 +169,7 @@ class SOCPDFReportBuilder:
 
         # 3. Executive Summary
         story.append(Paragraph("Executive Summary", section_heading_style))
-        story.append(Paragraph(exec_summary, body_style))
+        story.append(Paragraph(xml_escape(str(exec_summary)), body_style))
         story.append(Spacer(1, 8))
 
         # 4. Metrics Grid (Total Events, Total Alerts, Critical Alerts, High Alerts, Incidents)
@@ -292,7 +293,7 @@ class SOCPDFReportBuilder:
             "detection_evidence",
             'POST /v1/auth/login HTTP/2.0\nHost: auth-gateway-01\nUser-Agent: Mozilla/5.0 (Hydra-Brute/4.2)\nPayload: {"user": "\' OR 1=1 --", "pass": "admin123"}\nFlags: TCP SYN Surge [Rate: 14,200 pps]'
         )
-        story.append(Paragraph(evidence.replace("\n", "<br/>"), code_style))
+        story.append(Paragraph(xml_escape(str(evidence)).replace("\n", "<br/>"), code_style))
         story.append(Spacer(1, 6))
 
         # 9. AI Analysis
@@ -301,7 +302,7 @@ class SOCPDFReportBuilder:
             "ai_analysis",
             "Gemini SOC Copilot correlated multi-stage brute force and SQL injection telemetry. Recommended immediate rate-limiting and host isolation."
         )
-        story.append(Paragraph(ai_summary, body_style))
+        story.append(Paragraph(xml_escape(str(ai_summary)).replace("\n", "<br/>"), body_style))
         story.append(Spacer(1, 6))
 
         # 10. Response Actions & 11. Resolution
@@ -316,10 +317,10 @@ class SOCPDFReportBuilder:
             "Incident status: RESOLVED. Threat actor source IP blocked and target gateway isolated. Uptime SLA maintained at 100%."
         )
 
-        resp_text = "<br/>".join(response_actions)
+        resp_text = "<br/>".join(xml_escape(str(a)) for a in response_actions)
         story.append(Paragraph(f"<b>Response Actions Executed:</b><br/>{resp_text}", body_style))
         story.append(Spacer(1, 4))
-        story.append(Paragraph(f"<b>Final Resolution:</b> {resolution}", body_style))
+        story.append(Paragraph(f"<b>Final Resolution:</b> {xml_escape(str(resolution))}", body_style))
 
         doc.build(story)
 

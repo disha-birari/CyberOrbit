@@ -10,11 +10,17 @@ RUN npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+ENV PYTHON_EXECUTABLE=python3
+
+RUN apk add --no-cache python3 py3-pip && \
+    pip3 install --no-cache-dir --break-system-packages "reportlab>=4.0.0"
 
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/backend/__init__.py ./backend/__init__.py
+COPY --from=builder /app/backend/reports ./backend/reports
 
 EXPOSE 3000
 CMD ["node", "dist/server.cjs"]

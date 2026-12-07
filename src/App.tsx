@@ -22,6 +22,7 @@ import { useRealtimeThreatIntel } from './hooks/useRealtimeThreatIntel';
 import { useRealtimeIncidents } from './hooks/useRealtimeIncidents';
 import { RealtimeStatusBanner } from './components/RealtimeStatusBanner';
 import { supabase } from './lib/supabase';
+import { authorizedFetch } from './lib/apiClient';
 import { RealtimeConnectionState } from './lib/realtimeStream';
 import {
   computeSocMetrics,
@@ -317,7 +318,7 @@ function CyberOrbitApp() {
     triggerToast('Synthetic simulation initiated');
 
     try {
-      const res = await fetch('/api/simulate-attack', {
+      const res = await authorizedFetch('/api/simulate-attack', {
         method: 'POST',
       });
       if (!res.ok) {
@@ -439,12 +440,14 @@ function CyberOrbitApp() {
     setIsCopilotLoading(true);
 
     try {
-      const res = await fetch('/api/analyze-packet', {
+      const res = await authorizedFetch('/api/analyze-packet', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ anomaly }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status} analyzing payload`);
+      }
 
       setChatMessages((prev) => [
         ...prev,
@@ -489,9 +492,8 @@ function CyberOrbitApp() {
     setIsCopilotLoading(true);
 
     try {
-      const res = await fetch('/api/copilot', {
+      const res = await authorizedFetch('/api/copilot', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           context: {
@@ -502,7 +504,10 @@ function CyberOrbitApp() {
           },
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status} querying Orbit AI Copilot`);
+      }
 
       const botMsg: ChatMessage = {
         id: `msg-bot-${Date.now()}`,

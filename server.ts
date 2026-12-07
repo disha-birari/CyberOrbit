@@ -754,7 +754,8 @@ Respond strictly with a JSON object matching this schema:
             : 'No resolved incidents recorded in this reporting window.',
       };
 
-      const pythonBin = (process.env.PYTHON_EXECUTABLE || 'python').trim();
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
       const pyScript = [
         'import json, sys',
         'from backend.reports.generator import generate_daily_soc_report',
@@ -763,26 +764,39 @@ Respond strictly with a JSON object matching this schema:
         'sys.stdout.buffer.write(pdf_bytes)',
       ].join('; ');
 
-      const pdfBytes = await new Promise<Buffer>((resolve, reject) => {
-        const proc = spawn(pythonBin, ['-c', pyScript], {
-          cwd: process.cwd(),
-          stdio: ['pipe', 'pipe', 'pipe'],
+      const runPythonPdf = (bin: string) =>
+        new Promise<Buffer>((resolve, reject) => {
+          const proc = spawn(bin, ['-c', pyScript], {
+            cwd: process.cwd(),
+            stdio: ['pipe', 'pipe', 'pipe'],
+            timeout: 15_000,
+          });
+          const stdoutChunks: Buffer[] = [];
+          const stderrChunks: Buffer[] = [];
+          proc.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
+          proc.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
+          proc.on('error', reject);
+          proc.on('close', (code) => {
+            if (code !== 0) {
+              reject(new Error(Buffer.concat(stderrChunks).toString('utf8') || `Python exited with ${code}`));
+              return;
+            }
+            resolve(Buffer.concat(stdoutChunks));
+          });
+          proc.stdin.write(JSON.stringify(reportPayload));
+          proc.stdin.end();
         });
-        const stdoutChunks: Buffer[] = [];
-        const stderrChunks: Buffer[] = [];
-        proc.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
-        proc.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-        proc.on('error', reject);
-        proc.on('close', (code) => {
-          if (code !== 0) {
-            reject(new Error(Buffer.concat(stderrChunks).toString('utf8') || `Python exited with ${code}`));
-            return;
-          }
-          resolve(Buffer.concat(stdoutChunks));
-        });
-        proc.stdin.write(JSON.stringify(reportPayload));
-        proc.stdin.end();
-      });
+
+      let pdfBytes: Buffer;
+      try {
+        pdfBytes = await runPythonPdf(pythonBin);
+      } catch (spawnErr: any) {
+        if (spawnErr?.code === 'ENOENT' && pythonBin === 'python3') {
+          pdfBytes = await runPythonPdf('python');
+        } else {
+          throw spawnErr;
+        }
+      }
 
       const dateSlug = new Date().toISOString().slice(0, 10);
       res.setHeader('Content-Type', 'application/pdf');
