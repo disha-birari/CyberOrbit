@@ -1,0 +1,38 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('CyberOrbit SOC Core E2E Workflows', () => {
+  test('loads dashboard, opens demo login modal, navigates triage/incidents/reports, and verifies PDF export endpoint', async ({ page, request }) => {
+    const health = await request.get('/healthz');
+    expect(health.ok()).toBeTruthy();
+
+    await page.goto('/');
+    await expect(page.getByText('CyberOrbit')).toBeVisible();
+
+    // Open Login Modal via Sign In button if present
+    const signInBtn = page.getByRole('button', { name: /sign in/i });
+    if (await signInBtn.isVisible()) {
+      await signInBtn.click();
+      await expect(page.getByText(/Authenticate/i)).toBeVisible();
+      // Close modal via close button or backdrop
+      await page.keyboard.press('Escape').catch(() => {});
+    }
+
+    // Navigate to Alerts Console
+    await page.getByRole('button', { name: /Alerts Console/i }).click();
+    await expect(page.getByText(/Security Alerts/i)).toBeVisible();
+
+    // Navigate to Incidents Center
+    await page.getByRole('button', { name: /Incidents/i }).click();
+    await expect(page.getByText(/Correlated Incidents/i)).toBeVisible();
+
+    // Navigate to Reports & verify PDF export endpoint
+    await page.getByRole('button', { name: /Reports/i }).click();
+    await expect(page.getByText(/Executive Security Reports Suite/i)).toBeVisible();
+
+    const pdfResp = await request.post('/api/reports/export-pdf', {
+      data: { ai_analysis: 'E2E automated SOC report verification.' },
+    });
+    expect(pdfResp.status()).toBe(200);
+    expect(pdfResp.headers()['content-type']).toContain('application/pdf');
+  });
+});
