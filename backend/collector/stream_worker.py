@@ -67,6 +67,10 @@ class StreamTelemetryWorker:
         self.collector_token = (
             collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
         ).strip() or None
+        self._last_rule_sync = 0.0
+        if self.supabase_client is not None:
+            self.rules_engine.sync_from_supabase(self.supabase_client)
+            self._last_rule_sync = time.time()
 
     @staticmethod
     def _incident_to_db_row(incident: Dict[str, Any], owner_id: Optional[str] = None) -> Dict[str, Any]:
@@ -310,6 +314,10 @@ class StreamTelemetryWorker:
         }
 
     def process_once(self, count: int = 50) -> Dict[str, int]:
+        if self.supabase_client is not None and time.time() - self._last_rule_sync >= 60.0:
+            self.rules_engine.sync_from_supabase(self.supabase_client)
+            self._last_rule_sync = time.time()
+
         entries = self.stream_bus.read_batch(
             self.group_name,
             self.consumer_name,

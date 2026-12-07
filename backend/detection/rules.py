@@ -77,6 +77,97 @@ class DetectionRules:
             os.getenv("RULE_ABNORMAL_OUTBOUND_BYTES", "100000")
         )
 
+        # 8. Dynamic custom rules synced from Supabase security_rules
+        self.custom_rules: List[Dict[str, Any]] = []
+
+    def load_custom_rules(self, rows: List[Dict[str, Any]]) -> int:
+        """Compiles active custom regex rules from Supabase security_rules."""
+        compiled: List[Dict[str, Any]] = []
+        for row in rows or []:
+            if str(row.get("status", "ACTIVE")).upper() != "ACTIVE":
+                continue
+            raw_pattern = str(row.get("pattern") or "").strip()
+            if not raw_pattern:
+                continue
+            try:
+                clean_pattern = re.sub(r"^\(\?i\)", "", raw_pattern)
+                regex = re.compile(clean_pattern, re.IGNORECASE)
+            except re.error:
+                continue
+            action = str(row.get("action") or "ALERT").upper()
+            sev = "CRITICAL" if action == "BLOCK" else ("HIGH" if action == "RATE_LIMIT" else "MEDIUM")
+            compiled.append({
+                "id": str(row.get("id") or ""),
+                "rule_code": str(row.get("rule_code") or f"CUSTOM-{str(row.get('id') or '')[:8]}"),
+                "name": str(row.get("name") or "Custom Security Rule"),
+                "pattern": raw_pattern,
+                "regex": regex,
+                "action": action,
+                "severity": sev,
+                "owner_id": row.get("owner_id"),
+            })
+        self.custom_rules = compiled
+        return len(compiled)
+
+    def sync_from_supabase(self, supabase_client: Any, owner_id: Optional[str] = None) -> int:
+        """Fetches active custom rules from Supabase public.security_rules."""
+        if supabase_client is None:
+            return 0
+        try:
+            q = (
+                supabase_client.from_("security_rules")
+                .select("id, rule_code, name, pattern, action, status, priority, owner_id")
+                .eq("status", "ACTIVE")
+                .order("priority", desc=False)
+                .limit(200)
+            )
+            if owner_id:
+                q = q.eq("owner_id", owner_id)
+            res = q.execute()
+            rows = getattr(res, "data", None) or []
+            return self.load_custom_rules(rows)
+        except Exception:
+            return 0
+
+    def detect_custom_rules(self, event: Dict[str, Any]) -> List[DetectionAlert]:
+        """Evaluates normalized event fields against active custom Supabase rules."""
+        if not self.custom_rules:
+            return []
+        ev_owner = event.get("owner_id")
+        haystack = " ".join(
+            part
+            for part in [
+                str(event.get("application") or ""),
+                str(event.get("payload_snippet") or ""),
+                str(event.get("protocol") or ""),
+                str(event.get("destination_port") or ""),
+                str(event.get("raw_event") or ""),
+            ]
+            if part
+        )
+        if not haystack:
+            return []
+
+        hits: List[DetectionAlert] = []
+        for rule in self.custom_rules:
+            r_owner = rule.get("owner_id")
+            if ev_owner and r_owner and ev_owner != r_owner:
+                continue
+            m = rule["regex"].search(haystack)
+            if m:
+                hits.append(
+                    DetectionAlert(
+                        rule_id=rule["rule_code"],
+                        rule_name=rule["name"],
+                        severity=rule["severity"],
+                        confidence=90,
+                        source_ip=str(event.get("source_ip") or "0.0.0.0"),
+                        destination_ip=str(event.get("destination_ip") or "0.0.0.0"),
+                        evidence=f"Matched custom rule '{rule['name']}' ({rule['action']}): '{m.group(0)[:80]}'",
+                    )
+                )
+        return hits
+
     def detect_high_packet_rate(self, event: Dict[str, Any]) -> Optional[DetectionAlert]:
         """Rule 1: High packet rate detection"""
         pkts_in = event.get("packets_in") or 0
@@ -168,6 +259,8 @@ class DetectionRules:
             res = detector(event)
             if res:
                 alerts.append(res.to_dict())
+        for custom_alert in self.detect_custom_rules(event):
+            alerts.append(custom_alert.to_dict())
         return alerts
 
     def evaluate_batch_events(self, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
