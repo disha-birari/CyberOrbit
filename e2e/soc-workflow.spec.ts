@@ -6,7 +6,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     expect(health.ok()).toBeTruthy();
 
     await page.goto('/');
-    await expect(page.getByText('CyberOrbit')).toBeVisible();
+    await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible();
 
     // Open Login Modal via Sign In button if present
     const signInBtn = page.getByRole('button', { name: /sign in/i });
