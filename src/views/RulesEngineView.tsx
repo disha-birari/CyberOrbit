@@ -20,7 +20,9 @@ import {
 interface RulesEngineViewProps {
   rules: SecurityRule[];
   onToggleRule: (id: string) => void;
-  onAddRule: (rule: SecurityRule) => void;
+  onAddRule: (
+    rule: SecurityRule
+  ) => Promise<{ ok: boolean; error?: string; rule?: SecurityRule } | void> | void;
   onUpdateRule?: (
     id: string,
     patch: Partial<Pick<SecurityRule, 'name' | 'pattern' | 'action' | 'category' | 'priority'>>
@@ -125,14 +127,17 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
       lastTriggered: 'Never',
     };
 
-    onAddRule(rule);
-    logAuditAction({
-      user: profile?.email || 'ANALYST',
-      action: 'RULE_CREATED',
-      entity: rule.id,
-      old_value: null,
-      new_value: rule,
-    });
+    const res = await onAddRule(rule);
+    if (!res || res.ok) {
+      const persistedRule = res?.rule || rule;
+      await logAuditAction({
+        user: profile?.email || 'ANALYST',
+        action: 'RULE_CREATED',
+        entity: persistedRule.id,
+        old_value: null,
+        new_value: persistedRule,
+      });
+    }
 
     setEditingRuleId(null);
     setIsAddOpen(false);

@@ -540,16 +540,20 @@ function CyberOrbitApp() {
     triggerToast(res.ok ? 'Toggled security rule status' : res.error || 'Failed to toggle rule');
   };
 
-  const handleAddRule = async (newRule: Omit<SecurityRule, 'id' | 'matchesCount' | 'lastTriggered'>) => {
+  const handleAddRule = async (
+    newRule: Omit<SecurityRule, 'id' | 'matchesCount' | 'lastTriggered'> & { id?: string }
+  ): Promise<{ ok: boolean; error?: string; rule?: SecurityRule }> => {
     if (!permissions.canManageSecurityRules) {
-      triggerToast('Permission Denied: Only SOC_LEAD or ADMIN roles can add new firewall rules.');
-      return;
+      const msg = 'Permission Denied: Only SOC_LEAD or ADMIN roles can add new firewall rules.';
+      triggerToast(msg);
+      return { ok: false, error: msg };
     }
 
     const ruleUuid =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      newRule.id ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
-        : '00000000-0000-4000-8000-' + Date.now().toString(16).padStart(12, '0');
+        : '00000000-0000-4000-8000-' + Date.now().toString(16).padStart(12, '0'));
 
     const created: SecurityRule = {
       ...newRule,
@@ -561,6 +565,7 @@ function CyberOrbitApp() {
     triggerToast(
       res.ok ? `Created new security rule ${created.name}` : res.error || 'Failed to create rule'
     );
+    return { ...res, rule: created };
   };
 
   const filteredAnomalies = anomalies.filter(

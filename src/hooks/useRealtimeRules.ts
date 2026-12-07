@@ -101,7 +101,7 @@ export function useRealtimeRules(options: UseRealtimeRulesOptions = {}) {
   );
 
   const addRule = useCallback(
-    async (newRule: SecurityRule): Promise<{ ok: boolean; error?: string }> => {
+    async (newRule: SecurityRule): Promise<{ ok: boolean; error?: string; rule?: SecurityRule }> => {
       const previous = stream.items;
       setMutationError(null);
       stream.applyLocalMutation((prev) => [newRule, ...prev]);
