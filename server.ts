@@ -1558,39 +1558,149 @@ Respond strictly with a JSON object matching this schema:
     }
   });
 
-  // Automated Scheduled Report Digest Configuration
-  let reportScheduleConfig: { enabled: boolean; cadence: 'daily' | 'weekly'; last_run_at: string | null } = {
-    enabled: false,
-    cadence: 'daily',
-    last_run_at: null,
-  };
-  let reportScheduleTimer: ReturnType<typeof setInterval> | null = null;
+  // Automated Scheduled Report Digest Configuration (Supabase-persisted per owner_id/org_id)
+  const memoryReportSchedules = new Map<string, { enabled: boolean; cadence: 'daily' | 'weekly'; last_run_at: string | null }>();
+  const reportScheduleTimers = new Map<string, ReturnType<typeof setInterval>>();
 
-  app.get('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), (_req, res) => {
-    return res.json(reportScheduleConfig);
+  async function runScheduledDigestForOwner(ownerId: string | null, cadence: 'daily' | 'weekly') {
+    const nowIso = new Date().toISOString();
+    let totalEvents = 0;
+    let totalAlerts = 0;
+    let criticalAlerts = 0;
+    let incidentsCount = 0;
+
+    if (supabaseServer) {
+      let evQ = supabaseServer.from('network_events').select('id', { count: 'exact', head: true });
+      let alQ = supabaseServer.from('alerts').select('severity').limit(200);
+      let incQ = supabaseServer.from('incidents').select('id', { count: 'exact', head: true });
+      if (ownerId) {
+        evQ = evQ.eq('owner_id', ownerId);
+        alQ = alQ.eq('owner_id', ownerId);
+        incQ = incQ.eq('owner_id', ownerId);
+      }
+      const [evRes, alRes, incRes] = await Promise.all([evQ, alQ, incQ]);
+      totalEvents = evRes.count ?? 0;
+      const alRows = Array.isArray(alRes.data) ? alRes.data : [];
+      totalAlerts = alRows.length;
+      criticalAlerts = alRows.filter((a: any) => String(a.severity).toUpperCase() === 'CRITICAL').length;
+      incidentsCount = incRes.count ?? 0;
+    }
+
+    const summary = `Scheduled ${cadence} SOC digest (${nowIso.slice(0, 10)}): ${totalEvents} events, ${totalAlerts} alerts (${criticalAlerts} critical), ${incidentsCount} incidents.`;
+    let pdfSizeBytes = 0;
+    try {
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyScript = [
+        'import json, sys',
+        'from backend.reports.generator import generate_daily_soc_report',
+        'p = json.loads(sys.stdin.read() or "{}")',
+        'print(len(generate_daily_soc_report(data=p)))',
+      ].join('; ');
+      const out = await new Promise<string>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], { cwd: process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], timeout: 15_000 });
+        let stdout = '';
+        proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+        proc.on('error', reject);
+        proc.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`Exit ${code}`))));
+        proc.stdin.write(JSON.stringify({
+          date: nowIso,
+          executive_summary: summary,
+          total_events: totalEvents,
+          total_alerts: totalAlerts,
+          critical_alerts: criticalAlerts,
+          incidents_count: incidentsCount,
+        }));
+        proc.stdin.end();
+      });
+      pdfSizeBytes = Number(out.trim()) || 0;
+    } catch { /* non-fatal */ }
+
+    if (supabaseServer && ownerId) {
+      await supabaseServer
+        .from('report_schedules')
+        .update({ last_run_at: nowIso, updated_at: nowIso })
+        .eq('owner_id', ownerId);
+    } else {
+      const key = ownerId || 'default';
+      const cur = memoryReportSchedules.get(key) || { enabled: true, cadence, last_run_at: null };
+      memoryReportSchedules.set(key, { ...cur, last_run_at: nowIso });
+    }
+
+    await dispatchSoarWebhook({
+      event: 'scheduled_soc_report_digest',
+      cadence,
+      owner_id: ownerId,
+      generated_at: nowIso,
+      summary,
+      pdf_size_bytes: pdfSizeBytes,
+      export_endpoint: '/api/reports/export-pdf',
+    });
+  }
+
+  app.get('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const ownerId = req.actor?.userId ?? null;
+    if (supabaseServer && ownerId) {
+      const { data } = await supabaseServer
+        .from('report_schedules')
+        .select('enabled, cadence, last_run_at, org_id')
+        .eq('owner_id', ownerId)
+        .maybeSingle();
+      if (data) return res.json(data);
+    }
+    return res.json(
+      memoryReportSchedules.get(ownerId || 'default') || {
+        enabled: false,
+        cadence: 'daily',
+        last_run_at: null,
+      }
+    );
   });
 
-  app.post('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), (req, res) => {
+  app.post('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const ownerId = req.actor?.userId ?? null;
+    const key = ownerId || 'default';
     const enabled = Boolean(req.body?.enabled);
     const cadence: 'daily' | 'weekly' = req.body?.cadence === 'weekly' ? 'weekly' : 'daily';
-    reportScheduleConfig = { ...reportScheduleConfig, enabled, cadence };
+    const orgId = typeof req.body?.org_id === 'string' && req.body.org_id ? req.body.org_id : null;
+    const nowIso = new Date().toISOString();
 
-    if (reportScheduleTimer) {
-      clearInterval(reportScheduleTimer);
-      reportScheduleTimer = null;
+    let saved = {
+      enabled,
+      cadence,
+      last_run_at: memoryReportSchedules.get(key)?.last_run_at ?? null,
+    };
+
+    if (supabaseServer && ownerId) {
+      const { data, error } = await supabaseServer
+        .from('report_schedules')
+        .upsert(
+          [{ owner_id: ownerId, org_id: orgId, enabled, cadence, updated_at: nowIso }],
+          { onConflict: 'owner_id' }
+        )
+        .select('enabled, cadence, last_run_at, org_id')
+        .single();
+      if (error) {
+        return res.status(500).json({ error: error.message });
+      }
+      if (data) saved = data;
+    } else {
+      memoryReportSchedules.set(key, saved);
+    }
+
+    const existingTimer = reportScheduleTimers.get(key);
+    if (existingTimer) {
+      clearInterval(existingTimer);
+      reportScheduleTimers.delete(key);
     }
     if (enabled) {
       const intervalMs = cadence === 'weekly' ? 7 * 24 * 60 * 60_000 : 24 * 60 * 60_000;
-      reportScheduleTimer = setInterval(() => {
-        reportScheduleConfig.last_run_at = new Date().toISOString();
-        void dispatchSoarWebhook({
-          event: 'scheduled_soc_report_digest',
-          cadence,
-          generated_at: reportScheduleConfig.last_run_at,
-        });
+      const timer = setInterval(() => {
+        void runScheduledDigestForOwner(ownerId, cadence);
       }, intervalMs);
+      reportScheduleTimers.set(key, timer);
     }
-    return res.json(reportScheduleConfig);
+    return res.json(saved);
   });
 
   // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)
