@@ -28,10 +28,23 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     await page.getByRole('button', { name: /Reports/i }).click();
     await expect(page.getByText(/Security Executive Reports/i)).toBeVisible();
 
+    const headers: Record<string, string> = {};
+    if (process.env.E2E_AUTH_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.E2E_AUTH_TOKEN}`;
+    }
     const pdfResp = await request.post('/api/reports/export-pdf', {
+      headers,
       data: { ai_analysis: 'E2E automated SOC report verification.' },
     });
-    expect(pdfResp.status()).toBe(200);
-    expect(pdfResp.headers()['content-type']).toContain('application/pdf');
+    if (process.env.E2E_AUTH_TOKEN) {
+      expect(pdfResp.status()).toBe(200);
+      expect(pdfResp.headers()['content-type']).toContain('application/pdf');
+    } else {
+      // Either 200 (when ALLOW_UNAUTH_LOCAL_DEV=true) or 401 (RBAC auth enforced)
+      expect([200, 401]).toContain(pdfResp.status());
+      if (pdfResp.status() === 200) {
+        expect(pdfResp.headers()['content-type']).toContain('application/pdf');
+      }
+    }
   });
 });
