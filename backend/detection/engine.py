@@ -1,7 +1,6 @@
 import uuid
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
-from backend.collector.suricata_collector import SuricataCollector
 from backend.normalizer.normalizer import (
     normalize_suricata_event,
     normalize_zeek_event,
@@ -34,6 +33,7 @@ class DetectionEngine:
     """
 
     def __init__(self, rules_config: Optional[Dict[str, Any]] = None):
+        from backend.collector.suricata_collector import SuricataCollector
         self.collector = SuricataCollector()
         self.normalizer_legacy = EventNormalizer()
         self.rules_engine = DetectionRules(config_override=rules_config)
