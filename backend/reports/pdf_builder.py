@@ -174,11 +174,11 @@ class SOCPDFReportBuilder:
 
         # 4. Metrics Grid (Total Events, Total Alerts, Critical Alerts, High Alerts, Incidents)
         story.append(Paragraph("Key SOC Metrics", section_heading_style))
-        total_events = data.get("total_events", 12480)
-        total_alerts = data.get("total_alerts", 38)
-        critical_alerts = data.get("critical_alerts", 5)
-        high_alerts = data.get("high_alerts", 12)
-        total_incidents = data.get("incidents_count", 4)
+        total_events = data.get("total_events", 0)
+        total_alerts = data.get("total_alerts", 0)
+        critical_alerts = data.get("critical_alerts", 0)
+        high_alerts = data.get("high_alerts", 0)
+        total_incidents = data.get("incidents_count", 0)
 
         metrics_data = [
             ["Total Events", "Total Alerts", "Critical Alerts", "High Alerts", "Incidents"],
@@ -213,25 +213,20 @@ class SOCPDFReportBuilder:
 
         # 5. Top Attack Types & 6. Top Source IPs
         story.append(Paragraph("Threat Intelligence Breakdown", section_heading_style))
-        top_attacks = data.get("top_attack_types", [
-            {"attack_type": "HTTP Flood / Layer 7 SYN Spike", "count": 14},
-            {"attack_type": "SQL Injection Probe", "count": 9},
-            {"attack_type": "Credential Stuffing", "count": 7},
-            {"attack_type": "Command Injection (RCE)", "count": 5},
-        ])
-        top_ips = data.get("top_source_ips", [
-            {"ip": "185.220.101.42", "location": "Frankfurt, DE", "threat_count": 18},
-            {"ip": "45.155.205.91", "location": "Moscow, RU", "threat_count": 12},
-            {"ip": "198.51.100.99", "location": "Singapore, SG", "threat_count": 8},
-        ])
+        top_attacks = data.get("top_attack_types", [])
+        top_ips = data.get("top_source_ips", [])
 
         attack_rows = [["ATTACK CLASSIFICATION", "OCCURRENCES"]]
         for a in top_attacks:
             attack_rows.append([a.get("attack_type", "Unknown"), str(a.get("count", 0))])
+        if len(attack_rows) == 1:
+            attack_rows.append(["No attacks recorded", "0"])
 
         ip_rows = [["SOURCE IP", "ORIGIN", "THREAT COUNT"]]
         for ip in top_ips:
-            ip_rows.append([ip.get("ip", "0.0.0.0"), ip.get("location", "Unknown"), str(ip.get("threat_count", 0))])
+            ip_rows.append([ip.get("ip", "0.0.0.0"), ip.get("location", "UNKNOWN"), str(ip.get("threat_count", ip.get("count", 0)))])
+        if len(ip_rows) == 1:
+            ip_rows.append(["None recorded", "-", "0"])
 
         t_attack = Table(attack_rows, colWidths=[180, 80])
         t_attack.setStyle(TableStyle([
@@ -262,16 +257,12 @@ class SOCPDFReportBuilder:
 
         # 7. Incident Timeline
         story.append(Paragraph("Incident Timeline", section_heading_style))
-        timeline = data.get("incident_timeline", [
-            {"time": "02:14:00 UTC", "event": "Volumetric SYN surge detected on gateway-01 (1.84 Gbps)"},
-            {"time": "02:14:15 UTC", "event": "Suricata & Zeek normalizer generated CRITICAL alert (INC-5001)"},
-            {"time": "02:15:00 UTC", "event": "Gemini SOC Copilot issued BLOCK_IP recommendation for 198.51.100.99"},
-            {"time": "02:15:30 UTC", "event": "Analyst Sarah Chen approved simulated firewall drop rule"},
-            {"time": "02:18:00 UTC", "event": "Incident status set to CONTAINED / RESOLVED"},
-        ])
+        timeline = data.get("incident_timeline", [])
         tline_rows = [["TIME", "EVENT DESCRIPTION"]]
         for t in timeline:
-            tline_rows.append([t.get("time", ""), t.get("event", "")])
+            tline_rows.append([t.get("time", t.get("timestamp", "")), t.get("event", "")])
+        if len(tline_rows) == 1:
+            tline_rows.append(["-", "No timeline events recorded in this reporting window."])
 
         tline_table = Table(tline_rows, colWidths=[110, 430])
         tline_table.setStyle(TableStyle([
@@ -291,7 +282,7 @@ class SOCPDFReportBuilder:
         story.append(Paragraph("Detection Evidence", section_heading_style))
         evidence = data.get(
             "detection_evidence",
-            'POST /v1/auth/login HTTP/2.0\nHost: auth-gateway-01\nUser-Agent: Mozilla/5.0 (Hydra-Brute/4.2)\nPayload: {"user": "\' OR 1=1 --", "pass": "admin123"}\nFlags: TCP SYN Surge [Rate: 14,200 pps]'
+            "No detection evidence recorded in this reporting window."
         )
         story.append(Paragraph(xml_escape(str(evidence)).replace("\n", "<br/>"), code_style))
         story.append(Spacer(1, 6))
@@ -300,24 +291,20 @@ class SOCPDFReportBuilder:
         story.append(Paragraph("AI Analysis (Gemini SOC Copilot)", section_heading_style))
         ai_summary = data.get(
             "ai_analysis",
-            "Gemini SOC Copilot correlated multi-stage brute force and SQL injection telemetry. Recommended immediate rate-limiting and host isolation."
+            "No AI analysis generated for this reporting window."
         )
         story.append(Paragraph(xml_escape(str(ai_summary)).replace("\n", "<br/>"), body_style))
         story.append(Spacer(1, 6))
 
         # 10. Response Actions & 11. Resolution
         story.append(Paragraph("Response Actions & Resolution", section_heading_style))
-        response_actions = data.get("response_actions", [
-            "1. BLOCK_IP (198.51.100.99) - Simulated edge firewall drop rule applied.",
-            "2. ISOLATE_HOST (auth-gateway-01) - Quarantined host to isolated VLAN segment.",
-            "3. MONITOR_HOST (db-cluster-primary) - Deep PCAP packet capture stream enabled."
-        ])
+        response_actions = data.get("response_actions", [])
         resolution = data.get(
             "resolution",
-            "Incident status: RESOLVED. Threat actor source IP blocked and target gateway isolated. Uptime SLA maintained at 100%."
+            "No resolution summary recorded for this reporting window."
         )
 
-        resp_text = "<br/>".join(xml_escape(str(a)) for a in response_actions)
+        resp_text = "<br/>".join(xml_escape(str(a)) for a in response_actions) if response_actions else "No response actions recorded."
         story.append(Paragraph(f"<b>Response Actions Executed:</b><br/>{resp_text}", body_style))
         story.append(Spacer(1, 4))
         story.append(Paragraph(f"<b>Final Resolution:</b> {xml_escape(str(resolution))}", body_style))

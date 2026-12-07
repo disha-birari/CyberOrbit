@@ -40,3 +40,18 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+
+  cyberorbit-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.collector
+    container_name: cyberorbit-worker
+    command: ["python", "-m", "backend.collector.stream_worker"]
+    env_file:
+      - backend/.env
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped

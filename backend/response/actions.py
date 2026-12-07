@@ -238,6 +238,7 @@ class HumanInTheLoopResponseManager:
         action_clean = action.upper().strip().replace(" ", "_")
         if action_clean not in {"BLOCK_IP", "UNBLOCK_IP", "ISOLATE_HOST", "MONITOR_HOST", "INVESTIGATE_HOST", "MONITOR_TRAFFIC"}:
             action_clean = "MONITOR_HOST"
+        db_action = action_clean.lower() if action_clean in {"INVESTIGATE_HOST", "MONITOR_TRAFFIC"} else action_clean
 
         rec_id = f"act-{uuid.uuid4().hex[:8]}"
         timestamp = datetime.now(timezone.utc).isoformat()
@@ -246,7 +247,7 @@ class HumanInTheLoopResponseManager:
             id=rec_id,
             requested_by=requested_by,
             approved_by="Pending Analyst Review",
-            action=action_clean,
+            action=db_action,
             target=target,
             reason=reason,
             timestamp=timestamp,
@@ -328,12 +329,13 @@ class HumanInTheLoopResponseManager:
                 "id": record.id if len(record.id) == 36 else None,
                 "requested_by": record.requested_by,
                 "approved_by": record.approved_by,
-                "action": record.action,
+                "action": record.action.lower() if str(record.action).upper() in {"INVESTIGATE_HOST", "MONITOR_TRAFFIC"} else record.action,
                 "target": record.target,
                 "reason": record.reason,
                 "timestamp": record.timestamp,
                 "status": record.status,
                 "command_executed": record.command_executed,
+                "incident_id": record.incident_id,
             }
             db_data = {k: v for k, v in db_data.items() if v is not None}
             self.supabase_client.from_("response_actions").upsert(db_data).execute()

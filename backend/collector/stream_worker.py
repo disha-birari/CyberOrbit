@@ -292,6 +292,9 @@ class StreamTelemetryWorker:
                 generated_alerts.append(alert_rec)
 
         for alert_rec in generated_alerts:
+            if not alert_rec.get("id"):
+                det_key = f"{alert_rec.get('owner_id') or ''}:{alert_rec.get('rule_id') or ''}:{alert_rec.get('ip') or ''}:{alert_rec.get('timestamp') or ''}"
+                alert_rec["id"] = str(uuid.uuid5(uuid.NAMESPACE_DNS, det_key))
             inc = self.correlator.correlate_alert(alert_rec)
             db_inc = self._incident_to_db_row(inc, owner_id=alert_rec.get("owner_id"))
             correlated_incidents[db_inc["id"]] = db_inc
@@ -331,26 +334,45 @@ class StreamTelemetryWorker:
 
         if self.ingest_url and self.collector_token and (alerts_batch or events_batch or incidents_batch):
             import requests
-            requests.post(
-                self.ingest_url,
-                headers={
-                    "X-Collector-Token": self.collector_token,
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "alerts": alerts_batch,
-                    "network_events": events_batch,
-                    "incidents": incidents_batch,
-                },
-                timeout=10,
-            )
-        elif self.supabase_client is not None and incidents_batch:
             try:
-                self.supabase_client.from_("incidents").upsert(
-                    incidents_batch, on_conflict="id"
-                ).execute()
+                resp = requests.post(
+                    self.ingest_url,
+                    headers={
+                        "X-Collector-Token": self.collector_token,
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "alerts": alerts_batch,
+                        "network_events": events_batch,
+                        "incidents": incidents_batch,
+                    },
+                    timeout=10,
+                )
+                resp.raise_for_status()
             except Exception as err:
-                logger.warning(f"Failed to upsert correlated incidents: {err}")
+                logger.error(f"Ingest delivery failed, leaving batch unacked: {err}")
+                return {
+                    "processed": len(entries),
+                    "alerts_generated": len(alerts_batch),
+                    "incidents_correlated": len(incidents_batch),
+                    "acked": 0,
+                }
+        elif self.supabase_client is not None:
+            try:
+                if events_batch:
+                    self.supabase_client.from_("network_events").upsert(
+                        events_batch, on_conflict="id"
+                    ).execute()
+                if alerts_batch:
+                    self.supabase_client.from_("alerts").upsert(
+                        alerts_batch, on_conflict="id"
+                    ).execute()
+                if incidents_batch:
+                    self.supabase_client.from_("incidents").upsert(
+                        incidents_batch, on_conflict="id"
+                    ).execute()
+            except Exception as err:
+                logger.warning(f"Failed to upsert stream batch to Supabase: {err}")
 
         acked = self.stream_bus.ack(self.group_name, msg_ids)
         return {

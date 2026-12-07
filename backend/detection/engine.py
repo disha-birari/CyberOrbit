@@ -80,12 +80,12 @@ class DetectionEngine:
             scored = self.scorer.score_alert(alert, asset=target_asset)
             scored_alerts.append(scored)
 
-        # Correlate alerts
+        # Correlate alerts into incidents
         correlated = self.correlator.correlate_alerts(scored_alerts)
 
-        # Sync alerts to Supabase if configured
-        if self.supabase_client and correlated:
-            self.sync_to_supabase(correlated)
+        # Sync individual scored alerts (not correlated incident summaries) to Supabase alerts table
+        if self.supabase_client and scored_alerts:
+            self.sync_to_supabase(scored_alerts)
 
         return correlated
 

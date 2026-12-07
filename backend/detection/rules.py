@@ -104,9 +104,9 @@ class DetectionRules:
         tcp_flags = str(tcp_info.get("tcp_flags") or "").lower()
         syn_count = tcp_info.get("syn", 0) if isinstance(tcp_info.get("syn"), (int, float)) else 0
 
-        # Check explicit SYN flags, alert signatures, or high SYN count
-        is_syn_event = "syn" in tcp_flags or syn_count > 0 or "syn_flood" in str(raw or "").lower()
-        if proto == "TCP" and (is_syn_event or syn_count >= self.syn_flood_threshold):
+        # Check explicit high SYN count or explicit syn_flood signature (do not fire on normal single TCP SYN)
+        is_syn_flood_sig = "syn_flood" in str(raw or "").lower()
+        if proto == "TCP" and (syn_count >= self.syn_flood_threshold or is_syn_flood_sig):
             return DetectionAlert(
                 rule_id="RL-2002",
                 rule_name="Possible SYN Flood",
@@ -114,7 +114,7 @@ class DetectionRules:
                 confidence=90,
                 source_ip=str(event.get("source_ip") or "0.0.0.0"),
                 destination_ip=str(event.get("destination_ip") or "0.0.0.0"),
-                evidence=f"TCP SYN flood pattern identified. SYN count: {syn_count}, TCP flags: '{tcp_flags}', exceeding threshold of {self.syn_flood_threshold} SYN packets."
+                evidence=f"TCP SYN flood pattern identified. SYN count: {syn_count}, TCP flags: '{tcp_flags}', threshold: {self.syn_flood_threshold} SYN packets."
             )
         return None
 
@@ -122,7 +122,11 @@ class DetectionRules:
     def detect_suspicious_destination_port(self, event: Dict[str, Any]) -> Optional[DetectionAlert]:
         """Rule 5: Suspicious destination port detection"""
         dest_port = event.get("destination_port")
-        if dest_port and int(dest_port) in self.suspicious_ports:
+        try:
+            port_num = int(dest_port) if dest_port is not None else None
+        except (TypeError, ValueError):
+            port_num = None
+        if port_num is not None and port_num in self.suspicious_ports:
             return DetectionAlert(
                 rule_id="RL-2005",
                 rule_name="Suspicious Destination Port",
