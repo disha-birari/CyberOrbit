@@ -8,13 +8,12 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     await page.goto('/');
     await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible();
 
-    // Open Login Modal via Sign In button if present
+    // Open Login Modal via Sign In button if present and use Quick Demo Role Shortcut
     const signInBtn = page.getByRole('button', { name: /sign in/i });
     if (await signInBtn.isVisible()) {
       await signInBtn.click();
-      await expect(page.getByText(/Authenticate/i)).toBeVisible();
-      // Close modal via close button or backdrop
-      await page.keyboard.press('Escape').catch(() => {});
+      await expect(page.getByText(/CyberOrbit SOC Authentication/i)).toBeVisible();
+      await page.getByRole('button', { name: 'SOC_LEAD' }).click();
     }
 
     // Navigate to Alerts Console
