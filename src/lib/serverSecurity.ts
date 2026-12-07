@@ -174,9 +174,11 @@ export async function retrieveSimilarSecurityCases(params: {
 
     if (!queryText.trim()) return [];
 
+    const embeddingModel = (process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001').trim();
     const embRes = await ai.models.embedContent({
-      model: 'text-embedding-004',
+      model: embeddingModel,
       contents: queryText,
+      config: { outputDimensionality: 768 },
     });
 
     const values = embRes?.embeddings?.[0]?.values || embRes?.embedding?.values;
@@ -239,9 +241,11 @@ export async function embedResolvedIncident(params: {
       .filter(Boolean)
       .join(' | ');
 
+    const embeddingModel = (process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001').trim();
     const embRes = await ai.models.embedContent({
-      model: 'text-embedding-004',
+      model: embeddingModel,
       contents: content,
+      config: { outputDimensionality: 768 },
     });
     const values = embRes?.embeddings?.[0]?.values || embRes?.embedding?.values;
     if (!Array.isArray(values) || values.length === 0) {
@@ -266,7 +270,7 @@ export async function embedResolvedIncident(params: {
 
     const { error } = await supabaseClient
       .from('security_knowledge_embeddings')
-      .upsert([row], { onConflict: 'source_type,source_id' });
+      .upsert([row], { onConflict: 'owner_id,source_type,source_id' });
     if (error) {
       return { ok: false, embedded: false, reason: error.message };
     }

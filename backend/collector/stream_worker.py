@@ -154,11 +154,14 @@ class StreamTelemetryWorker:
                 f"Source IP: {incident.get('source_ip')} | Target: {incident.get('target_asset') or incident.get('destination_ip')} | "
                 f"Evidence: {incident.get('evidence_summary') or incident.get('summary') or ''}"
             )
+            embedding_model = (os.getenv("GEMINI_EMBEDDING_MODEL") or "gemini-embedding-001").strip()
             emb_resp = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={gemini_key}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{embedding_model}:embedContent",
+                headers={"x-goog-api-key": gemini_key},
                 json={
-                    "model": "models/text-embedding-004",
+                    "model": f"models/{embedding_model}",
                     "content": {"parts": [{"text": content}]},
+                    "outputDimensionality": 768,
                 },
                 timeout=10,
             )
@@ -183,7 +186,7 @@ class StreamTelemetryWorker:
                 row["owner_id"] = incident["owner_id"]
 
             self.supabase_client.from_("security_knowledge_embeddings").upsert(
-                [row], on_conflict="source_type,source_id"
+                [row], on_conflict="owner_id,source_type,source_id"
             ).execute()
             return True
         except Exception as err:

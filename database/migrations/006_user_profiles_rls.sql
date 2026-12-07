@@ -43,7 +43,10 @@ DROP POLICY IF EXISTS "Insert own profile" ON public.user_profiles;
 CREATE POLICY "Insert own profile"
     ON public.user_profiles
     FOR INSERT
-    WITH CHECK (auth.uid() = id OR auth.uid() = user_id);
+    WITH CHECK (
+        (auth.uid() = id OR auth.uid() = user_id)
+        AND role = 'VIEWER'
+    );
 
 DROP POLICY IF EXISTS "Update own profile" ON public.user_profiles;
 CREATE POLICY "Update own profile"
@@ -51,3 +54,26 @@ CREATE POLICY "Update own profile"
     FOR UPDATE
     USING (auth.uid() = id OR auth.uid() = user_id)
     WITH CHECK (auth.uid() = id OR auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Admins manage user profiles" ON public.user_profiles;
+CREATE POLICY "Admins manage user profiles"
+    ON public.user_profiles
+    FOR ALL
+    USING (public.get_user_role() = 'ADMIN')
+    WITH CHECK (public.get_user_role() = 'ADMIN');
+
+CREATE OR REPLACE FUNCTION public.prevent_self_role_escalation()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.role IS DISTINCT FROM OLD.role AND public.get_user_role() IS DISTINCT FROM 'ADMIN' THEN
+        RAISE EXCEPTION 'Only ADMIN users can modify user_profiles.role';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS trg_prevent_self_role_escalation ON public.user_profiles;
+CREATE TRIGGER trg_prevent_self_role_escalation
+    BEFORE UPDATE ON public.user_profiles
+    FOR EACH ROW
+    EXECUTE FUNCTION public.prevent_self_role_escalation();

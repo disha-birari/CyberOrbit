@@ -272,25 +272,33 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
             </span>
           </div>
 
-          {/* Quick Role Switcher for Testing */}
-          <span className="text-[10px] font-bold text-[#334d4a] block mb-1">
-            Switch Active Role (RBAC Simulation):
-          </span>
-          <div className="grid grid-cols-4 gap-1.5">
-            {(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'] as const).map((r) => (
-              <button
-                key={r}
-                onClick={() => handleRoleSwitch(r)}
-                className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border cursor-pointer transition-all ${
-                  role === r
-                    ? 'bg-[#334d4a] text-white border-[#334d4a]'
-                    : 'bg-white text-[#6c8582] border-[#d4deda] hover:text-[#253835]'
-                }`}
-              >
-                {r === 'SOC_LEAD' ? 'LEAD' : r}
-              </button>
-            ))}
-          </div>
+          {/* Quick Role Switcher (Demo mode only; authenticated users are bound to DB role) */}
+          {user ? (
+            <p className="text-[10px] text-[#6c8582] m-0">
+              Role is enforced server-side from <code className="font-mono-code">public.user_profiles</code>.
+            </p>
+          ) : (
+            <>
+              <span className="text-[10px] font-bold text-[#334d4a] block mb-1">
+                Switch Active Role (Demo RBAC Simulation):
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'] as const).map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => handleRoleSwitch(r)}
+                    className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border cursor-pointer transition-all ${
+                      role === r
+                        ? 'bg-[#334d4a] text-white border-[#334d4a]'
+                        : 'bg-white text-[#6c8582] border-[#d4deda] hover:text-[#253835]'
+                    }`}
+                  >
+                    {r === 'SOC_LEAD' ? 'LEAD' : r}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Permissions Matrix */}

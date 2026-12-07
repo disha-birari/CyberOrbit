@@ -116,7 +116,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILES.SOC_LEAD);
+  const [profile, setProfile] = useState<UserProfile>(DEMO_PROFILES.VIEWER);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
@@ -238,11 +238,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     role: UserRole
   ): Promise<boolean> => {
     if (supabase) {
+      // Enforce least-privilege VIEWER role for self-service Supabase signups
+      const assignedRole: UserRole = 'VIEWER';
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          data: { name, role },
+          data: { name, role: assignedRole },
         },
       });
 
@@ -254,20 +256,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.session) {
           setUser(data.user);
           setSession(data.session);
-          await supabase.from('user_profiles').insert([
+          const { error: profileErr } = await supabase.from('user_profiles').insert([
             {
+              id: data.user.id,
               user_id: data.user.id,
               email,
               name,
-              role,
+              role: assignedRole,
             },
           ]);
+          if (profileErr) {
+            throw new Error(profileErr.message || 'Failed to provision user profile.');
+          }
           setProfile({
             id: data.user.id,
             email,
             name,
-            role,
-            avatarColor: DEMO_PROFILES[role]?.avatarColor || '#334d4a',
+            role: assignedRole,
+            avatarColor: DEMO_PROFILES[assignedRole]?.avatarColor || '#334d4a',
             initials: name.slice(0, 2).toUpperCase(),
           });
           return true;
@@ -276,7 +282,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    // Local profile setup when Supabase is not configured
+    // Local demo profile setup when Supabase is not configured
     setProfile({
       id: `usr-${Date.now()}`,
       email,
@@ -302,6 +308,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const switchRole = (newRole: UserRole) => {
+    // Disallow client-only role switching for authenticated Supabase users (DB user_profiles.role is authoritative)
+    if (user) {
+      return;
+    }
     setProfile((prev) => ({
       ...DEMO_PROFILES[newRole],
       email: prev.email.includes('@') ? prev.email : DEMO_PROFILES[newRole].email,

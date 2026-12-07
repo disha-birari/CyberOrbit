@@ -204,20 +204,8 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({ onClose, onTrigg
           </div>
 
           {isSignUpMode && (
-            <div>
-              <label className="text-[11px] font-bold text-[#6c8582] uppercase block mb-1">
-                Assign Role & Permissions
-              </label>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="w-full px-4 py-2.5 bg-[#f0f5f3] rounded-xl text-xs font-bold text-[#253835] outline-none border border-[#d4deda] focus:border-[#334d4a] cursor-pointer"
-              >
-                <option value="ADMIN">ADMIN — Full System Access & User Management</option>
-                <option value="SOC_LEAD">SOC_LEAD — Full Triage, Response Approval & Rule Editing</option>
-                <option value="ANALYST">ANALYST — Triage Alerts, Incidents & AI Analysis</option>
-                <option value="VIEWER">VIEWER — Read-Only Dashboard & Metrics (Write Blocked)</option>
-              </select>
+            <div className="bg-[#f0f5f3] border border-[#d4deda] rounded-xl p-3 text-[11px] text-[#334d4a]">
+              New accounts are provisioned with <b className="font-bold">VIEWER (Read-Only)</b> access by default. An administrator can promote your role in <code className="font-mono-code">user_profiles</code>.
             </div>
           )}
 
