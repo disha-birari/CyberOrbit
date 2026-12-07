@@ -140,8 +140,8 @@ function CyberOrbitApp() {
   );
 
   const metricsStream = useRealtimeNetworkEvents({
-    includeEvents: activeTab === 'overview' && isLiveTraffic,
-    includeMetrics: activeTab === 'overview' && isLiveTraffic,
+    includeEvents: activeTab === 'overview' || activeTab === 'reports',
+    includeMetrics: activeTab === 'overview' || activeTab === 'reports',
     eventsPageSize: trafficRange === '5m' ? 120 : 250,
     metricsPageSize: 200,
     filters: querySinceIso ? { sinceIso: querySinceIso } : undefined,
