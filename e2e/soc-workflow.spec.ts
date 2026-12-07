@@ -13,7 +13,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     if (await signInBtn.isVisible()) {
       await signInBtn.click();
       await expect(page.getByText(/CyberOrbit SOC Authentication/i)).toBeVisible();
-      await page.getByRole('button', { name: 'SOC_LEAD' }).click();
+      await page.getByRole('button', { name: 'SOC_LEAD', exact: true }).click();
     }
 
     // Navigate to Alerts Console
