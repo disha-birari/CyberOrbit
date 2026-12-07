@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { SecurityRule } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
+import { authorizedFetch } from '../lib/apiClient';
+import { supabase } from '../lib/supabase';
 import {
   SlidersHorizontal,
   Plus,
@@ -16,6 +18,8 @@ import {
   ArrowUp,
   ArrowDown,
   Download,
+  Cpu,
+  RefreshCw,
 } from 'lucide-react';
 
 interface RulesEngineViewProps {
@@ -52,6 +56,58 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   const [newRulePattern, setNewRulePattern] = useState('');
   const [newRuleAction, setNewRuleAction] = useState<SecurityRule['action']>('BLOCK');
   const [newRuleCategory, setNewRuleCategory] = useState('Application Layer');
+
+  // ML Ops & Explainability state
+  const [mlMeta, setMlMeta] = useState<Record<string, any> | null>(null);
+  const [mlAlerts, setMlAlerts] = useState<any[]>([]);
+  const [mlBusy, setMlBusy] = useState(false);
+  const [mlMessage, setMlMessage] = useState<string | null>(null);
+
+  const loadMlStatus = useCallback(async () => {
+    try {
+      const res = await authorizedFetch('/api/ml/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      setMlMeta(data.metadata || null);
+      setMlAlerts(Array.isArray(data.recent_ml_alerts) ? data.recent_ml_alerts : []);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMlStatus();
+  }, [loadMlStatus]);
+
+  const handleRetrainMl = async () => {
+    setMlBusy(true);
+    setMlMessage(null);
+    try {
+      const res = await authorizedFetch('/api/ml/retrain', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status} retraining model`);
+      setMlMeta(data.metadata || null);
+      setMlMessage(
+        `Retrained IsolationForest on ${data.metadata?.real_events_used ?? 0} tenant flows (+${data.metadata?.augmented_baseline_samples ?? 0} baseline).`
+      );
+    } catch (err: any) {
+      setMlMessage(err?.message || 'Model retraining failed.');
+    } finally {
+      setMlBusy(false);
+    }
+  };
+
+  const handleMarkFalsePositive = async (alertId: string) => {
+    if (!supabase) return;
+    await supabase
+      .from('alerts')
+      .update({ status: 'DISMISSED' })
+      .eq('id', alertId);
+    setMlAlerts((prev) =>
+      prev.map((a) => (a.id === alertId ? { ...a, status: 'DISMISSED' } : a))
+    );
+    setMlMessage(`Alert ${alertId.slice(0, 8)} marked DISMISSED (False Positive feedback recorded).`);
+  };
 
   const handleTestRegex = () => {
     try {
@@ -422,6 +478,75 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* ML Anomaly Ops & Explainability Panel */}
+      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+          <div>
+            <h3 className="font-display text-base font-extrabold text-[#253835] flex items-center gap-2 m-0">
+              <Cpu className="w-4 h-4 text-[#d49b28]" />
+              <span>IsolationForest ML Anomaly Ops & Explainability</span>
+            </h3>
+            <p className="text-xs text-[#6c8582] mt-0.5 m-0">
+              Model {mlMeta?.model_version || 'v1.0.0'} · Trained on{' '}
+              {mlMeta?.num_samples_trained ?? '—'} samples · Contamination{' '}
+              {mlMeta?.contamination ?? 0.05}
+            </p>
+          </div>
+          {permissions.canManageSecurityRules && (
+            <button
+              onClick={() => void handleRetrainMl()}
+              disabled={mlBusy}
+              className="bg-[#334d4a] hover:bg-[#253835] text-white px-4 py-2 rounded-full text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${mlBusy ? 'animate-spin' : ''}`} />
+              <span>{mlBusy ? 'Retraining...' : 'Retrain Model'}</span>
+            </button>
+          )}
+        </div>
+
+        {mlMessage && (
+          <div className="mb-3 bg-[#f0f5f3] border border-[#d4deda] text-[#253835] px-3.5 py-2 rounded-xl text-xs font-semibold">
+            {mlMessage}
+          </div>
+        )}
+
+        {mlAlerts.length === 0 ? (
+          <p className="text-xs text-[#6c8582] m-0">
+            No recent IsolationForest ML anomaly alerts recorded yet.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {mlAlerts.slice(0, 5).map((alt) => {
+              const drivers: any[] = alt?.raw_event?.ml_explanation?.top_contributing_features || [];
+              return (
+                <div
+                  key={alt.id}
+                  className="flex flex-wrap items-center justify-between gap-2 bg-[#f8faf9] p-3 rounded-2xl border border-[#d4deda] text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-[#253835]">
+                      {alt.ip} → {alt.asset} ({alt.confidence}% confidence)
+                    </div>
+                    <div className="text-[11px] text-[#6c8582] font-mono-code truncate">
+                      {drivers.length > 0
+                        ? drivers.map((d) => `${d.feature} (${d.z_score}σ)`).join(', ')
+                        : alt.payload_snippet}
+                    </div>
+                  </div>
+                  <button
+                    disabled={!permissions.canTriageAlerts || alt.status === 'DISMISSED'}
+                    onClick={() => void handleMarkFalsePositive(alt.id)}
+                    className="px-3 py-1 rounded-full bg-white border border-[#d4deda] text-[11px] font-bold text-[#334d4a] cursor-pointer disabled:opacity-45"
+                  >
+                    {alt.status === 'DISMISSED' ? 'False Positive Marked' : 'Mark False Positive'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Add Rule Modal */}

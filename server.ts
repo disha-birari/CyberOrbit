@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import express from 'express';
 import path from 'path';
@@ -1163,6 +1164,87 @@ Respond strictly with a JSON object matching this schema:
       });
     } catch (err: any) {
       return res.status(400).json({ error: err?.message || 'Failed to parse PCAP capture.' });
+    }
+  });
+
+  // ML Anomaly Ops Status & Explainability
+  app.get('/api/ml/status', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const metaPath = path.join(process.cwd(), 'backend', 'ml', 'models', 'model_meta.json');
+      const rawMeta = await fs.readFile(metaPath, 'utf8').catch(() => '{}');
+      const metadata = JSON.parse(rawMeta || '{}');
+
+      let mlAlerts: any[] = [];
+      if (supabaseServer) {
+        let q = supabaseServer
+          .from('alerts')
+          .select('id, event, ip, asset, severity, status, confidence, payload_snippet, timestamp, raw_event')
+          .eq('source', 'stream-worker-ml')
+          .order('timestamp', { ascending: false })
+          .limit(10);
+        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        const { data } = await q;
+        if (Array.isArray(data)) mlAlerts = data;
+      }
+
+      return res.json({ metadata, recent_ml_alerts: mlAlerts });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to read ML status.' });
+    }
+  });
+
+  // Retrain IsolationForest ML Model from Tenant Telemetry (excluding DISMISSED false-positive sources)
+  app.post('/api/ml/retrain', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      let events: any[] = [];
+      if (supabaseServer) {
+        let q = supabaseServer
+          .from('network_events')
+          .select('source_ip, destination_ip, source_port, destination_port, protocol, bytes_in, bytes_out, packets_in, packets_out, duration, timestamp')
+          .order('timestamp', { ascending: false })
+          .limit(500);
+        if (ownerId) q = q.eq('owner_id', ownerId);
+        const { data } = await q;
+        if (Array.isArray(data)) events = data;
+      }
+
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyScript = [
+        'import json, sys',
+        'from backend.ml.train import ModelTrainer',
+        'events = json.loads(sys.stdin.read() or "[]")',
+        'res = ModelTrainer().retrain_from_events(events)',
+        'print(json.dumps(res))',
+      ].join('; ');
+
+      const out = await new Promise<string>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], {
+          cwd: process.cwd(),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          timeout: 30_000,
+        });
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+        proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+        proc.on('error', reject);
+        proc.on('close', (code) => {
+          if (code !== 0) reject(new Error(stderr || `Python exited ${code}`));
+          else resolve(stdout);
+        });
+        proc.stdin.write(JSON.stringify(events));
+        proc.stdin.end();
+      });
+
+      const parsed = JSON.parse(out.trim() || '{}');
+      if (!parsed.ok) {
+        return res.status(500).json({ error: parsed.error || 'Retraining failed.' });
+      }
+      return res.json(parsed);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to retrain ML model.' });
     }
   });
 

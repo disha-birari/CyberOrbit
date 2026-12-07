@@ -1,10 +1,11 @@
 import os
 import random
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 from backend.config.settings import settings
-from backend.ml.features import FEATURE_NAMES
+from backend.ml.features import FEATURE_NAMES, extract_features_from_event
 
 try:
     import numpy as np
@@ -121,7 +122,8 @@ class ModelTrainer:
             "features": FEATURE_NAMES,
             "num_samples_trained": len(X_raw),
             "contamination": getattr(settings, "ANOMALY_CONTAMINATION", 0.05),
-            "created_at": settings.BASE_DIR.name,
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "source": "baseline_synthetic",
         }
 
         with open(self.meta_path, "w") as f:
@@ -129,6 +131,51 @@ class ModelTrainer:
 
         print(f"[ModelTrainer] Successfully trained and saved IsolationForest model to {self.model_path}")
         return True
+
+    def retrain_from_events(self, events: List[Dict[str, Any]], min_samples: int = 50) -> Dict[str, Any]:
+        """
+        Retrains IsolationForest from persisted tenant network_events (augmented with baseline
+        samples if fewer than min_samples real events are available).
+        """
+        if not HAS_SKLEARN:
+            return {"ok": False, "error": "scikit-learn or joblib not installed."}
+
+        real_vectors = [extract_features_from_event(ev) for ev in events if isinstance(ev, dict)]
+        augmented = 0
+        if len(real_vectors) < min_samples:
+            needed = min_samples - len(real_vectors)
+            real_vectors.extend(self.generate_baseline_dataset(num_samples=needed))
+            augmented = needed
+
+        X_raw = np.array(real_vectors)
+        scaler = StandardScaler()
+        X_scaled = scaler.fit_transform(X_raw)
+
+        model = IsolationForest(
+            n_estimators=100,
+            contamination=getattr(settings, "ANOMALY_CONTAMINATION", 0.05),
+            random_state=42,
+        )
+        model.fit(X_scaled)
+
+        joblib.dump(model, self.model_path)
+        joblib.dump(scaler, self.scaler_path)
+
+        metadata = {
+            "model_version": MODEL_VERSION,
+            "algorithm": "IsolationForest",
+            "features": FEATURE_NAMES,
+            "num_samples_trained": len(X_raw),
+            "real_events_used": len(X_raw) - augmented,
+            "augmented_baseline_samples": augmented,
+            "contamination": getattr(settings, "ANOMALY_CONTAMINATION", 0.05),
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "source": "tenant_telemetry" if augmented == 0 else "hybrid_tenant_baseline",
+        }
+        with open(self.meta_path, "w") as f:
+            json.dump(metadata, f, indent=2)
+
+        return {"ok": True, "metadata": metadata}
 
 
 if __name__ == "__main__":
