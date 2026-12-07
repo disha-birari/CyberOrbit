@@ -85,12 +85,12 @@ function CyberOrbitApp() {
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (activeTab !== 'overview') return;
+    if (activeTab !== 'overview' || !isLiveTraffic) return;
     const timer = setInterval(() => {
       setClockNowMs(Date.now());
     }, 10000);
     return () => clearInterval(timer);
-  }, [activeTab]);
+  }, [activeTab, isLiveTraffic]);
 
   // Copilot Chat State
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
@@ -128,20 +128,20 @@ function CyberOrbitApp() {
   };
 
   // Realtime Supabase Data Hooks (scoped strictly to the active tab/data needed)
-  const alertsStream = useRealtimeAlerts({ pageSize: 50 });
+  const alertsStream = useRealtimeAlerts({ enabled: activeTab !== 'alerts', pageSize: 50 });
   const { alerts: anomalies, setAlerts: setAnomalies } = alertsStream;
 
   const querySinceIso = useMemo(
     () =>
       trafficAnchorMode === 'live'
-        ? getRangeStartIso(trafficRange, Date.now())
+        ? getRangeStartIso(trafficRange, clockNowMs)
         : undefined,
-    [trafficRange, trafficAnchorMode]
+    [trafficRange, trafficAnchorMode, clockNowMs]
   );
 
   const metricsStream = useRealtimeNetworkEvents({
-    includeEvents: activeTab === 'overview',
-    includeMetrics: activeTab === 'overview',
+    includeEvents: activeTab === 'overview' && isLiveTraffic,
+    includeMetrics: activeTab === 'overview' && isLiveTraffic,
     eventsPageSize: trafficRange === '5m' ? 120 : 250,
     metricsPageSize: 200,
     filters: querySinceIso ? { sinceIso: querySinceIso } : undefined,
@@ -153,7 +153,7 @@ function CyberOrbitApp() {
     enabled: activeTab === 'rules',
     pageSize: 100,
   });
-  const { rules, toggleRuleStatus, addRule } = rulesStream;
+  const { rules, toggleRuleStatus, addRule, updateRule, deleteRule, reorderRule } = rulesStream;
 
   const threatStream = useRealtimeThreatIntel({
     enabled: activeTab === 'overview',
@@ -635,6 +635,9 @@ function CyberOrbitApp() {
             anomalies={filteredAnomalies}
             onReviewAnomaly={handleReviewAnomaly}
             onAnalyzePayload={handleAnalyzePayload}
+            onTransitionStatus={alertsStream.transitionAlertStatus}
+            onReloadAlerts={alertsStream.reload}
+            onTriggerToast={triggerToast}
             alertsLoading={alertsStream.loading}
             alertsConnectionState={alertsStream.connectionState}
             alertsError={alertsStream.error}
@@ -672,6 +675,7 @@ function CyberOrbitApp() {
               onAnalyzePayload={handleAnalyzePayload}
               onTriggerToast={triggerToast}
               onInspectEntity={setInspectedEntity}
+              searchQuery={searchQuery}
             />
           )}
 
@@ -680,6 +684,9 @@ function CyberOrbitApp() {
               rules={rules}
               onToggleRule={handleToggleRule}
               onAddRule={handleAddRule}
+              onUpdateRule={updateRule}
+              onDeleteRule={deleteRule}
+              onReorderRule={reorderRule}
             />
           )}
 

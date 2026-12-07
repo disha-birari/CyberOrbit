@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth, UserRole } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import {
@@ -9,7 +9,18 @@ import {
   Key,
   Copy,
   ShieldCheck,
+  RefreshCw,
+  Trash2,
 } from 'lucide-react';
+
+interface CollectorTokenItem {
+  id: string;
+  label: string;
+  token_prefix: string;
+  is_active: boolean;
+  last_used_at: string | null;
+  created_at: string;
+}
 
 interface UserProfileModalProps {
   onClose: () => void;
@@ -19,8 +30,33 @@ interface UserProfileModalProps {
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onTriggerToast }) => {
   const { profile, role, permissions, logout, switchRole, user } = useAuth();
   const [generatedToken, setGeneratedToken] = useState<string | null>(null);
+  const [tokenLabel, setTokenLabel] = useState('');
+  const [collectorTokens, setCollectorTokens] = useState<CollectorTokenItem[]>([]);
+  const [tokensLoading, setTokensLoading] = useState(false);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
+
+  const loadCollectorTokens = useCallback(async () => {
+    if (!supabase || !user) return;
+    setTokensLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('collector_tokens')
+        .select('id, label, token_prefix, is_active, last_used_at, created_at')
+        .eq('owner_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(10);
+      if (!error && Array.isArray(data)) {
+        setCollectorTokens(data as CollectorTokenItem[]);
+      }
+    } finally {
+      setTokensLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadCollectorTokens();
+  }, [loadCollectorTokens]);
 
   // Phase 1 MFA (TOTP 2FA) state
   const [mfaFactorCount, setMfaFactorCount] = useState<number>(0);
@@ -104,10 +140,11 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
 
+      const effectiveLabel = tokenLabel.trim() || `Sensor (${new Date().toISOString().slice(0, 10)})`;
       const { error } = await supabase.from('collector_tokens').insert([
         {
           owner_id: user.id,
-          label: `Sensor (${new Date().toISOString().slice(0, 10)})`,
+          label: effectiveLabel,
           token_hash: tokenHash,
           token_prefix: rawToken.slice(0, 12),
           is_active: true,
@@ -116,12 +153,61 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
 
       if (error) throw error;
       setGeneratedToken(rawToken);
+      setTokenLabel('');
+      await loadCollectorTokens();
       onTriggerToast('Personal collector token created. Copy it now — it will not be shown again.');
     } catch (err: any) {
       setTokenError(err?.message || 'Failed to create collector token.');
     } finally {
       setTokenBusy(false);
     }
+  };
+
+  const handleRevokeToken = async (tok: CollectorTokenItem) => {
+    if (!supabase || !user) return;
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const { error } = await supabase
+        .from('collector_tokens')
+        .update({ is_active: false })
+        .eq('id', tok.id)
+        .eq('owner_id', user.id);
+      if (error) throw error;
+      await loadCollectorTokens();
+      onTriggerToast(`Revoked collector token "${tok.label}"`);
+    } catch (err: any) {
+      setTokenError(err?.message || 'Failed to revoke collector token.');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleDeleteToken = async (tok: CollectorTokenItem) => {
+    if (!supabase || !user) return;
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const { error } = await supabase
+        .from('collector_tokens')
+        .delete()
+        .eq('id', tok.id)
+        .eq('owner_id', user.id);
+      if (error) throw error;
+      await loadCollectorTokens();
+      onTriggerToast(`Deleted collector token "${tok.label}"`);
+    } catch (err: any) {
+      setTokenError(err?.message || 'Failed to delete collector token.');
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleRotateToken = async (tok: CollectorTokenItem) => {
+    if (!supabase || !user) return;
+    setTokenLabel(tok.label);
+    await handleRevokeToken(tok);
+    await handleGenerateCollectorToken();
   };
 
   const handleLogout = async () => {
@@ -137,7 +223,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-[32px] max-w-md w-full p-8 shadow-2xl border border-[#d4deda] relative overflow-hidden">
+      <div className="bg-white rounded-[32px] max-w-lg w-full max-h-[90vh] overflow-y-auto p-8 shadow-2xl border border-[#d4deda] relative">
         {/* Header */}
         <div className="flex justify-between items-start mb-6">
           <div className="flex items-center gap-3">
@@ -288,10 +374,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
               Sign in with Supabase Auth to isolate real-time telemetry to your own account and generate a sensor token.
             </p>
           ) : (
-            <div className="space-y-2 text-[11px]">
+            <div className="space-y-2.5 text-[11px]">
               <p className="text-[#6c8582] m-0 font-mono-code break-all">
                 Tenant Owner ID: <b className="text-[#253835]">{user.id}</b>
               </p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={tokenLabel}
+                  onChange={(e) => setTokenLabel(e.target.value)}
+                  placeholder="Sensor label (e.g. prod-gateway-zeek)"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#d4deda] text-[11px] bg-white outline-none"
+                />
+              </div>
               {tokenError && <p className="text-[#d94b4b] font-semibold m-0">{tokenError}</p>}
               {generatedToken && (
                 <div className="bg-[#253835] text-[#86efac] p-2.5 rounded-xl font-mono-code text-[10px] space-y-1.5">
@@ -308,11 +403,91 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
                       <Copy className="w-3 h-3" />
                     </button>
                   </div>
-                  <div className="text-white/75 break-all">
-                    CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN={generatedToken} python -m backend.collector.suricata_collector --watch
+                  <div className="flex justify-between items-start gap-2 text-white/75 break-all">
+                    <span>
+                      CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN={generatedToken} python -m backend.collector.suricata_collector --watch
+                    </span>
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          `CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN=${generatedToken} python -m backend.collector.suricata_collector --watch`
+                        );
+                        onTriggerToast('Collector command copied');
+                      }}
+                      className="text-white/80 hover:text-white bg-white/10 p-1 rounded border-none cursor-pointer shrink-0"
+                      title="Copy collector command"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
                   </div>
                 </div>
               )}
+
+              {/* Existing Tokens List */}
+              <div className="pt-1 space-y-1.5">
+                {tokensLoading ? (
+                  <p className="text-[#6c8582] m-0">Loading collector tokens...</p>
+                ) : collectorTokens.length === 0 ? (
+                  <p className="text-[#6c8582] m-0">No sensor tokens issued yet.</p>
+                ) : (
+                  collectorTokens.map((tok) => (
+                    <div
+                      key={tok.id}
+                      className="flex items-center justify-between gap-2 bg-white px-2.5 py-2 rounded-xl border border-[#d4deda]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-[#253835] truncate">{tok.label}</span>
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                              tok.is_active
+                                ? 'bg-[#e8f5e9] text-[#2d9d78]'
+                                : 'bg-[#fde8e8] text-[#d94b4b]'
+                            }`}
+                          >
+                            {tok.is_active ? 'ACTIVE' : 'REVOKED'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#6c8582] font-mono-code">
+                          {tok.token_prefix}… · Last used:{' '}
+                          {tok.last_used_at ? new Date(tok.last_used_at).toLocaleString() : 'Never'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {tok.is_active && (
+                          <>
+                            <button
+                              onClick={() => void handleRotateToken(tok)}
+                              disabled={tokenBusy}
+                              title="Rotate token"
+                              className="p-1.5 rounded-lg bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border-none cursor-pointer disabled:opacity-40"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => void handleRevokeToken(tok)}
+                              disabled={tokenBusy}
+                              className="px-2 py-1 rounded-lg bg-[#fde8e8] hover:bg-[#f8d7da] text-[#d94b4b] text-[10px] font-bold border-none cursor-pointer disabled:opacity-40"
+                            >
+                              Revoke
+                            </button>
+                          </>
+                        )}
+                        {!tok.is_active && (
+                          <button
+                            onClick={() => void handleDeleteToken(tok)}
+                            disabled={tokenBusy}
+                            title="Delete revoked token"
+                            className="p-1.5 rounded-lg bg-[#f0f5f3] hover:bg-[#fde8e8] text-[#6c8582] hover:text-[#d94b4b] border-none cursor-pointer disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
         </div>

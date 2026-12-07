@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AnomalyEvent, SeverityLevel } from '../types';
+import { AlertStatusType, AnomalyEvent, SeverityLevel } from '../types';
 import {
   ShieldCheck,
   AlertOctagon,
@@ -9,6 +9,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { AlertDetailDrawer } from './AlertDetailDrawer';
+import { AlertTransitionResult } from '../lib/alertWorkflow';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
 import { getAccessibleSeverityMeta } from '../lib/socMetrics';
 
@@ -16,6 +17,13 @@ interface PriorityTriageStreamProps {
   anomalies: AnomalyEvent[];
   onReviewAnomaly: (id: string) => void;
   onAnalyzePayload: (anomaly: AnomalyEvent) => void;
+  onTransitionStatus?: (
+    alertId: string,
+    nextStatus: AlertStatusType,
+    reason?: string
+  ) => Promise<AlertTransitionResult>;
+  onReloadAlerts?: () => void;
+  onTriggerToast?: (msg: string) => void;
   loading?: boolean;
   connectionState?: RealtimeConnectionState;
   error?: string | null;
@@ -26,6 +34,9 @@ interface PriorityTriageStreamProps {
 export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
   anomalies,
   onReviewAnomaly,
+  onTransitionStatus,
+  onReloadAlerts,
+  onTriggerToast,
   loading = false,
   connectionState = 'connected',
   error = null,
@@ -190,8 +201,15 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
       <AlertDetailDrawer
         alert={selectedAnomaly}
         onClose={() => setSelectedAlertId(null)}
-        onReviewAlert={onReviewAnomaly}
-        onTriggerToast={(msg) => console.log(msg)}
+        onTransitionStatus={
+          onTransitionStatus ??
+          (async (id) => {
+            onReviewAnomaly(id);
+            return { ok: true };
+          })
+        }
+        onReloadAlerts={onReloadAlerts}
+        onTriggerToast={onTriggerToast ?? (() => {})}
       />
     </div>
   );

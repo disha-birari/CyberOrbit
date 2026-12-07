@@ -33,6 +33,7 @@ interface AlertsConsoleViewProps {
   onAnalyzePayload?: (anomaly: AnomalyEvent) => void;
   onTriggerToast: (msg: string) => void;
   onInspectEntity?: (target: string) => void;
+  searchQuery?: string;
   client?: SupabaseClientLike | null;
 }
 
@@ -41,6 +42,7 @@ const PAGE_SIZE = 20;
 export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   onTriggerToast,
   onInspectEntity,
+  searchQuery,
   client,
 }) => {
   const { profile, permissions, role } = useAuth();
@@ -59,6 +61,12 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiSummaryError, setAiSummaryError] = useState<string | null>(null);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+
+  useEffect(() => {
+    if (typeof searchQuery === 'string') {
+      setSearchInput(searchQuery);
+    }
+  }, [searchQuery]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

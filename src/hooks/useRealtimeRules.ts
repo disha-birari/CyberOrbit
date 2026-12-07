@@ -118,6 +118,7 @@ export function useRealtimeRules(options: UseRealtimeRulesOptions = {}) {
           .from('security_rules')
           .insert([
             {
+              id: newRule.id,
               name: newRule.name,
               pattern: newRule.pattern,
               action: newRule.action,
@@ -149,6 +150,96 @@ export function useRealtimeRules(options: UseRealtimeRulesOptions = {}) {
     [client, stream.items, stream.applyLocalMutation]
   );
 
+  const updateRule = useCallback(
+    async (
+      ruleId: string,
+      patch: Partial<Pick<SecurityRule, 'name' | 'pattern' | 'action' | 'category' | 'priority' | 'status'>>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const previous = stream.items;
+      setMutationError(null);
+      stream.applyLocalMutation((prev) =>
+        prev.map((r) => (r.id === ruleId ? { ...r, ...patch } : r))
+      );
+
+      if (!client) {
+        const msg = 'Cannot update rule while Supabase client is offline.';
+        stream.applyLocalMutation(() => previous);
+        setMutationError(msg);
+        return { ok: false, error: msg };
+      }
+
+      try {
+        const { data, error } = await client
+          .from('security_rules')
+          .update(patch)
+          .eq('id', ruleId)
+          .select();
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Rule update blocked by Row Level Security or record not found.');
+        }
+        const updated = normalizeSecurityRule(data[0]);
+        stream.applyLocalMutation((prev) =>
+          prev.map((r) => (r.id === updated.id ? updated : r))
+        );
+        return { ok: true };
+      } catch (err) {
+        const classified = classifySupabaseError(err);
+        stream.applyLocalMutation(() => previous);
+        setMutationError(classified.message);
+        return { ok: false, error: classified.message };
+      }
+    },
+    [client, stream.items, stream.applyLocalMutation]
+  );
+
+  const deleteRule = useCallback(
+    async (ruleId: string): Promise<{ ok: boolean; error?: string }> => {
+      const previous = stream.items;
+      setMutationError(null);
+      stream.applyLocalMutation((prev) => prev.filter((r) => r.id !== ruleId));
+
+      if (!client) {
+        const msg = 'Cannot delete rule while Supabase client is offline.';
+        stream.applyLocalMutation(() => previous);
+        setMutationError(msg);
+        return { ok: false, error: msg };
+      }
+
+      try {
+        const { error } = await client.from('security_rules').delete().eq('id', ruleId);
+        if (error) throw error;
+        return { ok: true };
+      } catch (err) {
+        const classified = classifySupabaseError(err);
+        stream.applyLocalMutation(() => previous);
+        setMutationError(classified.message);
+        return { ok: false, error: classified.message };
+      }
+    },
+    [client, stream.items, stream.applyLocalMutation]
+  );
+
+  const reorderRule = useCallback(
+    async (ruleId: string, direction: 'up' | 'down'): Promise<{ ok: boolean; error?: string }> => {
+      const sorted = [...stream.items].sort((a, b) => a.priority - b.priority);
+      const idx = sorted.findIndex((r) => r.id === ruleId);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) {
+        return { ok: true };
+      }
+      const current = sorted[idx];
+      const neighbor = sorted[swapIdx];
+      const nextPriorityCurrent = neighbor.priority === current.priority ? (direction === 'up' ? current.priority - 1 : current.priority + 1) : neighbor.priority;
+      const nextPriorityNeighbor = current.priority;
+
+      const resA = await updateRule(current.id, { priority: nextPriorityCurrent });
+      if (!resA.ok) return resA;
+      return updateRule(neighbor.id, { priority: nextPriorityNeighbor });
+    },
+    [stream.items, updateRule]
+  );
+
   const setRules = useCallback(
     (updater: SecurityRule[] | ((prev: SecurityRule[]) => SecurityRule[])) => {
       if (typeof updater === 'function') {
@@ -174,6 +265,9 @@ export function useRealtimeRules(options: UseRealtimeRulesOptions = {}) {
     lastSyncedAt: stream.lastSyncedAt,
     toggleRuleStatus,
     addRule,
+    updateRule,
+    deleteRule,
+    reorderRule,
     reload: stream.reload,
   };
 }

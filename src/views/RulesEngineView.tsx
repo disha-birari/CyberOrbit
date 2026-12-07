@@ -2,26 +2,49 @@ import React, { useState } from 'react';
 import { SecurityRule } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
-import { SlidersHorizontal, Plus, Power, Terminal, Play, CheckCircle2, Shield, Lock } from 'lucide-react';
+import {
+  SlidersHorizontal,
+  Plus,
+  Power,
+  Terminal,
+  Play,
+  CheckCircle2,
+  Shield,
+  Lock,
+  Pencil,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+} from 'lucide-react';
 
 interface RulesEngineViewProps {
   rules: SecurityRule[];
   onToggleRule: (id: string) => void;
   onAddRule: (rule: SecurityRule) => void;
+  onUpdateRule?: (
+    id: string,
+    patch: Partial<Pick<SecurityRule, 'name' | 'pattern' | 'action' | 'category' | 'priority'>>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteRule?: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onReorderRule?: (id: string, direction: 'up' | 'down') => Promise<{ ok: boolean; error?: string }>;
 }
 
 export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   rules,
   onToggleRule,
   onAddRule,
+  onUpdateRule,
+  onDeleteRule,
+  onReorderRule,
 }) => {
   const { profile, permissions, role } = useAuth();
   const [testPayload, setTestPayload] = useState("GET /search?q=1' OR '1'='1 HTTP/1.1");
   const [testPattern, setTestPattern] = useState("(union\\s+select|select\\s+.*\\s+from|'\\s*or\\s*'1'='1')");
   const [testResult, setTestResult] = useState<{ matched: boolean; matchText?: string } | null>(null);
 
-  // Add rule modal state
+  // Add / Edit rule modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [newRuleName, setNewRuleName] = useState('');
   const [newRulePattern, setNewRulePattern] = useState('');
   const [newRuleAction, setNewRuleAction] = useState<SecurityRule['action']>('BLOCK');
@@ -42,10 +65,48 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
     }
   };
 
-  const handleCreateRule = (e: React.FormEvent) => {
+  const openEditModal = (rule: SecurityRule) => {
+    setEditingRuleId(rule.id);
+    setNewRuleName(rule.name);
+    setNewRulePattern(rule.pattern);
+    setNewRuleAction(rule.action);
+    setNewRuleCategory(rule.category);
+    setIsAddOpen(true);
+  };
+
+  const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!permissions.canManageSecurityRules) return;
     if (!newRuleName.trim() || !newRulePattern.trim()) return;
+
+    if (editingRuleId && onUpdateRule) {
+      const prev = rules.find((r) => r.id === editingRuleId);
+      const res = await onUpdateRule(editingRuleId, {
+        name: newRuleName.trim(),
+        pattern: newRulePattern.trim(),
+        action: newRuleAction,
+        category: newRuleCategory,
+      });
+      if (res.ok) {
+        void logAuditAction({
+          user: profile?.email || 'ANALYST',
+          action: 'RULE_UPDATED',
+          entity: editingRuleId,
+          old_value: prev ?? null,
+          new_value: {
+            name: newRuleName.trim(),
+            pattern: newRulePattern.trim(),
+            action: newRuleAction,
+            category: newRuleCategory,
+          },
+        });
+      }
+      setEditingRuleId(null);
+      setIsAddOpen(false);
+      setNewRuleName('');
+      setNewRulePattern('');
+      return;
+    }
 
     const generatedId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -73,10 +134,13 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
       new_value: rule,
     });
 
+    setEditingRuleId(null);
     setIsAddOpen(false);
     setNewRuleName('');
     setNewRulePattern('');
   };
+
+  const sortedRules = [...rules].sort((a, b) => a.priority - b.priority);
 
   return (
     <div className="flex flex-col gap-5">
@@ -203,11 +267,13 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
               </tr>
             </thead>
             <tbody>
-              {rules.map((rule) => (
+              {sortedRules.map((rule, idx) => (
                 <tr key={rule.id} className="border-b border-[#edf2f0] hover:bg-[#f0f5f3]">
                   <td className="py-3.5 px-3">
                     <b className="block text-[#253835] font-bold">{rule.name}</b>
-                    <small className="text-[#6c8582] text-[10px] block">{rule.category}</small>
+                    <small className="text-[#6c8582] text-[10px] block">
+                      {rule.category} · Priority #{rule.priority}
+                    </small>
                   </td>
                   <td className="py-3.5 px-3 font-mono-code text-[11px] text-[#334d4a]">
                     {rule.pattern}
@@ -229,18 +295,71 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
                     {rule.matchesCount.toLocaleString()}
                   </td>
                   <td className="py-3.5 px-3 text-right">
-                    <button
-                      disabled={!permissions.canManageSecurityRules}
-                      onClick={() => onToggleRule(rule.id)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 ml-auto transition-all disabled:opacity-50 ${
-                        rule.status === 'ACTIVE'
-                          ? 'bg-[#2d9d78] text-white'
-                          : 'bg-[#dce3e0] text-[#6c8582]'
-                      }`}
-                    >
-                      <Power className="w-3 h-3" />
-                      <span>{rule.status}</span>
-                    </button>
+                    <div className="flex items-center justify-end gap-1.5">
+                      {onReorderRule && (
+                        <>
+                          <button
+                            disabled={!permissions.canManageSecurityRules || idx === 0}
+                            onClick={() => void onReorderRule(rule.id, 'up')}
+                            title="Move priority up"
+                            className="p-1.5 rounded-lg bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border-none cursor-pointer disabled:opacity-35"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            disabled={!permissions.canManageSecurityRules || idx === sortedRules.length - 1}
+                            onClick={() => void onReorderRule(rule.id, 'down')}
+                            title="Move priority down"
+                            className="p-1.5 rounded-lg bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border-none cursor-pointer disabled:opacity-35"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                      {onUpdateRule && (
+                        <button
+                          disabled={!permissions.canManageSecurityRules}
+                          onClick={() => openEditModal(rule)}
+                          title="Edit rule"
+                          className="p-1.5 rounded-lg bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border-none cursor-pointer disabled:opacity-40"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      {onDeleteRule && (
+                        <button
+                          disabled={!permissions.canManageSecurityRules}
+                          onClick={async () => {
+                            const res = await onDeleteRule(rule.id);
+                            if (res.ok) {
+                              void logAuditAction({
+                                user: profile?.email || 'ANALYST',
+                                action: 'RULE_UPDATED',
+                                entity: rule.id,
+                                old_value: rule,
+                                new_value: { deleted: true },
+                              });
+                            }
+                          }}
+                          title="Delete rule"
+                          className="p-1.5 rounded-lg bg-[#fde8e8] hover:bg-[#f8d7da] text-[#d94b4b] border-none cursor-pointer disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        disabled={!permissions.canManageSecurityRules}
+                        onClick={() => onToggleRule(rule.id)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all disabled:opacity-50 ${
+                          rule.status === 'ACTIVE'
+                            ? 'bg-[#2d9d78] text-white'
+                            : 'bg-[#dce3e0] text-[#6c8582]'
+                        }`}
+                      >
+                        <Power className="w-3 h-3" />
+                        <span>{rule.status}</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -257,7 +376,7 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
             className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#d4deda] relative"
           >
             <h3 className="font-display text-lg font-bold text-[#253835] mb-4">
-              Deploy New WAF Security Rule
+              {editingRuleId ? 'Edit WAF Security Rule' : 'Deploy New WAF Security Rule'}
             </h3>
 
             <div className="flex flex-col gap-3 mb-5">

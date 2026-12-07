@@ -6,7 +6,8 @@ import { ThreatVectorRadar } from '../components/ThreatVectorRadar';
 import { PriorityTriageStream } from '../components/PriorityTriageStream';
 import { OrbitCopilotCard } from '../components/OrbitCopilotCard';
 import { LiveEventPreviewCard } from '../components/LiveEventPreviewCard';
-import { ThreatVector, AnomalyEvent, ChatMessage } from '../types';
+import { ThreatVector, AnomalyEvent, ChatMessage, AlertStatusType } from '../types';
+import { AlertTransitionResult } from '../lib/alertWorkflow';
 import { NetworkEvent } from '../types/network';
 import { SocDashboardMetrics, SocServiceHealth } from '../lib/socMetrics';
 import {
@@ -43,6 +44,13 @@ interface OverviewViewProps {
   anomalies: AnomalyEvent[];
   onReviewAnomaly: (id: string) => void;
   onAnalyzePayload: (anomaly: AnomalyEvent) => void;
+  onTransitionStatus?: (
+    alertId: string,
+    nextStatus: AlertStatusType,
+    reason?: string
+  ) => Promise<AlertTransitionResult>;
+  onReloadAlerts?: () => void;
+  onTriggerToast?: (msg: string) => void;
   alertsLoading: boolean;
   alertsConnectionState: RealtimeConnectionState;
   alertsError: string | null;
@@ -81,6 +89,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   anomalies,
   onReviewAnomaly,
   onAnalyzePayload,
+  onTransitionStatus,
+  onReloadAlerts,
+  onTriggerToast,
   alertsLoading,
   alertsConnectionState,
   alertsError,
@@ -148,6 +159,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             anomalies={anomalies}
             onReviewAnomaly={onReviewAnomaly}
             onAnalyzePayload={onAnalyzePayload}
+            onTransitionStatus={onTransitionStatus}
+            onReloadAlerts={onReloadAlerts}
+            onTriggerToast={onTriggerToast}
             loading={alertsLoading}
             connectionState={alertsConnectionState}
             error={alertsError}

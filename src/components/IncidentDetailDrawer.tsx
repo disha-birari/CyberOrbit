@@ -51,7 +51,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
       const { data } = await supabase
         .from('user_profiles')
         .select('name, role')
-        .in('role', ['admin', 'analyst', 'soc_lead', 'responder'])
+        .in('role', ['ADMIN', 'SOC_LEAD', 'ANALYST'])
         .limit(25);
       if (!active) return;
       const loaded = (data ?? [])
