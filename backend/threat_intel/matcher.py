@@ -191,6 +191,159 @@ class InternalDatabaseProvider(ThreatIntelProvider):
         return None
 
 
+class AbuseIPDBProvider(ThreatIntelProvider):
+    """Optional AbuseIPDB v2 reputation lookup provider (requires ABUSEIPDB_API_KEY)."""
+
+    def __init__(self, api_key: Optional[str] = None, timeout_sec: int = 6):
+        self.api_key = (api_key or os.getenv("ABUSEIPDB_API_KEY") or "").strip()
+        self.timeout_sec = timeout_sec
+
+    @property
+    def provider_name(self) -> str:
+        return "AbuseIPDB"
+
+    def lookup_ip(self, ip: str) -> Optional[ThreatIndicatorMatch]:
+        if not self.api_key or not ip:
+            return None
+        try:
+            import requests
+
+            resp = requests.get(
+                "https://api.abuseipdb.com/api/v2/check",
+                headers={"Key": self.api_key, "Accept": "application/json"},
+                params={"ipAddress": ip, "maxAgeInDays": 90},
+                timeout=self.timeout_sec,
+            )
+            if not resp.ok:
+                return None
+            data = resp.json().get("data") or {}
+            score = int(data.get("abuseConfidenceScore") or 0)
+            if score < 25:
+                return None
+            label = "CRITICAL" if score >= 85 else ("HIGH" if score >= 60 else "MEDIUM")
+            return ThreatIndicatorMatch(
+                indicator=ip,
+                indicator_type="IP",
+                risk_score=score,
+                risk_label=label,
+                attack_type=data.get("usageType") or "AbuseIPDB Reported IP",
+                provider_name=self.provider_name,
+                evidence=f"AbuseIPDB confidence {score}% ({data.get('totalReports', 0)} reports)",
+            )
+        except Exception:
+            return None
+
+    def lookup_domain(self, domain: str) -> Optional[ThreatIndicatorMatch]:
+        return None
+
+    def lookup_hash(self, file_hash: str) -> Optional[ThreatIndicatorMatch]:
+        return None
+
+
+class VirusTotalProvider(ThreatIntelProvider):
+    """Optional VirusTotal v3 lookup provider (requires VIRUSTOTAL_API_KEY)."""
+
+    def __init__(self, api_key: Optional[str] = None, timeout_sec: int = 6):
+        self.api_key = (api_key or os.getenv("VIRUSTOTAL_API_KEY") or "").strip()
+        self.timeout_sec = timeout_sec
+
+    @property
+    def provider_name(self) -> str:
+        return "VirusTotal"
+
+    def _query_vt(self, path: str, indicator: str, ind_type: str) -> Optional[ThreatIndicatorMatch]:
+        if not self.api_key or not indicator:
+            return None
+        try:
+            import requests
+
+            resp = requests.get(
+                f"https://www.virustotal.com/api/v3/{path}",
+                headers={"x-apikey": self.api_key},
+                timeout=self.timeout_sec,
+            )
+            if not resp.ok:
+                return None
+            stats = ((resp.json().get("data") or {}).get("attributes") or {}).get("last_analysis_stats") or {}
+            malicious = int(stats.get("malicious") or 0)
+            suspicious = int(stats.get("suspicious") or 0)
+            if malicious + suspicious == 0:
+                return None
+            score = min(100, malicious * 15 + suspicious * 5)
+            label = "CRITICAL" if score >= 85 else ("HIGH" if score >= 60 else "MEDIUM")
+            return ThreatIndicatorMatch(
+                indicator=indicator,
+                indicator_type=ind_type,
+                risk_score=score,
+                risk_label=label,
+                attack_type="VirusTotal Malicious Detection",
+                provider_name=self.provider_name,
+                evidence=f"VirusTotal detections: {malicious} malicious, {suspicious} suspicious",
+            )
+        except Exception:
+            return None
+
+    def lookup_ip(self, ip: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_vt(f"ip_addresses/{ip}", ip, "IP")
+
+    def lookup_domain(self, domain: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_vt(f"domains/{domain}", domain, "DOMAIN")
+
+    def lookup_hash(self, file_hash: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_vt(f"files/{file_hash}", file_hash, "HASH")
+
+
+class AlienVaultOTXProvider(ThreatIntelProvider):
+    """Optional AlienVault OTX v1 pulse lookup provider (requires OTX_API_KEY)."""
+
+    def __init__(self, api_key: Optional[str] = None, timeout_sec: int = 6):
+        self.api_key = (api_key or os.getenv("OTX_API_KEY") or "").strip()
+        self.timeout_sec = timeout_sec
+
+    @property
+    def provider_name(self) -> str:
+        return "AlienVaultOTX"
+
+    def _query_otx(self, section: str, indicator: str, ind_type: str) -> Optional[ThreatIndicatorMatch]:
+        if not self.api_key or not indicator:
+            return None
+        try:
+            import requests
+
+            resp = requests.get(
+                f"https://otx.alienvault.com/api/v1/indicators/{section}/{indicator}/general",
+                headers={"X-OTX-API-KEY": self.api_key},
+                timeout=self.timeout_sec,
+            )
+            if not resp.ok:
+                return None
+            pulses = int(((resp.json().get("pulse_info") or {}).get("count")) or 0)
+            if pulses == 0:
+                return None
+            score = min(100, 45 + pulses * 8)
+            label = "CRITICAL" if score >= 85 else ("HIGH" if score >= 60 else "MEDIUM")
+            return ThreatIndicatorMatch(
+                indicator=indicator,
+                indicator_type=ind_type,
+                risk_score=score,
+                risk_label=label,
+                attack_type="AlienVault OTX Pulse Match",
+                provider_name=self.provider_name,
+                evidence=f"AlienVault OTX matched {pulses} threat intelligence pulse(s)",
+            )
+        except Exception:
+            return None
+
+    def lookup_ip(self, ip: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_otx("IPv4", ip, "IP")
+
+    def lookup_domain(self, domain: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_otx("domain", domain, "DOMAIN")
+
+    def lookup_hash(self, file_hash: str) -> Optional[ThreatIndicatorMatch]:
+        return self._query_otx("file", file_hash, "HASH")
+
+
 class ThreatIntelMatcher:
     """
     CyberOrbit Threat Intelligence Matcher & Abstraction Layer.
@@ -204,9 +357,16 @@ class ThreatIntelMatcher:
     """
 
     def __init__(self, providers: Optional[List[ThreatIntelProvider]] = None):
-        self.providers: List[ThreatIntelProvider] = (
-            providers if providers is not None else [InternalDatabaseProvider()]
-        )
+        if providers is not None:
+            self.providers: List[ThreatIntelProvider] = providers
+        else:
+            self.providers = [InternalDatabaseProvider()]
+            if os.getenv("ABUSEIPDB_API_KEY"):
+                self.providers.append(AbuseIPDBProvider())
+            if os.getenv("VIRUSTOTAL_API_KEY"):
+                self.providers.append(VirusTotalProvider())
+            if os.getenv("OTX_API_KEY"):
+                self.providers.append(AlienVaultOTXProvider())
         self.scorer = RiskScorer()
 
     def register_provider(self, provider: ThreatIntelProvider):

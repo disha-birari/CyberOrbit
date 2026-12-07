@@ -11,7 +11,8 @@ import {
   RotateCcw,
   FileText,
   Sparkles,
-  ChevronUp
+  ChevronUp,
+  ClipboardList
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -39,6 +40,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const opsNav = [
     { id: 'rules', label: 'Rules Engine', icon: SlidersHorizontal },
     { id: 'replay', label: 'Attack Replay', icon: RotateCcw },
+    { id: 'audit', label: 'Audit Trail', icon: ClipboardList },
     { id: 'reports', label: 'Reports', icon: FileText },
   ] as const;
 

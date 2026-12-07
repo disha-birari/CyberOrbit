@@ -1,0 +1,189 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ClipboardList, Download, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { AuditLogRecord, VALID_AUDIT_ACTIONS, fetchAuditLogs } from '../lib/auditLogger';
+
+export const AuditLogsView: React.FC = () => {
+  const [logs, setLogs] = useState<AuditLogRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionFilter, setActionFilter] = useState<string>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAuditLogs();
+      setLogs(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load audit logs.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return logs.filter((entry) => {
+      const matchesAction = actionFilter === 'ALL' || entry.action === actionFilter;
+      const matchesQuery =
+        !q ||
+        String(entry.user || '').toLowerCase().includes(q) ||
+        String(entry.entity || '').toLowerCase().includes(q) ||
+        String(entry.action || '').toLowerCase().includes(q);
+      return matchesAction && matchesQuery;
+    });
+  }, [logs, actionFilter, searchQuery]);
+
+  const handleExportCsv = () => {
+    const escapeCsv = (val: unknown) => {
+      const s = typeof val === 'string' ? val : JSON.stringify(val ?? '');
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const header = ['ID', 'Timestamp', 'Actor', 'Action', 'Entity', 'Old Value', 'New Value'];
+    const rows = filteredLogs.map((l) => [
+      escapeCsv(l.id),
+      escapeCsv(l.timestamp),
+      escapeCsv(l.user),
+      escapeCsv(l.action),
+      escapeCsv(l.entity),
+      escapeCsv(l.old_value),
+      escapeCsv(l.new_value),
+    ]);
+    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cyberorbit-audit-trail-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Header & Controls */}
+      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm flex flex-wrap justify-between items-center gap-4">
+        <div>
+          <h2 className="font-display text-lg font-extrabold text-[#253835] flex items-center gap-2 m-0">
+            <ClipboardList className="w-5 h-5 text-[#d49b28]" />
+            <span>SOC Audit Trail & Compliance Ledger</span>
+          </h2>
+          <p className="text-xs text-[#6c8582] mt-0.5 m-0">
+            Immutable tenant-scoped record of analyst triage, rule edits, logins, and containment approvals.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void loadLogs()}
+            disabled={loading}
+            className="bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] px-4 py-2 rounded-full font-bold text-xs border border-[#d4deda] cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <button
+            onClick={handleExportCsv}
+            disabled={filteredLogs.length === 0}
+            className="bg-[#334d4a] hover:bg-[#253835] text-white px-5 py-2 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV ({filteredLogs.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white rounded-[24px] p-4 border border-[#d4deda] shadow-xs flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-[#f0f5f3] px-3.5 py-2 rounded-full border border-[#d4deda]">
+          <Search className="w-4 h-4 text-[#6c8582]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by actor email, entity ID, or action..."
+            className="w-full bg-transparent border-none outline-none text-xs text-[#253835]"
+          />
+        </div>
+
+        <select
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+          className="bg-[#f0f5f3] text-[#253835] text-xs font-bold px-3.5 py-2 rounded-full border border-[#d4deda] outline-none cursor-pointer"
+        >
+          <option value="ALL">ALL ACTIONS ({logs.length})</option>
+          {VALID_AUDIT_ACTIONS.map((act) => (
+            <option key={act} value={act}>
+              {act}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Audit Table */}
+      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
+        {error && (
+          <div className="mb-4 bg-[#fde8e8] text-[#d94b4b] p-3 rounded-xl text-xs font-semibold border border-[#f8b4b4]">
+            {error}
+          </div>
+        )}
+
+        {loading && logs.length === 0 ? (
+          <div className="py-12 text-center text-xs font-bold text-[#6c8582]">
+            Loading audit trail from Supabase...
+          </div>
+        ) : filteredLogs.length === 0 ? (
+          <div className="py-12 text-center bg-[#f8faf9] rounded-2xl border border-dashed border-[#c2d1cc]">
+            <ShieldCheck className="w-8 h-8 text-[#2d9d78] mx-auto mb-2 opacity-70" />
+            <p className="text-xs font-bold text-[#334d4a] m-0">No Audit Events Recorded Yet</p>
+            <p className="text-[11px] text-[#6c8582] mt-1 m-0">
+              Actions such as logins, alert triage, rule changes, and containment approvals appear here.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#d4deda] text-left text-[10px] font-bold text-[#6c8582] uppercase tracking-wider">
+                  <th className="py-3 px-3">TIMESTAMP</th>
+                  <th className="py-3 px-3">ACTOR</th>
+                  <th className="py-3 px-3">ACTION</th>
+                  <th className="py-3 px-3">ENTITY</th>
+                  <th className="py-3 px-3">DETAILS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLogs.slice(0, 100).map((entry) => (
+                  <tr key={entry.id} className="border-b border-[#edf2f0] hover:bg-[#f0f5f3]">
+                    <td className="py-3 px-3 font-mono-code text-[11px] text-[#6c8582] whitespace-nowrap">
+                      {new Date(entry.timestamp).toLocaleString()}
+                    </td>
+                    <td className="py-3 px-3 font-semibold text-[#253835]">{entry.user}</td>
+                    <td className="py-3 px-3">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#334d4a]/10 text-[#334d4a]">
+                        {entry.action}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 font-mono-code text-[11px] text-[#334d4a]">
+                      {entry.entity}
+                    </td>
+                    <td className="py-3 px-3 font-mono-code text-[10px] text-[#6c8582] max-w-md truncate">
+                      {entry.new_value ? JSON.stringify(entry.new_value) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

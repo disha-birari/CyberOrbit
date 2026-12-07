@@ -55,6 +55,9 @@ const RulesEngineView = lazy(() =>
 const AttackReplayView = lazy(() =>
   import('./views/AttackReplayView').then((m) => ({ default: m.AttackReplayView }))
 );
+const AuditLogsView = lazy(() =>
+  import('./views/AuditLogsView').then((m) => ({ default: m.AuditLogsView }))
+);
 const ReportsView = lazy(() =>
   import('./views/ReportsView').then((m) => ({ default: m.ReportsView }))
 );
@@ -122,6 +125,7 @@ function CyberOrbitApp() {
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
       replay: 'Attack Replay',
+      audit: 'Audit Trail',
       reports: 'Reports',
     };
     triggerToast(`${labels[tab]} loaded`);
@@ -698,6 +702,8 @@ function CyberOrbitApp() {
           {activeTab === 'replay' && (
             <AttackReplayView onInspectEntity={setInspectedEntity} />
           )}
+
+          {activeTab === 'audit' && <AuditLogsView />}
 
           {activeTab === 'reports' && (
             <ReportsView

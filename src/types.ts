@@ -6,6 +6,7 @@ export type NavigationTab =
   | 'incidents'
   | 'rules'
   | 'replay'
+  | 'audit'
   | 'reports';
 
 export type SeverityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';

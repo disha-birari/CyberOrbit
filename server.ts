@@ -16,6 +16,7 @@ import {
   retrieveSimilarSecurityCases,
   stampTenantOwner,
 } from './src/lib/serverSecurity';
+import { parsePcapBuffer } from './src/lib/pcapParser';
 
 dotenv.config();
 
@@ -33,7 +34,7 @@ async function startServer() {
   }
 
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '12mb' }));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -890,6 +891,278 @@ Respond strictly with a JSON object matching this schema:
       return res.send(pdfBytes);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to generate PDF report.' });
+    }
+  });
+
+  // Sync CISA KEV Threat Intel Feed into tenant threat_indicators
+  app.post('/api/threat-intel/sync', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      const limit = Math.min(50, Math.max(1, Number(req.body?.limit) || 15));
+      const kevUrl = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
+      const resp = await fetch(kevUrl, {
+        headers: { 'User-Agent': 'CyberOrbit-ThreatSync/1.0' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!resp.ok) {
+        return res.status(502).json({ error: `CISA KEV feed returned HTTP ${resp.status}` });
+      }
+      const catalog: any = await resp.json();
+      const vulns = Array.isArray(catalog?.vulnerabilities) ? catalog.vulnerabilities : [];
+      const sorted = [...vulns]
+        .sort((a, b) => String(b?.dateAdded || '').localeCompare(String(a?.dateAdded || '')))
+        .slice(0, limit);
+
+      const nowIso = new Date().toISOString();
+      const records = sorted
+        .map((v) => {
+          const cve = String(v?.cveID || '').trim();
+          if (!cve) return null;
+          const vendor = String(v?.vendorProject || 'External').trim();
+          const product = String(v?.product || 'Service').trim();
+          const ransomware = String(v?.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
+          const riskScore = ransomware ? 92 : 78;
+          const idSeed = `${ownerId || ''}:CISA-KEV:${cve}`;
+          const hash = crypto.createHash('sha256').update(idSeed).digest('hex');
+          const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+          return {
+            id: uuid,
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            origin: `CISA-KEV / ${cve}`,
+            target: `${vendor} ${product}`.slice(0, 120),
+            origin_code: 'KEV',
+            target_code: cve,
+            risk_score: riskScore,
+            risk_label: riskScore >= 85 ? 'CRITICAL' : 'HIGH',
+            attack_type: String(v?.vulnerabilityName || cve).slice(0, 160),
+            is_isolated: false,
+            last_updated: nowIso,
+          };
+        })
+        .filter(Boolean) as Record<string, any>[];
+
+      if (supabaseServer && records.length > 0) {
+        const { error } = await supabaseServer
+          .from('threat_indicators')
+          .upsert(records, { onConflict: 'id' });
+        if (error) {
+          return res.status(500).json({ error: error.message });
+        }
+      }
+
+      return res.json({ ok: true, synced: records.length, source: 'CISA_KEV' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to sync CISA KEV feed.' });
+    }
+  });
+
+  // External Reputation Lookup (AbuseIPDB, VirusTotal, AlienVault OTX) with Supabase caching
+  app.post('/api/threat-intel/lookup', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const indicator = String(req.body?.indicator || '').trim();
+    if (!indicator) {
+      return res.status(400).json({ error: 'indicator string is required.' });
+    }
+    const ownerId = req.actor?.userId ?? null;
+    const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(indicator);
+    const isHash = /^[a-fA-F0-9]{32,64}$/.test(indicator);
+    const findings: Array<{ provider: string; risk_score: number; attack_type: string; evidence: string }> = [];
+
+    const abuseKey = (process.env.ABUSEIPDB_API_KEY || '').trim();
+    if (abuseKey && isIp) {
+      try {
+        const r = await fetch(`https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(indicator)}&maxAgeInDays=90`, {
+          headers: { Key: abuseKey, Accept: 'application/json' },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok) {
+          const body: any = await r.json();
+          const score = Number(body?.data?.abuseConfidenceScore || 0);
+          if (score > 0) {
+            findings.push({
+              provider: 'AbuseIPDB',
+              risk_score: score,
+              attack_type: body?.data?.usageType || 'AbuseIPDB Reported IP',
+              evidence: `${body?.data?.totalReports || 0} abuse reports (${score}% confidence)`,
+            });
+          }
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    const vtKey = (process.env.VIRUSTOTAL_API_KEY || '').trim();
+    if (vtKey) {
+      try {
+        const vtPath = isIp ? `ip_addresses/${indicator}` : isHash ? `files/${indicator}` : `domains/${indicator}`;
+        const r = await fetch(`https://www.virustotal.com/api/v3/${vtPath}`, {
+          headers: { 'x-apikey': vtKey },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok) {
+          const body: any = await r.json();
+          const stats = body?.data?.attributes?.last_analysis_stats || {};
+          const mal = Number(stats.malicious || 0);
+          const susp = Number(stats.suspicious || 0);
+          if (mal + susp > 0) {
+            findings.push({
+              provider: 'VirusTotal',
+              risk_score: Math.min(100, mal * 15 + susp * 5),
+              attack_type: 'VirusTotal Malicious Indicator',
+              evidence: `${mal} malicious / ${susp} suspicious engines`,
+            });
+          }
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    const otxKey = (process.env.OTX_API_KEY || '').trim();
+    if (otxKey) {
+      try {
+        const sec = isIp ? 'IPv4' : isHash ? 'file' : 'domain';
+        const r = await fetch(`https://otx.alienvault.com/api/v1/indicators/${sec}/${encodeURIComponent(indicator)}/general`, {
+          headers: { 'X-OTX-API-KEY': otxKey },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok) {
+          const body: any = await r.json();
+          const pulses = Number(body?.pulse_info?.count || 0);
+          if (pulses > 0) {
+            findings.push({
+              provider: 'AlienVaultOTX',
+              risk_score: Math.min(100, 45 + pulses * 8),
+              attack_type: 'AlienVault OTX Pulse Match',
+              evidence: `${pulses} OTX threat pulse(s)`,
+            });
+          }
+        }
+      } catch { /* non-fatal */ }
+    }
+
+    const configuredProviders = [
+      ...(abuseKey ? ['AbuseIPDB'] : []),
+      ...(vtKey ? ['VirusTotal'] : []),
+      ...(otxKey ? ['AlienVaultOTX'] : []),
+    ];
+
+    if (findings.length > 0 && supabaseServer) {
+      const top = findings.sort((a, b) => b.risk_score - a.risk_score)[0];
+      const idSeed = `${ownerId || ''}:EXT:${indicator}`;
+      const hash = crypto.createHash('sha256').update(idSeed).digest('hex');
+      const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+      await supabaseServer.from('threat_indicators').upsert(
+        [
+          {
+            id: uuid,
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            origin: indicator,
+            target: top.provider,
+            origin_code: isIp ? 'IP' : isHash ? 'HASH' : 'DOM',
+            target_code: 'EXT',
+            risk_score: top.risk_score,
+            risk_label: top.risk_score >= 85 ? 'CRITICAL' : top.risk_score >= 60 ? 'HIGH' : 'MEDIUM',
+            attack_type: `${top.attack_type} (${top.evidence})`.slice(0, 160),
+            is_isolated: false,
+            last_updated: new Date().toISOString(),
+          },
+        ],
+        { onConflict: 'id' }
+      );
+    }
+
+    return res.json({
+      indicator,
+      configured_providers: configuredProviders,
+      findings,
+      cached: findings.length > 0 && Boolean(supabaseServer),
+    });
+  });
+
+  // On-Demand PCAP Upload & StreamTelemetryWorker Evaluation
+  app.post('/api/ingest/pcap', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const { filename = 'upload.pcap', contentBase64 } = req.body || {};
+      if (!contentBase64 || typeof contentBase64 !== 'string') {
+        return res.status(400).json({ error: 'contentBase64 string is required.' });
+      }
+      const buffer = Buffer.from(contentBase64, 'base64');
+      const parsedEvents = parsePcapBuffer(buffer, String(filename), 200);
+      if (parsedEvents.length === 0) {
+        return res.status(400).json({ error: 'No IPv4 packets found in PCAP capture.' });
+      }
+
+      const ownerId = req.actor?.userId ?? null;
+      const ownedEvents = ownerId ? stampTenantOwner(parsedEvents, ownerId) : parsedEvents;
+
+      let generatedAlerts: any[] = [];
+      let correlatedIncidents: any[] = [];
+
+      // Evaluate parsed flows through Python StreamTelemetryWorker (Rules + MLDetector + ThreatIntel + IncidentCorrelator)
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyAnalyze = [
+        'import json, sys',
+        'from backend.collector.stream_worker import StreamTelemetryWorker',
+        'events = json.loads(sys.stdin.read() or "[]")',
+        'worker = StreamTelemetryWorker()',
+        'alerts, incs = [], {}',
+        'for ev in events:',
+        '    r = worker.process_record({"target_table": "network_events", "data": ev})',
+        '    alerts.extend(r.get("generated_alerts", []))',
+        '    for inc in r.get("correlated_incidents", []): incs[inc["id"]] = inc',
+        'print(json.dumps({"alerts": alerts, "incidents": list(incs.values())}))',
+      ].join('\n');
+
+      try {
+        const pyOut = await new Promise<string>((resolve, reject) => {
+          const proc = spawn(pythonBin, ['-c', pyAnalyze], {
+            cwd: process.cwd(),
+            stdio: ['pipe', 'pipe', 'pipe'],
+            timeout: 20_000,
+          });
+          let out = '';
+          let err = '';
+          proc.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+          proc.stderr.on('data', (c: Buffer) => { err += c.toString('utf8'); });
+          proc.on('error', reject);
+          proc.on('close', (code) => {
+            if (code !== 0) reject(new Error(err || `Python exited ${code}`));
+            else resolve(out);
+          });
+          proc.stdin.write(JSON.stringify(ownedEvents));
+          proc.stdin.end();
+        });
+        const parsedRes = JSON.parse(pyOut.trim() || '{}');
+        if (Array.isArray(parsedRes.alerts)) generatedAlerts = parsedRes.alerts;
+        if (Array.isArray(parsedRes.incidents)) correlatedIncidents = parsedRes.incidents;
+      } catch {
+        // Non-fatal if Python ML worker is unavailable; network_events are still persisted
+      }
+
+      if (supabaseServer) {
+        const { error: evErr } = await supabaseServer
+          .from('network_events')
+          .upsert(ownedEvents, { onConflict: 'id' });
+        if (evErr) throw evErr;
+
+        if (generatedAlerts.length > 0) {
+          const ownedAlerts = ownerId ? stampTenantOwner(generatedAlerts, ownerId) : generatedAlerts;
+          await supabaseServer.from('alerts').upsert(ownedAlerts, { onConflict: 'id' });
+        }
+        if (correlatedIncidents.length > 0) {
+          const ownedInc = ownerId ? stampTenantOwner(correlatedIncidents, ownerId) : correlatedIncidents;
+          await supabaseServer.from('incidents').upsert(ownedInc, { onConflict: 'id' });
+        }
+      }
+
+      return res.json({
+        ok: true,
+        filename: String(filename),
+        packets_parsed: parsedEvents.length,
+        events_ingested: ownedEvents.length,
+        alerts_generated: generatedAlerts.length,
+        incidents_correlated: correlatedIncidents.length,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || 'Failed to parse PCAP capture.' });
     }
   });
 
