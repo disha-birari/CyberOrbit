@@ -15,6 +15,7 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
+  Download,
 } from 'lucide-react';
 
 interface RulesEngineViewProps {
@@ -147,6 +148,38 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
 
   const sortedRules = [...rules].sort((a, b) => a.priority - b.priority);
 
+  const handleExportRules = (format: 'suricata' | 'modsecurity') => {
+    const active = sortedRules.filter((r) => r.status === 'ACTIVE');
+    const lines =
+      format === 'suricata'
+        ? active.map((r, idx) => {
+            const action = r.action === 'BLOCK' ? 'drop' : 'alert';
+            const msg = r.name.replace(/"/g, '\\"');
+            const pcre = r.pattern.replace(/"/g, '\\"');
+            return `${action} http any any -> any any (msg:"CyberOrbit: ${msg}"; pcre:"/${pcre}/i"; sid:${9000001 + idx}; rev:1;)`;
+          })
+        : active.map((r, idx) => {
+            const action = r.action === 'BLOCK' ? 'deny,status:403' : r.action === 'RATE_LIMIT' ? 'deny,status:429' : 'pass';
+            const msg = r.name.replace(/'/g, '');
+            const rx = r.pattern.replace(/"/g, '\\"');
+            return `SecRule REQUEST_URI|ARGS|REQUEST_HEADERS "@rx ${rx}" "id:${910001 + idx},phase:2,${action},log,msg:'CyberOrbit: ${msg}'"`;
+          });
+    const content = [
+      `# CyberOrbit ${format === 'suricata' ? 'Suricata' : 'ModSecurity'} Rules Export (${new Date().toISOString()})`,
+      ...lines,
+      '',
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = format === 'suricata' ? 'cyberorbit-waf.rules' : 'cyberorbit-modsecurity.conf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* Top Banner */}
@@ -161,20 +194,38 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
           </p>
         </div>
 
-        {permissions.canManageSecurityRules ? (
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setIsAddOpen(true)}
-            className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-5 py-2.5 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-2 transition-colors shadow-md"
+            onClick={() => handleExportRules('suricata')}
+            disabled={rules.length === 0}
+            className="bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] px-4 py-2.5 rounded-full font-bold text-xs border border-[#d4deda] cursor-pointer flex items-center gap-1.5 transition-colors disabled:opacity-40"
           >
-            <Plus className="w-4 h-4" />
-            <span>Deploy New Rule</span>
+            <Download className="w-3.5 h-3.5" />
+            <span>Export .rules</span>
           </button>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f0f5f3] border border-[#d4deda] text-xs font-bold text-[#6c8582]">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Rule Management Restricted ({role})</span>
-          </span>
-        )}
+          <button
+            onClick={() => handleExportRules('modsecurity')}
+            disabled={rules.length === 0}
+            className="bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] px-4 py-2.5 rounded-full font-bold text-xs border border-[#d4deda] cursor-pointer flex items-center gap-1.5 transition-colors disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export ModSecurity</span>
+          </button>
+          {permissions.canManageSecurityRules ? (
+            <button
+              onClick={() => setIsAddOpen(true)}
+              className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-5 py-2.5 rounded-full font-bold text-xs border-none cursor-pointer flex items-center gap-2 transition-colors shadow-md"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Deploy New Rule</span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#f0f5f3] border border-[#d4deda] text-xs font-bold text-[#6c8582]">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Rule Management Restricted ({role})</span>
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Regex Pattern Tester Console */}
