@@ -53,5 +53,6 @@ jobs:
           python-version: "3.12"
       - run: npm ci
       - run: pip install -r backend/requirements.txt
+      - run: npm install --no-save @playwright/test
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
