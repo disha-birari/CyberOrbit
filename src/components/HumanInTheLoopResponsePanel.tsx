@@ -24,6 +24,8 @@ export interface ResponseActionRecordUI {
   timestamp: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
   command_executed?: string | null;
+  ttl_minutes?: number | null;
+  expires_at?: string | null;
 }
 
 interface HumanInTheLoopResponsePanelProps {
@@ -41,6 +43,8 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
   const [loading, setLoading] = useState(false);
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [ttlByAction, setTtlByAction] = useState<Record<string, number>>({});
+  const [dryRunPreview, setDryRunPreview] = useState<string | null>(null);
 
   const fetchActions = async () => {
     setLoading(true);
@@ -64,7 +68,11 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
     fetchActions();
   }, []);
 
-  const handleDecide = async (actionId: string, decision: 'APPROVED' | 'REJECTED') => {
+  const handleDecide = async (
+    actionId: string,
+    decision: 'APPROVED' | 'REJECTED',
+    dryRun = false
+  ) => {
     if (!permissions.canApproveResponseActions) {
       const msg = `Permission Denied: Role '${role}' cannot approve or reject containment actions.`;
       setActionError(msg);
@@ -72,13 +80,17 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
       return;
     }
     setActionError(null);
+    setDryRunPreview(null);
     setBusyActionId(actionId);
     try {
+      const ttlMinutes = ttlByAction[actionId] ?? 60;
       const res = await authorizedFetch('/api/response-actions/decide', {
         method: 'POST',
         body: JSON.stringify({
           action_id: actionId,
           decision,
+          ttl_minutes: ttlMinutes,
+          dry_run: dryRun,
           approved_by: effectiveOperatorName,
         }),
       });
@@ -86,6 +98,13 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload.error || `HTTP ${res.status} persisting response decision`);
+      }
+
+      if (dryRun && payload.dry_run) {
+        setDryRunPreview(
+          `Dry-Run Preview: ${payload.command_preview}${payload.expires_at ? ` (TTL ${payload.ttl_minutes}m)` : ''}`
+        );
+        return;
       }
 
       const updatedRecord: ResponseActionRecordUI = payload;
@@ -99,6 +118,32 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
       const msg = err?.message || 'Failed to persist response decision.';
       setActionError(msg);
       onTriggerToast(msg);
+    } finally {
+      setBusyActionId(null);
+    }
+  };
+
+  const handleRollbackIp = async (rec: ResponseActionRecordUI) => {
+    if (!permissions.canApproveResponseActions) return;
+    setBusyActionId(rec.id);
+    setActionError(null);
+    try {
+      const res = await authorizedFetch('/api/response-actions/execute-simulated', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'UNBLOCK_IP',
+          target: rec.target,
+          reason: `Rollback temporary containment ${rec.id}`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status} rolling back IP block`);
+      if (data.response_action) {
+        setActions((prev) => [data.response_action, ...prev]);
+      }
+      onTriggerToast(`Rolled back containment for ${rec.target} (UNBLOCK_IP)`);
+    } catch (err: any) {
+      setActionError(err?.message || 'Rollback failed.');
     } finally {
       setBusyActionId(null);
     }
@@ -231,11 +276,31 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                     </div>
                   </div>
 
-                  {/* Approve / Reject Decision Buttons */}
-                  <div className="flex items-center gap-2.5">
+                  {/* Approve / Reject / Dry-Run & TTL Controls */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {rec.action.toUpperCase() === 'BLOCK_IP' && (
+                      <select
+                        value={ttlByAction[rec.id] ?? 60}
+                        onChange={(e) =>
+                          setTtlByAction((prev) => ({ ...prev, [rec.id]: Number(e.target.value) }))
+                        }
+                        className="bg-white border border-[#d4deda] text-[#253835] text-[11px] font-bold px-2.5 py-2 rounded-full outline-none cursor-pointer"
+                      >
+                        <option value={15}>TTL: 15m</option>
+                        <option value={60}>TTL: 60m</option>
+                        <option value={1440}>TTL: 24h</option>
+                      </select>
+                    )}
                     <button
                       disabled={!permissions.canApproveResponseActions || busyActionId === rec.id}
-                      onClick={() => handleDecide(rec.id, 'APPROVED')}
+                      onClick={() => handleDecide(rec.id, 'APPROVED', true)}
+                      className="bg-white hover:bg-[#f0f5f3] text-[#334d4a] border border-[#d4deda] px-3.5 py-2 rounded-full font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      Dry-Run
+                    </button>
+                    <button
+                      disabled={!permissions.canApproveResponseActions || busyActionId === rec.id}
+                      onClick={() => handleDecide(rec.id, 'APPROVED', false)}
                       className="bg-[#2d9d78] hover:bg-[#238062] text-white px-5 py-2.5 rounded-full font-extrabold text-xs border-none cursor-pointer flex items-center gap-1.5 shadow-xs hover:shadow transition-all disabled:opacity-50"
                     >
                       <CheckCircle className="w-4 h-4" />
@@ -253,6 +318,11 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                 </div>
               );
             })}
+            {dryRunPreview && (
+              <div className="bg-[#253835] text-[#86efac] p-3 rounded-xl font-mono-code text-xs">
+                {dryRunPreview}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -299,17 +369,30 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                       {new Date(rec.timestamp).toLocaleString()}
                     </td>
                     <td className="py-3 px-3 text-right">
-                      <span
-                        className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase inline-block border ${
-                          rec.status === 'APPROVED' || rec.status === 'EXECUTED' || rec.status === 'SIMULATED'
-                            ? 'bg-[#e8f5e9] text-[#2d9d78] border-[#a5d6a7]'
-                            : rec.status === 'REJECTED'
-                            ? 'bg-[#fde8e8] text-[#d94b4b] border-[#f8b4b4]'
-                            : 'bg-[#fdf3e1] text-[#b8821a] border-[#f6d79b]'
-                        }`}
-                      >
-                        {rec.status}
-                      </span>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {rec.action.toUpperCase() === 'BLOCK_IP' &&
+                          (rec.status === 'SIMULATED' || rec.status === 'EXECUTED') &&
+                          permissions.canApproveResponseActions && (
+                            <button
+                              onClick={() => void handleRollbackIp(rec)}
+                              disabled={busyActionId === rec.id}
+                              className="px-2 py-0.5 rounded-full bg-white border border-[#d4deda] text-[10px] font-bold text-[#334d4a] cursor-pointer hover:bg-[#f0f5f3] disabled:opacity-40"
+                            >
+                              Rollback
+                            </button>
+                          )}
+                        <span
+                          className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase inline-block border ${
+                            rec.status === 'APPROVED' || rec.status === 'EXECUTED' || rec.status === 'SIMULATED'
+                              ? 'bg-[#e8f5e9] text-[#2d9d78] border-[#a5d6a7]'
+                              : rec.status === 'REJECTED'
+                              ? 'bg-[#fde8e8] text-[#d94b4b] border-[#f8b4b4]'
+                              : 'bg-[#fdf3e1] text-[#b8821a] border-[#f6d79b]'
+                          }`}
+                        >
+                          {rec.status}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 );
