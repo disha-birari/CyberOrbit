@@ -1,19 +1,56 @@
-import React, { useState } from 'react';
-import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X, Upload } from 'lucide-react';
 import { useRealtimeNetworkEvents } from '../hooks/useRealtimeNetworkEvents';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 import { NetworkEvent } from '../types/network';
+import { authorizedFetch } from '../lib/apiClient';
+import { useAuth } from '../context/AuthContext';
 
 interface LiveTrafficViewProps {
   onInspectEntity?: (target: string) => void;
 }
 
 export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntity }) => {
+  const { permissions } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [page, setPage] = useState(1);
   const [protocolFilter, setProtocolFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<NetworkEvent | null>(null);
+  const [pcapBusy, setPcapBusy] = useState(false);
+  const [pcapStatus, setPcapStatus] = useState<string | null>(null);
   const pageSize = 50;
+
+  const handlePcapUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPcapBusy(true);
+    setPcapStatus(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const contentBase64 = btoa(binary);
+      const res = await authorizedFetch('/api/ingest/pcap', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, contentBase64 }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status} analyzing PCAP`);
+      setPcapStatus(
+        `Analyzed ${file.name}: ${data.events_ingested} flows ingested, ${data.alerts_generated} alerts generated, ${data.incidents_correlated} incidents correlated.`
+      );
+      reload();
+    } catch (err: any) {
+      setPcapStatus(err?.message || 'PCAP analysis failed.');
+    } finally {
+      setPcapBusy(false);
+    }
+  };
 
   const {
     networkEvents,
@@ -79,6 +116,26 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
 
           <RealtimeStatusBadge connectionState={connectionState} stale={stale} />
 
+          {permissions.canTriageAlerts && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pcap,.cap"
+                onChange={handlePcapUpload}
+                className="hidden"
+              />
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={pcapBusy}
+                className="bg-[#d49b28] hover:bg-[#b8821a] text-white px-4 py-2 rounded-full text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{pcapBusy ? 'Analyzing PCAP...' : 'Upload PCAP'}</span>
+              </button>
+            </>
+          )}
+
           <button
             onClick={reload}
             className="bg-[#334d4a] hover:bg-[#253835] text-white px-5 py-2 rounded-full text-xs font-bold border-none cursor-pointer transition-all"
@@ -87,6 +144,12 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
           </button>
         </div>
       </div>
+
+      {pcapStatus && (
+        <div className="bg-[#f0f5f3] border border-[#d4deda] text-[#253835] px-4 py-3 rounded-2xl text-xs font-semibold">
+          {pcapStatus}
+        </div>
+      )}
 
       <RealtimeStatusBanner
         connectionState={connectionState}
