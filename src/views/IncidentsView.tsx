@@ -111,6 +111,45 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
     (i) => i.status === 'RESOLVED' || i.status === 'MITIGATED' || i.status === 'CONFIRMED'
   ).length;
 
+  const SLA_MINUTES_BY_SEV: Record<SeverityLevel, number> = {
+    CRITICAL: 15,
+    HIGH: 60,
+    MEDIUM: 240,
+    LOW: 1440,
+  };
+
+  const getSlaBadge = (inc: typeof incidents[number]) => {
+    if (inc.status === 'RESOLVED' || inc.status === 'FALSE_POSITIVE' || inc.status === 'MITIGATED') {
+      return { text: 'MET', cls: 'bg-[#e8f5e9] text-[#2d9d78] border-[#a5d6a7]' };
+    }
+    const slaMins = SLA_MINUTES_BY_SEV[inc.severity] ?? 240;
+    const dueMs = new Date(inc.created_at).getTime() + slaMins * 60_000;
+    const remMins = Math.round((dueMs - Date.now()) / 60_000);
+    if (remMins <= 0) {
+      return { text: `BREACHED (${Math.abs(remMins)}m)`, cls: 'bg-[#fde8e8] text-[#d94b4b] border-[#f8b4b4]' };
+    }
+    return { text: `${remMins}m left`, cls: 'bg-[#fdf3e1] text-[#b8821a] border-[#f6d79b]' };
+  };
+
+  const resolvedSamples = incidents.filter(
+    (i) => i.status === 'RESOLVED' || i.status === 'MITIGATED'
+  );
+  const avgMttrMinutes =
+    resolvedSamples.length > 0
+      ? Math.max(
+          1,
+          Math.round(
+            resolvedSamples.reduce(
+              (acc, i) =>
+                acc +
+                Math.max(0, new Date(i.updated_at).getTime() - new Date(i.created_at).getTime()) /
+                  60_000,
+              0
+            ) / resolvedSamples.length
+          )
+        )
+      : null;
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Banner Stats */}
@@ -164,6 +203,9 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
             </span>
             <span className="text-2xl font-extrabold font-display text-[#2d9d78]">
               {resolvedCount}
+            </span>
+            <span className="text-[10px] font-bold text-[#6c8582] block mt-0.5">
+              Avg MTTR: {avgMttrMinutes !== null ? `${avgMttrMinutes}m` : 'N/A'}
             </span>
           </div>
           <div className="w-10 h-10 rounded-2xl bg-[#e8f5e9] text-[#2d9d78] grid place-items-center">
@@ -360,6 +402,13 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                         )}`}
                       >
                         {inc.status}
+                      </span>
+                      <span
+                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full border inline-block ml-1.5 ${
+                          getSlaBadge(inc).cls
+                        }`}
+                      >
+                        SLA: {getSlaBadge(inc).text}
                       </span>
                     </td>
 
