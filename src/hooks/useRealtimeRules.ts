@@ -139,7 +139,7 @@ export function useRealtimeRules(options: UseRealtimeRulesOptions = {}) {
           inserted,
           ...prev.filter((r) => r.id !== newRule.id && r.id !== inserted.id),
         ]);
-        return { ok: true };
+        return { ok: true, rule: inserted };
       } catch (err) {
         const classified = classifySupabaseError(err);
         stream.applyLocalMutation(() => previous);
