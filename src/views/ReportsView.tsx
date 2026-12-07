@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { FileText, Printer, Sparkles, AlertTriangle, ShieldCheck, Download } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { FileText, Printer, Sparkles, AlertTriangle, ShieldCheck, Download, CalendarClock } from 'lucide-react';
 import { AnomalyEvent } from '../types';
 import { SocDashboardMetrics, SocServiceHealth } from '../lib/socMetrics';
 import { TrafficAnalyticsResult } from '../lib/trafficAnalytics';
 import { authorizedFetch } from '../lib/apiClient';
+import { useAuth } from '../context/AuthContext';
 
 interface ReportsViewProps {
   metrics?: SocDashboardMetrics;
@@ -18,11 +19,44 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   trafficAnalytics,
   serviceHealth,
 }) => {
+  const { permissions } = useAuth();
   const reportDate = new Date().toISOString().slice(0, 10);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [copilotError, setCopilotError] = useState<string | null>(null);
   const [aiExecutiveBrief, setAiExecutiveBrief] = useState<string | null>(null);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleCadence, setScheduleCadence] = useState<'daily' | 'weekly'>('daily');
+  const [scheduleBusy, setScheduleBusy] = useState(false);
+
+  useEffect(() => {
+    authorizedFetch('/api/reports/schedule')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) {
+          setScheduleEnabled(Boolean(d.enabled));
+          if (d.cadence === 'weekly') setScheduleCadence('weekly');
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleSchedule = async (nextEnabled: boolean, nextCadence: 'daily' | 'weekly') => {
+    setScheduleBusy(true);
+    try {
+      const res = await authorizedFetch('/api/reports/schedule', {
+        method: 'POST',
+        body: JSON.stringify({ enabled: nextEnabled, cadence: nextCadence }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setScheduleEnabled(Boolean(data.enabled));
+        setScheduleCadence(data.cadence === 'weekly' ? 'weekly' : 'daily');
+      }
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
 
   const totalAlerts = anomalies.length;
   const mitigatedAlerts = anomalies.filter(
@@ -152,6 +186,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <Printer className="w-4 h-4" />
             <span>Export Report / Print</span>
           </button>
+          {permissions.canApproveResponseActions && (
+            <div className="flex items-center gap-1.5 bg-[#f0f5f3] px-3 py-1.5 rounded-full border border-[#d4deda]">
+              <CalendarClock className="w-3.5 h-3.5 text-[#334d4a]" />
+              <select
+                value={scheduleCadence}
+                disabled={scheduleBusy}
+                onChange={(e) =>
+                  void handleToggleSchedule(scheduleEnabled, e.target.value as 'daily' | 'weekly')
+                }
+                className="bg-transparent border-none text-[11px] font-bold text-[#253835] outline-none cursor-pointer"
+              >
+                <option value="daily">Daily Digest</option>
+                <option value="weekly">Weekly Digest</option>
+              </select>
+              <button
+                onClick={() => void handleToggleSchedule(!scheduleEnabled, scheduleCadence)}
+                disabled={scheduleBusy}
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border-none cursor-pointer ${
+                  scheduleEnabled ? 'bg-[#2d9d78] text-white' : 'bg-white text-[#6c8582]'
+                }`}
+              >
+                {scheduleEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

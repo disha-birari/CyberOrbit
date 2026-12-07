@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth, UserRole } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { authorizedFetch } from '../lib/apiClient';
 import {
   X,
   LogOut,
@@ -50,6 +51,50 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
   const [teamLoading, setTeamLoading] = useState(false);
   const [teamBusyId, setTeamBusyId] = useState<string | null>(null);
   const [teamError, setTeamError] = useState<string | null>(null);
+
+  // Organization Workspace state
+  const [orgNameInput, setOrgNameInput] = useState('');
+  const [orgs, setOrgs] = useState<any[]>([]);
+  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
+  const [orgBusy, setOrgBusy] = useState(false);
+
+  const loadOrganizations = useCallback(async () => {
+    if (!user) return;
+    try {
+      const res = await authorizedFetch('/api/orgs');
+      if (!res.ok) return;
+      const data = await res.json();
+      setOrgs(Array.isArray(data.organizations) ? data.organizations : []);
+      setActiveOrgId(data.active_org_id ?? null);
+    } catch {
+      // Non-fatal
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadOrganizations();
+  }, [loadOrganizations]);
+
+  const handleCreateOrg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orgNameInput.trim() || !user) return;
+    setOrgBusy(true);
+    try {
+      const res = await authorizedFetch('/api/orgs', {
+        method: 'POST',
+        body: JSON.stringify({ name: orgNameInput.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setOrgNameInput('');
+      await loadOrganizations();
+      onTriggerToast(`Created organization workspace "${data.organization?.name}"`);
+    } catch (err: any) {
+      onTriggerToast(err?.message || 'Failed to create organization.');
+    } finally {
+      setOrgBusy(false);
+    }
+  };
 
   const loadTeamMembers = useCallback(async () => {
     if (!supabase || !user || role !== 'ADMIN') return;
@@ -682,6 +727,52 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
             </div>
           )}
         </div>
+
+        {/* Team / Organization Workspace */}
+        {user && (
+          <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] mb-5">
+            <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider block mb-2">
+              Team / Organization Workspace
+            </span>
+            {orgs.length > 0 ? (
+              <div className="space-y-1 mb-2.5">
+                {orgs.map((m: any) => (
+                  <div
+                    key={m.org_id}
+                    className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#d4deda] text-[11px]"
+                  >
+                    <span className="font-bold text-[#253835]">
+                      {m.organizations?.name || m.org_id}
+                    </span>
+                    <span className="text-[10px] font-bold text-[#2d9d78]">
+                      {m.org_id === activeOrgId ? `ACTIVE · ${m.role}` : m.role}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#6c8582] mb-2 m-0">
+                Single-user tenant mode. Create an organization to collaborate with teammates.
+              </p>
+            )}
+            <form onSubmit={handleCreateOrg} className="flex gap-2">
+              <input
+                type="text"
+                value={orgNameInput}
+                onChange={(e) => setOrgNameInput(e.target.value)}
+                placeholder="New org name (e.g. Acme SecOps)"
+                className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#d4deda] text-[11px] bg-white outline-none"
+              />
+              <button
+                type="submit"
+                disabled={orgBusy || !orgNameInput.trim()}
+                className="px-3 py-1.5 rounded-full bg-[#334d4a] text-white text-[10px] font-bold border-none cursor-pointer disabled:opacity-40"
+              >
+                {orgBusy ? 'Creating...' : 'Create Org'}
+              </button>
+            </form>
+          </div>
+        )}
 
         {/* Footer Actions */}
         <div className="pt-4 border-t border-[#d4deda] flex justify-between items-center">
