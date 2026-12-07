@@ -18,7 +18,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
 
     // Navigate to Alerts Console
     await page.getByRole('button', { name: /Alerts Console/i }).click();
-    await expect(page.getByText(/Security Alerts/i)).toBeVisible();
+    await expect(page.getByText(/Alerts Management Console/i)).toBeVisible();
 
     // Navigate to Incidents Center
     await page.getByRole('button', { name: /Incidents/i }).click();
@@ -26,7 +26,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
 
     // Navigate to Reports & verify PDF export endpoint
     await page.getByRole('button', { name: /Reports/i }).click();
-    await expect(page.getByText(/Executive Security Reports Suite/i)).toBeVisible();
+    await expect(page.getByText(/Security Executive Reports/i)).toBeVisible();
 
     const pdfResp = await request.post('/api/reports/export-pdf', {
       data: { ai_analysis: 'E2E automated SOC report verification.' },
