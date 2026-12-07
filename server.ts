@@ -21,7 +21,7 @@ dotenv.config();
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
   function parseGeminiJson(rawText: string) {
