@@ -115,30 +115,102 @@ class NftablesFirewallAdapter(FirewallAdapter):
 class WebhookNotifierAdapter:
     """
     Sends structured SOC escalation / containment notifications to Slack, Discord,
-    or PagerDuty webhooks when SOAR_WEBHOOK_URL is configured.
+    Microsoft Teams, PagerDuty, or Email (SMTP) when configured.
     """
 
-    def __init__(self, webhook_url: Optional[str] = None, timeout_sec: int = 5):
+    def __init__(
+        self,
+        webhook_url: Optional[str] = None,
+        pagerduty_routing_key: Optional[str] = None,
+        timeout_sec: int = 5,
+    ):
         self.webhook_url = (
             webhook_url if webhook_url is not None else os.getenv("SOAR_WEBHOOK_URL", "")
         ).strip()
+        self.pagerduty_routing_key = (
+            pagerduty_routing_key
+            if pagerduty_routing_key is not None
+            else os.getenv("PAGERDUTY_ROUTING_KEY", "")
+        ).strip()
         self.timeout_sec = timeout_sec
 
-    def notify(self, title: str, severity: str, details: Dict[str, Any]) -> Dict[str, Any]:
-        payload = {
+    def _format_webhook_payload(self, title: str, severity: str, details: Dict[str, Any]) -> Dict[str, Any]:
+        ts = datetime.now(timezone.utc).isoformat()
+        lower_url = self.webhook_url.lower()
+        if "discord.com" in lower_url or "discordapp.com" in lower_url:
+            return {
+                "content": f"**[CyberOrbit {severity}]** {title}",
+                "embeds": [{"title": title, "description": json.dumps(details, indent=2)[:1800], "timestamp": ts}],
+            }
+        if "office.com" in lower_url or "webhook.office" in lower_url:
+            return {
+                "@type": "MessageCard",
+                "@context": "http://schema.org/extensions",
+                "summary": f"[CyberOrbit {severity}] {title}",
+                "themeColor": "D94B4B" if severity == "CRITICAL" else "D49B28",
+                "title": f"[CyberOrbit {severity}] {title}",
+                "text": json.dumps(details),
+            }
+        return {
             "text": f"[CyberOrbit {severity}] {title}",
             "severity": severity,
             "details": details,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": ts,
         }
-        if not self.webhook_url:
-            return {"sent": False, "mode": "dry_run", "payload": payload}
 
-        req = urllib.request.Request(
-            self.webhook_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            return {"sent": True, "status_code": resp.status, "payload": payload}
+    def notify(self, title: str, severity: str, details: Dict[str, Any]) -> Dict[str, Any]:
+        payload = self._format_webhook_payload(title, severity, details)
+        sent_channels = []
+
+        if self.webhook_url:
+            req = urllib.request.Request(
+                self.webhook_url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                sent_channels.append(f"webhook:{resp.status}")
+
+        if self.pagerduty_routing_key:
+            pd_payload = {
+                "routing_key": self.pagerduty_routing_key,
+                "event_action": "trigger",
+                "payload": {
+                    "summary": f"[CyberOrbit {severity}] {title}",
+                    "source": "cyberorbit-soc",
+                    "severity": "critical" if severity == "CRITICAL" else "error" if severity == "HIGH" else "warning",
+                    "custom_details": details,
+                },
+            }
+            req = urllib.request.Request(
+                "https://events.pagerduty.com/v2/enqueue",
+                data=json.dumps(pd_payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                sent_channels.append(f"pagerduty:{resp.status}")
+
+        smtp_host = os.getenv("SMTP_HOST", "").strip()
+        email_to = os.getenv("ALERT_EMAIL_TO", "").strip()
+        if smtp_host and email_to:
+            import smtplib
+            from email.message import EmailMessage
+
+            msg = EmailMessage()
+            msg["Subject"] = f"[CyberOrbit {severity}] {title}"
+            msg["From"] = os.getenv("SMTP_FROM", "cyberorbit-soc@localhost")
+            msg["To"] = email_to
+            msg.set_content(json.dumps({"title": title, "severity": severity, "details": details}, indent=2))
+            port = int(os.getenv("SMTP_PORT", "587"))
+            with smtplib.SMTP(smtp_host, port, timeout=self.timeout_sec) as server:
+                if os.getenv("SMTP_USER") and os.getenv("SMTP_PASS"):
+                    server.starttls()
+                    server.login(os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", ""))
+                server.send_message(msg)
+            sent_channels.append("smtp")
+
+        if not sent_channels:
+            return {"sent": False, "mode": "dry_run", "payload": payload}
+        return {"sent": True, "channels": sent_channels, "payload": payload}

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 from backend.config.settings import settings
-from backend.ml.features import FEATURE_NAMES, extract_features_from_event
+from backend.ml.features import FEATURE_NAMES, FeatureExtractor
 
 try:
     import numpy as np
@@ -140,7 +140,7 @@ class ModelTrainer:
         if not HAS_SKLEARN:
             return {"ok": False, "error": "scikit-learn or joblib not installed."}
 
-        real_vectors = [extract_features_from_event(ev) for ev in events if isinstance(ev, dict)]
+        real_vectors = [FeatureExtractor.extract_features(ev) for ev in events if isinstance(ev, dict)]
         augmented = 0
         if len(real_vectors) < min_samples:
             needed = min_samples - len(real_vectors)

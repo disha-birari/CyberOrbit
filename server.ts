@@ -1297,7 +1297,7 @@ Respond strictly with a JSON object matching this schema:
           contents: ttp.content,
           config: { outputDimensionality: 768 },
         });
-        const values = embRes?.embeddings?.[0]?.values || embRes?.embedding?.values;
+        const values = embRes?.embeddings?.[0]?.values || (embRes as any)?.embedding?.values;
         if (!Array.isArray(values) || values.length === 0) continue;
         rows.push({
           ...(ownerId ? { owner_id: ownerId } : {}),
