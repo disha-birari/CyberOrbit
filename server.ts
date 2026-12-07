@@ -88,9 +88,29 @@ async function startServer() {
       }
       const safeHistory = Array.isArray(history) ? history : [];
 
+      const extractCopilotAction = (textToScan: string) => {
+        const ipMatch = textToScan.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+        const hostMatch = textToScan.match(/\b[a-zA-Z0-9-]+-(?:0\d|gateway|server|db|node|proxy)[a-zA-Z0-9-]*\b/i);
+        const lower = textToScan.toLowerCase();
+        if (!ipMatch && !hostMatch) return undefined;
+        const target = ipMatch ? ipMatch[0] : (hostMatch ? hostMatch[0] : 'gateway-01');
+        const action = lower.includes('block') && ipMatch
+          ? 'BLOCK_IP'
+          : lower.includes('isolate') || lower.includes('quarantine')
+            ? 'ISOLATE_HOST'
+            : 'MONITOR_HOST';
+        return {
+          action,
+          target,
+          reason: `Orbit AI Copilot recommendation from prompt: "${message.slice(0, 120)}"`,
+        };
+      };
+
       if (!ai) {
+        const reply = `[Demo Mode - No API Key Set] Processed inquiry: "${message}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`;
         return res.json({
-          reply: `[Demo Mode - No API Key Set] Processed inquiry: "${message}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`,
+          reply,
+          recommendedAction: extractCopilotAction(`${message} ${reply}`),
         });
       }
 
@@ -120,7 +140,10 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
       });
 
       const reply = response.text || 'No response generated from Orbit AI.';
-      res.json({ reply });
+      res.json({
+        reply,
+        recommendedAction: extractCopilotAction(`${message} ${reply}`),
+      });
     } catch (err: any) {
       console.error('Error in /api/copilot:', err);
       res.status(500).json({
@@ -1245,6 +1268,58 @@ Respond strictly with a JSON object matching this schema:
       return res.json(parsed);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to retrain ML model.' });
+    }
+  });
+
+  // Seed MITRE ATT&CK TTPs & Runbooks into pgvector security_knowledge_embeddings
+  app.post('/api/knowledge/seed-mitre', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!ai || !supabaseServer) {
+      return res.status(503).json({
+        error: 'Both GEMINI_API_KEY and Supabase server client are required to embed MITRE ATT&CK knowledge.',
+      });
+    }
+    const ownerId = req.actor?.userId ?? null;
+    const embeddingModel = (process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001').trim();
+    const ttps = [
+      { id: 'T1110', title: 'T1110 Brute Force', content: 'MITRE ATT&CK T1110 Brute Force: Repeated failed logins (HTTP 401/403, SSH auth failures). Runbook: Rate-limit origin ASN/IP, lock targeted account, inspect auth-gateway logs.' },
+      { id: 'T1498', title: 'T1498 Network Denial of Service', content: 'MITRE ATT&CK T1498 Network DoS: High SYN packet rate or UDP amplification surge targeting ingress gateways. Runbook: Apply SYN cookies, edge DROP/BGP Flowspec filter, verify upstream scrubbing.' },
+      { id: 'T1046', title: 'T1046 Network Service Discovery', content: 'MITRE ATT&CK T1046 Network Service Discovery: Sequential port scanning across multiple destination ports from one source IP. Runbook: Block scanner IP and audit exposed services.' },
+      { id: 'T1071', title: 'T1071 Application Layer Protocol (C2)', content: 'MITRE ATT&CK T1071 C2 Beaconing: Periodic outbound TLS/HTTP/DNS callbacks to untrusted external C2 infrastructure. Runbook: Isolate compromised host VLAN and capture PCAP.' },
+      { id: 'T1190', title: 'T1190 Exploit Public-Facing Application', content: 'MITRE ATT&CK T1190 Web Exploitation: SQLi, XSS, or command injection payloads targeting web frontends. Runbook: Deploy WAF PCRE block rule and inspect application stack traces.' },
+      { id: 'T1048', title: 'T1048 Exfiltration Over Alternative Protocol', content: 'MITRE ATT&CK T1048 Data Exfiltration: Abnormal outbound byte spikes or non-standard port transfers. Runbook: Monitor host egress, revoke credentials, and quarantine endpoint.' },
+    ];
+
+    try {
+      const rows: Record<string, any>[] = [];
+      for (const ttp of ttps) {
+        const embRes = await ai.models.embedContent({
+          model: embeddingModel,
+          contents: ttp.content,
+          config: { outputDimensionality: 768 },
+        });
+        const values = embRes?.embeddings?.[0]?.values || embRes?.embedding?.values;
+        if (!Array.isArray(values) || values.length === 0) continue;
+        rows.push({
+          ...(ownerId ? { owner_id: ownerId } : {}),
+          source_type: 'mitre_ttp',
+          source_id: ttp.id,
+          title: ttp.title,
+          content: ttp.content,
+          metadata: { framework: 'MITRE ATT&CK', technique_id: ttp.id },
+          embedding: values,
+        });
+      }
+
+      if (rows.length > 0) {
+        const { error } = await supabaseServer
+          .from('security_knowledge_embeddings')
+          .upsert(rows, { onConflict: 'owner_id,source_type,source_id' });
+        if (error) return res.status(500).json({ error: error.message });
+      }
+
+      return res.json({ ok: true, seeded: rows.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to seed MITRE ATT&CK knowledge.' });
     }
   });
 

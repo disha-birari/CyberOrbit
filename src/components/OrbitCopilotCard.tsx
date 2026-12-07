@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ChatMessage } from '../types';
-import { Sparkles, Send, Loader2, Bot, HelpCircle } from 'lucide-react';
+import { Sparkles, Send, Loader2, ShieldAlert, Check, BookOpen } from 'lucide-react';
+import { authorizedFetch } from '../lib/apiClient';
+import { useAuth } from '../context/AuthContext';
 
 interface OrbitCopilotCardProps {
   messages: ChatMessage[];
@@ -13,8 +15,42 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
   onSendMessage,
   isLoading,
 }) => {
+  const { permissions } = useAuth();
   const [inputText, setInputText] = useState('');
+  const [queuedMsgIds, setQueuedMsgIds] = useState<Record<string, boolean>>({});
+  const [seedStatus, setSeedStatus] = useState<string | null>(null);
+  const [seedBusy, setSeedBusy] = useState(false);
   const chatLogRef = useRef<HTMLDivElement>(null);
+
+  const handleQueueAction = async (msg: ChatMessage) => {
+    if (!msg.recommendedAction) return;
+    try {
+      const res = await authorizedFetch('/api/response-actions/recommend', {
+        method: 'POST',
+        body: JSON.stringify(msg.recommendedAction),
+      });
+      if (res.ok) {
+        setQueuedMsgIds((prev) => ({ ...prev, [msg.id]: true }));
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const handleSeedMitre = async () => {
+    setSeedBusy(true);
+    setSeedStatus(null);
+    try {
+      const res = await authorizedFetch('/api/knowledge/seed-mitre', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setSeedStatus(`Seeded ${data.seeded ?? 0} MITRE ATT&CK TTPs into pgvector RAG.`);
+    } catch (err: any) {
+      setSeedStatus(err?.message || 'MITRE KB seed unavailable.');
+    } finally {
+      setSeedBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (chatLogRef.current) {
@@ -48,11 +84,29 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
               Security Assistant & Telemetry Correlator
             </div>
           </div>
-          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#dce3e0] text-[#253835] flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#2d9d78]" />
-            <span>ONLINE</span>
-          </span>
+          <div className="flex items-center gap-2">
+            {permissions.canTriageAlerts && (
+              <button
+                onClick={() => void handleSeedMitre()}
+                disabled={seedBusy}
+                title="Seed MITRE ATT&CK TTPs into pgvector RAG"
+                className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border border-[#d4deda] cursor-pointer flex items-center gap-1 disabled:opacity-50"
+              >
+                <BookOpen className="w-3 h-3 text-[#d49b28]" />
+                <span>{seedBusy ? 'Seeding...' : 'Seed MITRE'}</span>
+              </button>
+            )}
+            <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#dce3e0] text-[#253835] flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#2d9d78]" />
+              <span>ONLINE</span>
+            </span>
+          </div>
         </div>
+        {seedStatus && (
+          <div className="mb-2 text-[11px] font-semibold text-[#334d4a] bg-[#f0f5f3] px-3 py-1.5 rounded-xl border border-[#d4deda]">
+            {seedStatus}
+          </div>
+        )}
 
         {/* Chat Logs */}
         <div
@@ -77,6 +131,30 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
                 {msg.sender === 'user' ? 'YOU' : 'ORBIT AI'}
               </small>
               <span>{msg.text}</span>
+              {msg.sender === 'bot' && msg.recommendedAction && permissions.canTriageAlerts && (
+                <div className="mt-2 pt-2 border-t border-[#d4deda] flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono-code text-[#6c8582]">
+                    {msg.recommendedAction.action} → {msg.recommendedAction.target}
+                  </span>
+                  <button
+                    onClick={() => void handleQueueAction(msg)}
+                    disabled={queuedMsgIds[msg.id]}
+                    className="px-2.5 py-1 rounded-full bg-[#334d4a] text-white text-[10px] font-bold border-none cursor-pointer flex items-center gap-1 disabled:bg-[#2d9d78]"
+                  >
+                    {queuedMsgIds[msg.id] ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Queued</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlert className="w-3 h-3 text-[#d49b28]" />
+                        <span>Queue Action</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 

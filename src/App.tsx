@@ -518,6 +518,7 @@ function CyberOrbitApp() {
         sender: 'bot',
         text: data.reply || 'Orbit AI completed analysis.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        recommendedAction: data.recommendedAction,
       };
 
       setChatMessages((prev) => [...prev, botMsg]);

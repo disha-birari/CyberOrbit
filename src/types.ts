@@ -162,4 +162,9 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   confidence?: number;
+  recommendedAction?: {
+    action: string;
+    target: string;
+    reason: string;
+  };
 }
