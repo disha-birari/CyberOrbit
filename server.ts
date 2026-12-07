@@ -365,6 +365,57 @@ Respond strictly with a JSON object matching this schema:
   // --- Human-in-the-Loop Response Actions & Audit Logs (Supabase-backed with offline fallback) ---
   const memoryResponseActions: any[] = [];
   const memoryAuditLogs: any[] = [];
+  const soarWebhookUrl = (process.env.SOAR_WEBHOOK_URL || '').trim();
+  const enableActiveContainment = process.env.ENABLE_ACTIVE_CONTAINMENT === 'true';
+
+  function normalizeDbResponseAction(rawAction: unknown): string {
+    const upper = String(rawAction || 'BLOCK_IP').toUpperCase().trim().replace(/\s+/g, '_');
+    if (upper === 'INVESTIGATE_HOST' || upper === 'MONITOR_TRAFFIC') {
+      return upper.toLowerCase();
+    }
+    if (['BLOCK_IP', 'UNBLOCK_IP', 'ISOLATE_HOST', 'MONITOR_HOST', 'RATE_LIMIT', 'CHALLENGE'].includes(upper)) {
+      return upper;
+    }
+    return 'MONITOR_HOST';
+  }
+
+  async function dispatchSoarWebhook(eventPayload: Record<string, any>): Promise<boolean> {
+    if (!soarWebhookUrl) return false;
+    try {
+      const resp = await fetch(soarWebhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: 'cyberorbit-soc',
+          active_containment: enableActiveContainment,
+          ...eventPayload,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      return resp.ok;
+    } catch (err: any) {
+      console.warn('[SOAR Webhook] Dispatch failed:', err?.message || err);
+      return false;
+    }
+  }
+
+  async function updateIncidentStatusIfPresent(
+    incidentId: string | null | undefined,
+    nextStatus: string,
+    ownerId?: string | null
+  ) {
+    if (!supabaseServer || !incidentId) return;
+    try {
+      let q = supabaseServer
+        .from('incidents')
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq('id', incidentId);
+      if (ownerId) q = q.eq('owner_id', ownerId);
+      await q;
+    } catch {
+      // Non-fatal if incident_id is not a persisted UUID
+    }
+  }
 
   const VALID_AUDIT_ACTIONS = [
     'LOGIN',
@@ -463,7 +514,7 @@ Respond strictly with a JSON object matching this schema:
       id: crypto.randomUUID(),
       requested_by: req.actor?.email || 'Gemini SOC Copilot',
       approved_by: 'Pending Analyst Review',
-      action: action || 'monitor_traffic',
+      action: normalizeDbResponseAction(action),
       target: target || 'Unknown Target',
       reason: reason || 'AI recommended containment advisory.',
       timestamp: new Date().toISOString(),
@@ -530,11 +581,12 @@ Respond strictly with a JSON object matching this schema:
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      cmd = `[SIMULATED] iptables -A INPUT -s ${record.target} -j DROP`;
-      if (act === 'UNBLOCK_IP') cmd = `[SIMULATED] iptables -D INPUT -s ${record.target} -j DROP`;
-      else if (act === 'ISOLATE_HOST') cmd = `[SIMULATED] network-cli host isolate --target=${record.target}`;
-      else if (act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC') cmd = `[SIMULATED] tcpdump -i any host ${record.target} -w /var/log/cyberorbit/monitor-${record.target}.pcap`;
-      else if (act === 'INVESTIGATE_HOST') cmd = `[SIMULATED] soc-collector capture-dump --host=${record.target}`;
+      const prefix = enableActiveContainment ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[SIMULATED]';
+      cmd = `${prefix} iptables -A INPUT -s ${record.target} -j DROP`;
+      if (act === 'UNBLOCK_IP') cmd = `${prefix} iptables -D INPUT -s ${record.target} -j DROP`;
+      else if (act === 'ISOLATE_HOST') cmd = `${prefix} network-cli host isolate --target=${record.target}`;
+      else if (act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC') cmd = `${prefix} tcpdump -i any host ${record.target} -w /var/log/cyberorbit/monitor-${record.target}.pcap`;
+      else if (act === 'INVESTIGATE_HOST') cmd = `${prefix} soc-collector capture-dump --host=${record.target}`;
       nextStatus = 'SIMULATED';
     }
 
@@ -556,6 +608,26 @@ Respond strictly with a JSON object matching this schema:
       record.timestamp = nowIso;
     }
 
+    let soarDispatched = false;
+    if (decision === 'APPROVED') {
+      const act = String(record.action).toUpperCase();
+      const incNext =
+        act === 'UNBLOCK_IP'
+          ? 'ACKNOWLEDGED'
+          : act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC' || act === 'INVESTIGATE_HOST'
+            ? 'INVESTIGATING'
+            : 'CONTAINED';
+      await updateIncidentStatusIfPresent(record.incident_id, incNext, req.actor?.userId);
+      soarDispatched = await dispatchSoarWebhook({
+        event: 'response_action_approved',
+        action: record.action,
+        target: record.target,
+        approved_by: actorName,
+        incident_id: record.incident_id || null,
+        command_executed: cmd,
+      });
+    }
+
     await persistAuditEntry({
       id: crypto.randomUUID(),
       ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
@@ -567,32 +639,34 @@ Respond strictly with a JSON object matching this schema:
       timestamp: nowIso,
     });
 
-    return res.json(record);
+    return res.json({ ...record, soar_dispatched: soarDispatched });
   });
 
   // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST, INVESTIGATE_HOST)
   app.post('/api/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const { action, target, reason, incident_id } = req.body || {};
-    const actionUpper = String(action || 'BLOCK_IP').toUpperCase();
+    const dbAction = normalizeDbResponseAction(action);
+    const actionUpper = dbAction.toUpperCase();
+    const prefix = enableActiveContainment ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[SIMULATED]';
 
-    let cmd = `[SIMULATED] iptables -A INPUT -s ${target} -j DROP`;
+    let cmd = `${prefix} iptables -A INPUT -s ${target} -j DROP`;
     let details = `Simulated blocking of IP ${target} via edge firewall.`;
     let incStatus = 'CONTAINED';
 
     if (actionUpper === 'UNBLOCK_IP') {
-      cmd = `[SIMULATED] iptables -D INPUT -s ${target} -j DROP`;
+      cmd = `${prefix} iptables -D INPUT -s ${target} -j DROP`;
       details = `Simulated unblocking of IP ${target} from edge firewall rules.`;
       incStatus = 'ACKNOWLEDGED';
     } else if (actionUpper === 'ISOLATE_HOST') {
-      cmd = `[SIMULATED] network-cli host isolate --target=${target} --policy=quarantine-vlan`;
+      cmd = `${prefix} network-cli host isolate --target=${target} --policy=quarantine-vlan`;
       details = `Simulated quarantining host ${target} into isolated VLAN segment.`;
       incStatus = 'CONTAINED';
     } else if (actionUpper === 'MONITOR_HOST' || actionUpper === 'MONITOR_TRAFFIC') {
-      cmd = `[SIMULATED] tcpdump -i any host ${target} -w /var/log/cyberorbit/monitor-${target}.pcap`;
+      cmd = `${prefix} tcpdump -i any host ${target} -w /var/log/cyberorbit/monitor-${target}.pcap`;
       details = `Simulated deep packet capture stream initiated for host ${target}.`;
       incStatus = 'INVESTIGATING';
     } else if (actionUpper === 'INVESTIGATE_HOST') {
-      cmd = `[SIMULATED] soc-collector capture-dump --host=${target}`;
+      cmd = `${prefix} soc-collector capture-dump --host=${target}`;
       details = `Simulated forensic artifact capture initiated for host ${target}.`;
       incStatus = 'INVESTIGATING';
     }
@@ -604,7 +678,7 @@ Respond strictly with a JSON object matching this schema:
       ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
       requested_by: actorName,
       approved_by: actorName,
-      action: actionUpper,
+      action: dbAction,
       target: target || 'Unknown Target',
       reason: reason || `Analyst executed ${actionUpper}`,
       timestamp,
@@ -622,6 +696,16 @@ Respond strictly with a JSON object matching this schema:
       memoryResponseActions.unshift(actionRecord);
     }
 
+    await updateIncidentStatusIfPresent(incident_id, incStatus, req.actor?.userId);
+    const soarDispatched = await dispatchSoarWebhook({
+      event: 'response_action_executed',
+      action: dbAction,
+      target: actionRecord.target,
+      approved_by: actorName,
+      incident_id: incident_id || null,
+      command_executed: cmd,
+    });
+
     const auditEntry: Record<string, any> = {
       id: crypto.randomUUID(),
       ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
@@ -629,7 +713,7 @@ Respond strictly with a JSON object matching this schema:
       action: 'RESPONSE_APPROVED',
       entity: actionRecord.id,
       old_value: { status: 'PENDING' },
-      new_value: { status: 'SIMULATED', action: actionUpper, target, command_executed: cmd, details },
+      new_value: { status: 'SIMULATED', action: dbAction, target, command_executed: cmd, details },
       timestamp,
     };
     await persistAuditEntry(auditEntry);
@@ -637,6 +721,8 @@ Respond strictly with a JSON object matching this schema:
     res.json({
       response_action: actionRecord,
       audit_log: auditEntry,
+      soar_dispatched: soarDispatched,
+      containment_mode: enableActiveContainment ? 'ACTIVE' : 'SIMULATED',
       incident_update: incident_id ? { incident_id, status: incStatus, updated_at: timestamp } : null,
       simulated_result: {
         action: actionUpper,
