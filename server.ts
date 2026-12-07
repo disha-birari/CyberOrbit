@@ -577,7 +577,7 @@ Respond strictly with a JSON object matching this schema:
   });
 
   app.post('/api/response-actions/decide', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { action_id, decision } = req.body || {};
+    const { action_id, decision, ttl_minutes, dry_run = false } = req.body || {};
     if (decision !== 'APPROVED' && decision !== 'REJECTED') {
       return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
     }
@@ -600,25 +600,69 @@ Respond strictly with a JSON object matching this schema:
 
     const oldStatus = record.status;
     const actorName = req.actor?.email || 'SOC Lead';
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const ttlMin = typeof ttl_minutes === 'number' && ttl_minutes > 0 ? Math.min(43200, Math.round(ttl_minutes)) : 60;
+    const expiresAt = decision === 'APPROVED' && String(record.action).toUpperCase() === 'BLOCK_IP'
+      ? new Date(nowMs + ttlMin * 60_000).toISOString()
+      : null;
+
     let nextStatus: string = decision;
     let cmd: string | null = null;
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      const prefix = enableActiveContainment ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[SIMULATED]';
-      cmd = `${prefix} iptables -A INPUT -s ${record.target} -j DROP`;
-      if (act === 'UNBLOCK_IP') cmd = `${prefix} iptables -D INPUT -s ${record.target} -j DROP`;
+      const prefix = enableActiveContainment && !dry_run ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[DRY-RUN / SIMULATED]';
+      cmd = `${prefix} nft add element inet filter cyberorbit_blocklist { ${record.target} timeout ${ttlMin}m }`;
+      if (act === 'UNBLOCK_IP') cmd = `${prefix} nft delete element inet filter cyberorbit_blocklist { ${record.target} }`;
       else if (act === 'ISOLATE_HOST') cmd = `${prefix} network-cli host isolate --target=${record.target}`;
-      else if (act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC') cmd = `${prefix} tcpdump -i any host ${record.target} -w /var/log/cyberorbit/monitor-${record.target}.pcap`;
+      else if (act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC') cmd = `${prefix} tcpdump -i any host ${record.target} -c 500`;
       else if (act === 'INVESTIGATE_HOST') cmd = `${prefix} soc-collector capture-dump --host=${record.target}`;
-      nextStatus = 'SIMULATED';
+
+      if (dry_run) {
+        return res.json({
+          dry_run: true,
+          action_id: record.id,
+          action: record.action,
+          target: record.target,
+          ttl_minutes: ttlMin,
+          expires_at: expiresAt,
+          command_preview: cmd,
+          active_containment_enabled: enableActiveContainment,
+        });
+      }
+
+      if (enableActiveContainment && (act === 'BLOCK_IP' || act === 'UNBLOCK_IP')) {
+        try {
+          const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+          const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+          const pyCmd = act === 'BLOCK_IP'
+            ? `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).block_ip(${JSON.stringify(String(record.target))}, duration_minutes=${ttlMin})))`
+            : `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(record.target))})))`;
+          await new Promise<void>((resolve) => {
+            const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
+            p.on('close', () => resolve());
+            p.on('error', () => resolve());
+          });
+          nextStatus = 'EXECUTED';
+        } catch {
+          nextStatus = 'SIMULATED';
+        }
+      } else {
+        nextStatus = 'SIMULATED';
+      }
     }
 
     if (supabaseServer) {
       let upd = supabaseServer
         .from('response_actions')
-        .update({ approved_by: actorName, status: nextStatus, command_executed: cmd, timestamp: nowIso })
+        .update({
+          approved_by: actorName,
+          status: nextStatus,
+          command_executed: cmd,
+          timestamp: nowIso,
+          ...(expiresAt ? { ttl_minutes: ttlMin, expires_at: expiresAt } : {}),
+        })
         .eq('id', action_id);
       if (req.actor?.userId) upd = upd.eq('owner_id', req.actor.userId);
       const { data, error } = await upd.select();
@@ -631,6 +675,10 @@ Respond strictly with a JSON object matching this schema:
       record.status = nextStatus;
       record.command_executed = cmd;
       record.timestamp = nowIso;
+      if (expiresAt) {
+        record.ttl_minutes = ttlMin;
+        record.expires_at = expiresAt;
+      }
     }
 
     let soarDispatched = false;
@@ -1321,6 +1369,168 @@ Respond strictly with a JSON object matching this schema:
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to seed MITRE ATT&CK knowledge.' });
     }
+  });
+
+  // Multi-channel SOAR Notification Dispatch (Slack, Discord, Teams, PagerDuty, SMTP)
+  app.post('/api/integrations/notify', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { title, severity = 'CRITICAL', details = {} } = req.body || {};
+    if (!title || typeof title !== 'string') {
+      return res.status(400).json({ error: 'title string is required.' });
+    }
+    const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+    const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+    const pyScript = [
+      'import json, sys',
+      'from backend.response.soar_adapters import WebhookNotifierAdapter',
+      'p = json.loads(sys.stdin.read() or "{}")',
+      'print(json.dumps(WebhookNotifierAdapter().notify(p.get("title","Alert"), p.get("severity","CRITICAL"), p.get("details",{}))))',
+    ].join('; ');
+    try {
+      const out = await new Promise<string>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], { cwd: process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], timeout: 8000 });
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+        proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+        proc.on('error', reject);
+        proc.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(stderr || `Exit ${code}`))));
+        proc.stdin.write(JSON.stringify({ title, severity, details }));
+        proc.stdin.end();
+      });
+      return res.json(JSON.parse(out.trim() || '{}'));
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Notification dispatch failed.' });
+    }
+  });
+
+  // Team / Organization Multi-Tenancy Endpoints
+  app.get('/api/orgs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.json({ organizations: [], active_org_id: null });
+    }
+    const [{ data: memberships }, { data: profileRow }] = await Promise.all([
+      supabaseServer
+        .from('organization_members')
+        .select('org_id, role, organizations(id, name, slug, created_at)')
+        .eq('user_id', req.actor.userId),
+      supabaseServer
+        .from('user_profiles')
+        .select('org_id')
+        .or(`id.eq.${req.actor.userId},user_id.eq.${req.actor.userId}`)
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    return res.json({
+      organizations: Array.isArray(memberships) ? memberships : [],
+      active_org_id: profileRow?.org_id ?? null,
+    });
+  });
+
+  app.post('/api/orgs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Organization name is required.' });
+    const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${crypto.randomBytes(2).toString('hex')}`;
+    const { data: org, error: orgErr } = await supabaseServer
+      .from('organizations')
+      .insert([{ name, slug, created_by: req.actor.userId }])
+      .select()
+      .single();
+    if (orgErr || !org) {
+      return res.status(500).json({ error: orgErr?.message || 'Failed to create organization.' });
+    }
+    await supabaseServer.from('organization_members').insert([
+      { org_id: org.id, user_id: req.actor.userId, role: 'ADMIN' },
+    ]);
+    await supabaseServer
+      .from('user_profiles')
+      .update({ org_id: org.id })
+      .or(`id.eq.${req.actor.userId},user_id.eq.${req.actor.userId}`);
+    return res.json({ ok: true, organization: org });
+  });
+
+  // STIX / TAXII 2.1 Feed Polling Endpoint
+  app.post('/api/threat-intel/sync-taxii', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const collectionUrl = String(req.body?.collection_url || process.env.TAXII_COLLECTION_URL || '').trim();
+      if (!collectionUrl) {
+        return res.status(400).json({ error: 'Provide collection_url or set TAXII_COLLECTION_URL.' });
+      }
+      const taxiiResp = await fetch(collectionUrl, {
+        headers: { Accept: 'application/taxii+json;version=2.1, application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!taxiiResp.ok) {
+        return res.status(502).json({ error: `TAXII endpoint returned HTTP ${taxiiResp.status}` });
+      }
+      const bundle: any = await taxiiResp.json();
+      const ownerId = req.actor?.userId ?? null;
+
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyScript = [
+        'import json, sys',
+        'from backend.threat_intel.feed_sync import ThreatFeedSyncer',
+        'p = json.loads(sys.stdin.read() or "{}")',
+        'print(json.dumps(ThreatFeedSyncer.normalize_stix_bundle(p.get("bundle",{}), limit=25, owner_id=p.get("owner_id"))))',
+      ].join('; ');
+      const out = await new Promise<string>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], { cwd: process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], timeout: 10_000 });
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+        proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+        proc.on('error', reject);
+        proc.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(stderr || `Exit ${code}`))));
+        proc.stdin.write(JSON.stringify({ bundle, owner_id: ownerId }));
+        proc.stdin.end();
+      });
+      const records = JSON.parse(out.trim() || '[]');
+      if (supabaseServer && Array.isArray(records) && records.length > 0) {
+        const { error } = await supabaseServer.from('threat_indicators').upsert(records, { onConflict: 'id' });
+        if (error) return res.status(500).json({ error: error.message });
+      }
+      return res.json({ ok: true, synced: Array.isArray(records) ? records.length : 0, source: 'STIX_TAXII_2_1' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'TAXII 2.1 sync failed.' });
+    }
+  });
+
+  // Automated Scheduled Report Digest Configuration
+  let reportScheduleConfig: { enabled: boolean; cadence: 'daily' | 'weekly'; last_run_at: string | null } = {
+    enabled: false,
+    cadence: 'daily',
+    last_run_at: null,
+  };
+  let reportScheduleTimer: ReturnType<typeof setInterval> | null = null;
+
+  app.get('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), (_req, res) => {
+    return res.json(reportScheduleConfig);
+  });
+
+  app.post('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    const cadence: 'daily' | 'weekly' = req.body?.cadence === 'weekly' ? 'weekly' : 'daily';
+    reportScheduleConfig = { ...reportScheduleConfig, enabled, cadence };
+
+    if (reportScheduleTimer) {
+      clearInterval(reportScheduleTimer);
+      reportScheduleTimer = null;
+    }
+    if (enabled) {
+      const intervalMs = cadence === 'weekly' ? 7 * 24 * 60 * 60_000 : 24 * 60 * 60_000;
+      reportScheduleTimer = setInterval(() => {
+        reportScheduleConfig.last_run_at = new Date().toISOString();
+        void dispatchSoarWebhook({
+          event: 'scheduled_soc_report_digest',
+          cadence,
+          generated_at: reportScheduleConfig.last_run_at,
+        });
+      }, intervalMs);
+    }
+    return res.json(reportScheduleConfig);
   });
 
   // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)
