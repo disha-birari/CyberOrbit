@@ -4,13 +4,15 @@
 
 [![React](https://img.shields.io/badge/React-19.0-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-6.2-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
+[![Vite](https://img.shields.io/badge/Vite-6.4-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS-v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Google Gemini](https://img.shields.io/badge/Google%20Gemini-3.6%20Flash-4285F4?logo=google&logoColor=white)](https://ai.google.dev/)
-[![Express](https://img.shields.io/badge/Express-4.21-000000?logo=express&logoColor=white)](https://expressjs.com/)
+[![Google Gemini](https://img.shields.io/badge/Google%20Gemini-2.5%20Flash-4285F4?logo=google&logoColor=white)](https://ai.google.dev/)
+[![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20pgvector-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com/)
+[![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**Next-Gen Autonomous Security Operations Center (SOC) Command & AI Incident Response Platform**
+**Multi-Tenant Autonomous Security Operations Center (SOC), Telemetry Pipeline & AI Incident Response Platform**
 
 </div>
 
@@ -18,75 +20,51 @@
 
 ## 📌 Overview
 
-**CyberOrbit SOC Command** is a modern, high-performance Security Operations Center dashboard engineered for security engineers, incident responders, and SecOps teams. 
+**CyberOrbit SOC Command** is an end-to-end Security Operations Center platform built with **React 19**, **Express**, **Supabase (Postgres + Realtime + Row-Level Security + pgvector)**, **Redis Streams**, **Python detection/ML collectors**, and **Google Gemini (`gemini-2.5-flash` & `gemini-embedding-001`)**.
 
-Integrating real-time network telemetry, autonomous attack simulation, and the **Google Gemini AI (3.6 Flash)** model, CyberOrbit transforms raw packet streams into actionable security intelligence, automated firewall rules, and interactive attack replays.
+Every user workspace is strictly isolated via Supabase Auth, per-user RLS (`owner_id = auth.uid()`), and per-user collector tokens (`X-Collector-Token`).
 
 ---
 
 ## 🚀 Key Features
 
-- **🤖 Orbit AI Copilot (`/api/copilot`)**: Embedded SecOps AI copilot capable of triaging active incidents, analyzing network payloads, recommending containment playbooks, and drafting firewall ACL rules in real-time.
-- **⚡ Synthetic Attack Simulation (`/api/simulate-attack`)**: Generates realistic, multi-stage cyber attack scenarios (DDoS SYN floods, credential stuffing, NTP amplification, SQLi probes) with live vector telemetry and risk scoring.
-- **🔍 Deep Anomaly Packet Analyzer (`/api/analyze-packet`)**: Automated payload inspection and threat correlation engine providing instant risk assessments and step-by-step mitigation paths.
-- **🛰️ Live Traffic & Velocity Monitoring**: Real-time bandwidth telemetry, protocol distribution, and anomaly detection across edge proxies and security gateways.
-- **🔄 Interactive Attack Replay**: Step-by-step forensic reconstruction of detected security events with chronological progression and remediation tracking.
-- **🛡️ Dynamic Rules & WAF Engine**: Active management of firewall rules, rate limits, IP blocklists, and BGP Flowspec filters with single-click activation.
-- **📊 Threat Vector Radar & Metrics**: Real-time visual metrics for system security posture, MTTR, MTTD, and cross-border threat trajectories.
+- **🤖 Orbit AI Copilot & Structured Alert Triage (`/api/copilot`, `/api/analyze-alert`, `/api/analyze-packet`)**: Context-aware SOC copilot enriched with **pgvector RAG** (`match_security_knowledge` over resolved incidents).
+- **🛰️ Multi-Sensor Telemetry Ingestion (`backend/collector/`)**:
+  - **Suricata** (`suricata_collector.py`), **Zeek** (`zeek_collector.py`), and **eBPF Tetragon** (`ebpf_collector.py`) normalizers (OCSF findings).
+  - **Redis Streams** (`stream_bus.py`) consumed by `StreamTelemetryWorker` (`stream_worker.py`) for signature rules, **IsolationForest** explainable ML anomalies, threat-intel boosting, incident correlation, and automatic pgvector embedding on resolution.
+- **🛡️ Human-in-the-Loop Response & SOAR (`/api/response-actions/*`)**: AI recommendations always require analyst approval (`ADMIN` / `SOC_LEAD`), with simulated/active containment commands, `audit_logs` persistence, and `SOAR_WEBHOOK_URL` dispatch.
+- **🔄 Real-Telemetry Attack Replay & Entity Dossier**: Chronological MITRE ATT&CK kill-chain reconstruction (`AttackReplayView`) and cross-entity IP/host investigation (`EntityDossierDrawer`).
+- **📄 Executive PDF Reporting (`/api/reports/export-pdf`)**: Live tenant PDF generation backed by `backend/reports/generator.py` (`reportlab`).
+- **🔑 Per-User Collector Tokens & RBAC**: Manage sensor tokens (`UserProfileModal`), enforce role permissions (`ADMIN`, `SOC_LEAD`, `ANALYST`, `VIEWER`), and enroll TOTP 2FA.
 
 ---
 
-## 🏗️ Architecture & Tech Stack
-
-### Frontend
-- **React 19** + **TypeScript** — Component architecture and type safety
-- **Tailwind CSS v4** — High-performance styling and dark-mode aesthetic
-- **Motion (Framer Motion)** — Micro-interactions, animated telemetry, and transitions
-- **Recharts** — Network velocity charts and threat distribution visualizations
-- **Lucide React** — Crisp security and system iconography
-
-### Backend
-- **Express.js** — Lightweight API server for AI endpoints and asset serving
-- **Vite (Middleware Mode)** — Lightning-fast HMR in development and optimized production bundling
-- **Google GenAI SDK (`@google/genai`)** — Integration with Gemini 3.6 Flash for intelligent threat reasoning
-
----
-
-## 📂 Project Structure
+## 🏗️ Project Structure
 
 ```text
-cyberorbit-soc-command/
-├── assets/                  # Static assets and media
+cyberorbit/
+├── backend/                     # Python telemetry, detection, ML, and reporting services
+│   ├── ai/                      # Gemini SOC Copilot Python client
+│   ├── audit/                   # Audit logger
+│   ├── collector/               # Suricata, Zeek, eBPF Tetragon, Redis StreamBus & StreamTelemetryWorker
+│   ├── config/                  # Settings loader
+│   ├── detection/               # Signature rules, risk scoring, IncidentCorrelator, DetectionEngine
+│   ├── ml/                      # IsolationForest feature extraction, training, and explainable detector
+│   ├── normalizer/              # Telemetry normalizer & OCSF mapper
+│   ├── reports/                 # ReportLab PDF report generator
+│   ├── response/                # Human-in-the-loop response manager & SOAR adapters
+│   └── threat_intel/            # ThreatIntelMatcher, InternalDatabaseProvider & CISA KEV sync
+├── database/migrations/         # SQL migrations 001..007 (schema, RLS, pgvector, multi-tenant isolation)
 ├── src/
-│   ├── components/          # Reusable UI components
-│   │   ├── MetricsBar.tsx          # Key SOC metrics & posture KPIs
-│   │   ├── OrbitCopilotCard.tsx    # Floating Gemini AI copilot interface
-│   │   ├── PriorityTriageStream.tsx# Live alert triage stream
-│   │   ├── RoleSwitcherModal.tsx   # Tier-1 / Tier-2 / Lead analyst switcher
-│   │   ├── Sidebar.tsx             # Primary navigation dock
-│   │   ├── ThreatVectorRadar.tsx   # Visual threat radar
-│   │   ├── TopHeader.tsx           # Global header with status indicators
-│   │   └── TrafficVelocityCard.tsx # Ingress/Egress throughput monitor
-│   ├── data/
-│   │   └── mockData.ts      # Default telemetry fixtures & mock streams
-│   ├── views/               # Primary application modules
-│   │   ├── AlertsConsoleView.tsx   # Full-screen alert management
-│   │   ├── AttackReplayView.tsx    # Forensic event timeline & replay
-│   │   ├── LiveTrafficView.tsx     # Deep packet & gateway traffic inspector
-│   │   ├── OverviewView.tsx        # Command center master dashboard
-│   │   ├── ReportsView.tsx         # Executive security summary reports
-│   │   ├── RulesEngineView.tsx     # Firewall & WAF policy manager
-│   │   └── ThreatIntelView.tsx     # IOC & threat feed intelligence
-│   ├── types.ts             # Global TypeScript interface definitions
-│   ├── index.css            # Global CSS styles and Tailwind imports
-│   ├── App.tsx              # Main dashboard view container & state coordinator
-│   └── main.tsx             # React entry point
-├── server.ts                # Express backend & Gemini AI API routes
-├── vite.config.ts           # Vite configuration
-├── tsconfig.json            # TypeScript compiler configuration
-├── .env.example             # Template for required environment variables
-├── .gitignore               # Ignored files (node_modules, dist, secrets)
-└── package.json             # Dependencies and build scripts
+│   ├── components/              # UI drawers, modals (Login, UserProfile/Tokens, Incident/Alert/Entity), charts
+│   ├── context/AuthContext.tsx  # Supabase Auth, TOTP MFA, and server-backed RBAC
+│   ├── hooks/                   # Scoped Supabase Realtime hooks (alerts, incidents, network_events, rules, intel)
+│   ├── lib/                     # apiClient, serverSecurity, socMetrics, trafficAnalytics, alertWorkflow, replay/dossier
+│   └── views/                   # Overview, Incidents, LiveTraffic, ThreatIntel, AlertsConsole, RulesEngine, AttackReplay, Reports
+├── server.ts                    # Express API server, JWT/RBAC middleware, Gemini & PDF endpoints
+├── Dockerfile.web               # Node 22 + Python 3 + ReportLab web container
+├── Dockerfile.collector         # Python collector/worker container
+└── docker-compose.yml           # Redis, cyberorbit-web, cyberorbit-collector, cyberorbit-worker
 ```
 
 ---
@@ -94,36 +72,23 @@ cyberorbit-soc-command/
 ## ⚡ Getting Started
 
 ### 1. Prerequisites
-- **Node.js**: `v18.0.0` or higher
-- **npm** (or **bun** / **yarn** / **pnpm**)
-- **Gemini API Key**: Obtainable from [Google AI Studio](https://aistudio.google.com/) *(optional; demo fallback mode is supported if no key is provided)*
+- **Node.js** `22+` and **Python** `3.12+` (or **Docker Desktop**)
+- **Supabase** project with migrations `001`–`007` applied in `database/migrations/`
+- **Gemini API Key** from [Google AI Studio](https://aistudio.google.dev/) *(optional; local fallback mode works without a key)*
 
-### 2. Clone Repository
-```bash
-git clone https://github.com/<your-username>/cyberorbit-soc-command.git
-cd cyberorbit-soc-command
-```
-
-### 3. Install Dependencies
+### 2. Local Development
 ```bash
 npm install
-```
-
-### 4. Configure Environment Variables
-Create a `.env` or `.env.local` file by copying the example:
-```bash
+pip install -r backend/requirements.txt
 cp .env.example .env.local
-```
-Add your Gemini API key:
-```env
-GEMINI_API_KEY="your-gemini-api-key-here"
-```
-
-### 5. Start the Development Server
-```bash
 npm run dev
 ```
-Open your browser at `http://localhost:3000` to interact with the command center.
+Open `http://localhost:3000`.
+
+### 3. Docker Compose (Full Stack with Redis & Stream Worker)
+```bash
+docker compose up --build
+```
 
 ---
 
@@ -131,10 +96,12 @@ Open your browser at `http://localhost:3000` to interact with the command center
 
 | Command | Action |
 | :--- | :--- |
-| `npm run dev` | Starts the Express server with Vite middleware in development mode |
-| `npm run build` | Compiles client assets (`vite build`) and bundles server (`esbuild`) into `dist/` |
-| `npm start` | Runs the compiled production server from `dist/server.cjs` |
-| `npm run lint` | Runs `tsc --noEmit` to validate all TypeScript types |
+| `npm run dev` | Starts Express (`server.ts`) with Vite middleware in development mode |
+| `npm run build` | Builds frontend (`vite build`) and bundles server (`dist/server.cjs`) |
+| `npm start` | Runs the compiled production server (`dist/server.cjs`) |
+| `npm run lint` | Runs `tsc --noEmit` |
+| `npm test` | Runs Node test suite (`src/**/__tests__/*.test.ts`) |
+| `python -m unittest discover -s backend -p "test_*.py"` | Runs Python backend & ML unit tests |
 
 ---
 
@@ -142,9 +109,15 @@ Open your browser at `http://localhost:3000` to interact with the command center
 
 | Route | Method | Description |
 | :--- | :--- | :--- |
-| `/api/copilot` | `POST` | Interacts with Orbit AI (Gemini 3.6 Flash) with context-aware SOC system prompts |
-| `/api/simulate-attack` | `POST` | Synthesizes complex multi-vector cyber attack scenarios and telemetry |
-| `/api/analyze-packet` | `POST` | Deep payload and IOC analysis for detected anomaly events |
+| `/api/copilot` | `POST` | Orbit AI Copilot (`gemini-2.5-flash`) |
+| `/api/analyze-alert` | `POST` | Structured alert analysis enriched with pgvector RAG |
+| `/api/analyze-packet` | `POST` | Deep payload inspection |
+| `/api/simulate-attack` | `POST` | Synthetic multi-stage attack generator |
+| `/api/ingest/telemetry` | `POST` | Per-user telemetry ingestion (`Bearer JWT` or `X-Collector-Token`) |
+| `/api/incidents/embed` | `POST` | Embeds resolved incidents into `security_knowledge_embeddings` |
+| `/api/response-actions/*` | `GET`/`POST` | Human-in-the-loop containment recommendations, decisions & SOAR dispatch |
+| `/api/audit-logs` | `GET`/`POST` | Tenant-scoped audit log retrieval & recording |
+| `/api/reports/export-pdf` | `POST` | Generates live tenant PDF reports via `backend/reports/generator.py` |
 
 ---
 
