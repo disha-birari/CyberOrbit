@@ -22,23 +22,39 @@ def compute_psi(expected: Sequence[float], actual: Sequence[float], bins: int = 
     if not expected or not actual:
         return 0.0
 
-    exp_vals = [float(x) for x in expected]
+    exp_vals = sorted(float(x) for x in expected)
     act_vals = [float(x) for x in actual]
-    min_v = min(min(exp_vals), min(act_vals))
-    max_v = max(max(exp_vals), max(act_vals))
-    if math.isclose(min_v, max_v):
+    min_v = exp_vals[0]
+    max_v = exp_vals[-1]
+    if math.isclose(min_v, max_v) and math.isclose(min(act_vals), max(act_vals)) and math.isclose(min_v, min(act_vals)):
         return 0.0
 
-    step = (max_v - min_v) / max(1, bins)
-    exp_counts = [0] * bins
-    act_counts = [0] * bins
+    # Quantile bin edges on expected distribution (standard PSI)
+    n_bins = max(2, min(bins, len(set(exp_vals))))
+    edges = []
+    for b in range(1, n_bins):
+        pos = int(b * len(exp_vals) / n_bins)
+        edges.append(exp_vals[min(len(exp_vals) - 1, pos)])
+    # Deduplicate monotonic edges
+    unique_edges: List[float] = []
+    for e in edges:
+        if not unique_edges or e > unique_edges[-1]:
+            unique_edges.append(e)
+
+    num_buckets = len(unique_edges) + 1
+    exp_counts = [0] * num_buckets
+    act_counts = [0] * num_buckets
+
+    def _bucket(val: float) -> int:
+        for idx, edge in enumerate(unique_edges):
+            if val <= edge:
+                return idx
+        return num_buckets - 1
 
     for v in exp_vals:
-        idx = min(bins - 1, max(0, int((v - min_v) / step)))
-        exp_counts[idx] += 1
+        exp_counts[_bucket(v)] += 1
     for v in act_vals:
-        idx = min(bins - 1, max(0, int((v - min_v) / step)))
-        act_counts[idx] += 1
+        act_counts[_bucket(v)] += 1
 
     eps = 1e-4
     n_exp = len(exp_vals)
