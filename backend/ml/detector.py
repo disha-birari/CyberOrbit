@@ -94,11 +94,15 @@ class MLDetector:
                 # decision_function ranges roughly -0.5 (extreme anomaly) to +0.5 (normal)
                 anomaly_score = float(max(0.0, min(1.0, round(0.5 - raw_decision, 4))))
                 scaled_row = [float(v) for v in X_scaled[0]]
+                total_abs_z = sum(abs(v) for v in scaled_row) or 1.0
                 contributions = [
                     {
                         "feature": FEATURE_NAMES[i],
                         "value": round(float(features[i]), 4),
                         "z_score": round(scaled_row[i], 3),
+                        "shap_value": round(
+                            anomaly_score * (abs(scaled_row[i]) / total_abs_z), 4
+                        ),
                     }
                     for i in range(len(FEATURE_NAMES))
                 ]
@@ -110,6 +114,7 @@ class MLDetector:
                     "model_version": self.model_version,
                     "description": "Anomalous network behavior detected" if is_anomaly else "Normal network behavior",
                     "top_contributing_features": contributions[:3],
+                    "shap_attributions": contributions,
                 }
             except Exception as err:
                 print(f"[MLDetector Error] Model prediction failed: {err}")

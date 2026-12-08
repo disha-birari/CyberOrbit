@@ -272,7 +272,11 @@ class StreamTelemetryWorker:
                     "rule_id": f"ML-{ml_result.get('model_version', '1.0')}",
                     "rule_name": "IsolationForest Behavioral Outlier",
                     "source": "stream-worker-ml",
-                    "raw_event": {"ml_explanation": ml_result},
+                    "shap_attributions": ml_result.get("shap_attributions", []),
+                    "raw_event": {
+                        "ml_explanation": ml_result,
+                        "shap_attributions": ml_result.get("shap_attributions", []),
+                    },
                 }
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]
