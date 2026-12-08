@@ -21,6 +21,8 @@ import {
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
 import { useRealtimeAlerts } from '../hooks/useRealtimeAlerts';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
+import { AttackTopologyGraph } from '../components/AttackTopologyGraph';
+import { MitreAttackMatrix } from '../components/MitreAttackMatrix';
 import { supabase } from '../lib/supabase';
 import { SupabaseClientLike } from '../lib/realtimeStream';
 import {
@@ -466,6 +468,16 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Interactive Attack Topology & Asset Graph */}
+      <AttackTopologyGraph
+        alerts={alerts}
+        incidents={incidents}
+        onInspectEntity={onInspectEntity}
+      />
+
+      {/* MITRE ATT&CK Coverage Matrix */}
+      <MitreAttackMatrix alerts={alerts} incidents={incidents} />
     </div>
   );
 };
