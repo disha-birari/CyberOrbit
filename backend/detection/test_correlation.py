@@ -191,6 +191,34 @@ class TestCyberOrbitIncidentCorrelation(unittest.TestCase):
         updated = self.correlator.update_incident_status(inc_id, IncidentStatus.RESOLVED)
         self.assertEqual(updated["status"], "RESOLVED")
 
+    def test_build_provenance_chains_links_ebpf_and_network(self):
+        from backend.detection.correlation import build_provenance_chains
+
+        ebpf_alert = {
+            "asset": "worker-node-01",
+            "timestamp": "2026-10-03T12:00:10Z",
+            "severity": "HIGH",
+            "raw_event": {
+                "process_binary": "/tmp/payload.sh",
+                "pid": 4122,
+                "parent_binary": "bash",
+                "node_name": "worker-node-01",
+            },
+        }
+        net_alert = {
+            "asset": "worker-node-01",
+            "ip": "185.220.101.47",
+            "severity": "CRITICAL",
+            "event": "Outbound C2 Beacon",
+            "timestamp": "2026-10-03T12:00:25Z",
+        }
+        chains = build_provenance_chains([ebpf_alert, net_alert], window_seconds=60)
+        self.assertEqual(len(chains), 1)
+        self.assertEqual(chains[0]["process_binary"], "/tmp/payload.sh")
+        self.assertEqual(chains[0]["external_ip"], "185.220.101.47")
+        self.assertEqual(chains[0]["severity"], "CRITICAL")
+        self.assertEqual(len(chains[0]["edges"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
