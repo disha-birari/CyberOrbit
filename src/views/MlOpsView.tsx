@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   CheckCircle2,
   Cpu,
+  Gauge,
   RefreshCw,
   ShieldOff,
   Sparkles,
@@ -33,6 +35,28 @@ interface MlAlertRecord {
   payload_snippet?: string;
   timestamp: string;
   raw_event?: Record<string, any>;
+  shap_attributions?: Array<{ feature: string; value: number; z_score: number; shap_value: number }>;
+}
+
+interface DriftFeatureMetric {
+  feature: string;
+  psi: number;
+  ks_stat: number;
+  baseline_mean: number;
+  live_mean: number;
+  drifted: boolean;
+}
+
+interface DriftEvaluation {
+  model_version: string;
+  status: 'HEALTHY' | 'MODERATE' | 'DRIFTED';
+  overall_psi: number;
+  overall_ks: number;
+  sample_count: number;
+  baseline_sample_count: number;
+  drifted_features: string[];
+  per_feature: DriftFeatureMetric[];
+  evaluated_at?: string;
 }
 
 interface MlOpsViewProps {
@@ -44,6 +68,8 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   const [metadata, setMetadata] = useState<Record<string, any>>({});
   const [benchmarks, setBenchmarks] = useState<BenchmarkModelRow[]>([]);
   const [mlAlerts, setMlAlerts] = useState<MlAlertRecord[]>([]);
+  const [drift, setDrift] = useState<DriftEvaluation | null>(null);
+  const [simulatingDrift, setSimulatingDrift] = useState(false);
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
   const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
@@ -53,12 +79,20 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await authorizedFetch('/api/ml/status');
+      const [res, driftRes] = await Promise.all([
+        authorizedFetch('/api/ml/status'),
+        authorizedFetch('/api/ml/drift'),
+      ]);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setMetadata(data.metadata || {});
       setBenchmarks(Array.isArray(data.benchmark_models) ? data.benchmark_models : []);
       setMlAlerts(Array.isArray(data.recent_ml_alerts) ? data.recent_ml_alerts : []);
+
+      if (driftRes.ok) {
+        const driftData = await driftRes.json().catch(() => null);
+        if (driftData) setDrift(driftData);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to load ML Ops status.');
     } finally {
@@ -69,6 +103,32 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   useEffect(() => {
     void loadMlStatus();
   }, [loadMlStatus]);
+
+  const handleSimulateDrift = async () => {
+    setSimulatingDrift(true);
+    setError(null);
+    try {
+      const res = await authorizedFetch('/api/ml/simulate-drift', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setDrift(data);
+      onTriggerToast?.(`Concept drift detected (PSI ${data.overall_psi}, status: ${data.status})`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to simulate concept drift.');
+    } finally {
+      setSimulatingDrift(false);
+    }
+  };
+
+  const extractShapAttributions = (alert: MlAlertRecord) => {
+    const raw = alert.raw_event || {};
+    const list =
+      alert.shap_attributions ||
+      raw.shap_attributions ||
+      raw.ml_explanation?.shap_attributions ||
+      [];
+    return Array.isArray(list) ? list.slice(0, 5) : [];
+  };
 
   const handleRetrain = async () => {
     setRetraining(true);
@@ -212,6 +272,107 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
         </div>
       </div>
 
+      {/* Live Concept Drift Monitor (PSI & KS-Test) */}
+      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm space-y-4">
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Gauge className="w-5 h-5 text-[#d49b28]" />
+            <div>
+              <h3 className="font-display text-base font-extrabold text-[#253835] m-0">
+                Live Concept Drift Detector (PSI &amp; Kolmogorov-Smirnov)
+              </h3>
+              <p className="text-xs text-[#6c8582] m-0">
+                Compares live flow feature distributions against the training baseline to catch silent model decay.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {drift && (
+              <span
+                className={`text-[10px] font-extrabold px-3 py-1 rounded-full uppercase border ${
+                  drift.status === 'DRIFTED'
+                    ? 'bg-[#fde8e8] text-[#d94b4b] border-[#f8b4b4]'
+                    : drift.status === 'MODERATE'
+                    ? 'bg-[#fdf3e1] text-[#b8821a] border-[#f6d79b]'
+                    : 'bg-[#e8f5e9] text-[#2d9d78] border-[#a5d6a7]'
+                }`}
+              >
+                {drift.status} · PSI {drift.overall_psi.toFixed(3)} · KS {drift.overall_ks.toFixed(3)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleSimulateDrift()}
+              disabled={simulatingDrift || !permissions.canTriageAlerts}
+              className="px-3.5 py-1.5 rounded-full bg-[#fdf3e1] hover:bg-[#fae7c2] text-[#b8821a] border border-[#f6d79b] text-xs font-bold cursor-pointer disabled:opacity-40"
+            >
+              {simulatingDrift ? 'Injecting...' : 'Simulate Traffic Drift'}
+            </button>
+          </div>
+        </div>
+
+        {drift?.status === 'DRIFTED' && (
+          <div className="bg-[#fde8e8] border border-[#f8b4b4] rounded-2xl p-3 flex flex-wrap justify-between items-center gap-2 text-xs text-[#a61b1b]">
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Distribution shift detected in: <b>{drift.drifted_features.join(', ') || 'multiple features'}</b>. Retrain to adapt baseline.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRetrain()}
+              disabled={retraining || !permissions.canManageSecurityRules}
+              className="px-3.5 py-1 rounded-full bg-[#d94b4b] text-white text-[11px] font-bold border-none cursor-pointer disabled:opacity-40"
+            >
+              {retraining ? 'Adapting...' : 'Adapt Model Now'}
+            </button>
+          </div>
+        )}
+
+        {drift && drift.per_feature.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {drift.per_feature.map((feat) => {
+              const barPct = Math.min(100, Math.round((feat.psi / 0.5) * 100));
+              return (
+                <div
+                  key={feat.feature}
+                  className="bg-[#f8faf9] p-3 rounded-2xl border border-[#d4deda] space-y-1.5"
+                >
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="font-mono-code font-bold text-[#253835]">{feat.feature}</span>
+                    <span
+                      className={`font-mono-code text-[11px] font-bold ${
+                        feat.drifted ? 'text-[#d94b4b]' : 'text-[#2d9d78]'
+                      }`}
+                    >
+                      PSI {feat.psi.toFixed(3)} · KS {feat.ks_stat.toFixed(3)}
+                    </span>
+                  </div>
+                  <div className="w-full h-2 bg-[#e8eceb] rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        feat.drifted ? 'bg-[#d94b4b]' : feat.psi >= 0.1 ? 'bg-[#d49b28]' : 'bg-[#2d9d78]'
+                      }`}
+                      style={{ width: `${Math.max(4, barPct)}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[10px] text-[#6c8582] font-mono-code">
+                    <span>Baseline mean: {feat.baseline_mean}</span>
+                    <span>Live mean: {feat.live_mean}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-[#6c8582] m-0">
+            Ingest live network telemetry or click <b>Simulate Traffic Drift</b> to evaluate PSI &amp; KS feature drift.
+          </p>
+        )}
+      </div>
+
       {/* Benchmark Comparison Table (from backend/ml/reports/model_comparison.csv) */}
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
         <div className="flex items-center gap-2 mb-4">
@@ -327,6 +488,36 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
                         ))}
                       </div>
                     )}
+                    {(() => {
+                      const shaps = extractShapAttributions(alert);
+                      if (shaps.length === 0) return null;
+                      const maxShap = Math.max(...shaps.map((s: any) => Math.abs(Number(s.shap_value || 0))), 0.01);
+                      return (
+                        <div className="pt-2 space-y-1">
+                          <div className="text-[10px] font-bold text-[#6c8582] uppercase">
+                            SHAP Feature Attributions
+                          </div>
+                          {shaps.map((s: any) => {
+                            const val = Number(s.shap_value || 0);
+                            const pct = Math.min(100, Math.round((Math.abs(val) / maxShap) * 100));
+                            return (
+                              <div key={s.feature} className="flex items-center gap-2 text-[10px] font-mono-code">
+                                <span className="w-40 truncate text-[#334d4a]">{s.feature}</span>
+                                <div className="flex-1 h-1.5 bg-[#e8eceb] rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#d49b28] rounded-full"
+                                    style={{ width: `${Math.max(5, pct)}%` }}
+                                  />
+                                </div>
+                                <span className="w-16 text-right font-bold text-[#253835]">
+                                  +{val.toFixed(3)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
