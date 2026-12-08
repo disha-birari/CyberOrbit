@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 from backend.config.settings import settings
+from backend.ml.drift import ConceptDriftDetector
 from backend.ml.features import FEATURE_NAMES, FeatureExtractor
 
 try:
@@ -115,6 +116,9 @@ class ModelTrainer:
         # Save artifacts outside frontend source code
         joblib.dump(model, self.model_path)
         joblib.dump(scaler, self.scaler_path)
+        ConceptDriftDetector(model_dir=self.model_dir).save_baseline(
+            X_raw, model_version=MODEL_VERSION
+        )
 
         metadata = {
             "model_version": MODEL_VERSION,
@@ -160,6 +164,9 @@ class ModelTrainer:
 
         joblib.dump(model, self.model_path)
         joblib.dump(scaler, self.scaler_path)
+        ConceptDriftDetector(model_dir=self.model_dir).save_baseline(
+            X_raw, model_version=MODEL_VERSION
+        )
 
         metadata = {
             "model_version": MODEL_VERSION,

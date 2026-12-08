@@ -164,5 +164,108 @@ export function createMlRouter(options: {
     }
   });
 
+  async function runDriftEvaluation(events: any[]) {
+    const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+    const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+    const pyScript = [
+      'import json, sys',
+      'from backend.ml.drift import ConceptDriftDetector',
+      'from backend.ml.train import ModelTrainer',
+      'det = ConceptDriftDetector()',
+      'if not det.baseline_path.exists(): ModelTrainer().train_and_save(num_samples=200)',
+      'events = json.loads(sys.stdin.read() or "[]")',
+      'print(json.dumps(det.evaluate_events(events)))',
+    ].join('; ');
+
+    const out = await new Promise<string>((resolve, reject) => {
+      const proc = spawn(pythonBin, ['-c', pyScript], {
+        cwd: process.cwd(),
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 20_000,
+      });
+      let stdout = '';
+      let stderr = '';
+      proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+      proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        if (code !== 0) reject(new Error(stderr || `Python exited ${code}`));
+        else resolve(stdout);
+      });
+      proc.stdin.write(JSON.stringify(events));
+      proc.stdin.end();
+    });
+    return JSON.parse(out.trim() || '{}');
+  }
+
+  router.get('/ml/drift', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      let events: any[] = [];
+      let history: any[] = [];
+
+      if (supabaseServer) {
+        let evQ = supabaseServer
+          .from('network_events')
+          .select('source_ip, destination_ip, source_port, destination_port, protocol, bytes_in, bytes_out, packets_in, packets_out, duration, timestamp')
+          .order('timestamp', { ascending: false })
+          .limit(200);
+        let histQ = supabaseServer
+          .from('ml_drift_snapshots')
+          .select('id, model_version, overall_psi, overall_ks, status, sample_count, drifted_features, created_at')
+          .order('created_at', { ascending: false })
+          .limit(10);
+        if (ownerId) {
+          evQ = evQ.eq('owner_id', ownerId);
+          histQ = histQ.eq('owner_id', ownerId);
+        }
+        const [evRes, histRes] = await Promise.all([evQ, histQ]);
+        if (Array.isArray(evRes.data)) events = evRes.data;
+        if (Array.isArray(histRes.data)) history = histRes.data;
+      }
+
+      const evaluation = await runDriftEvaluation(events);
+      return res.json({ ...evaluation, history });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to evaluate concept drift.' });
+    }
+  });
+
+  router.post('/ml/simulate-drift', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      const nowIso = new Date().toISOString();
+      const shiftedEvents = Array.from({ length: 40 }, (_, i) => ({
+        bytes_in: 180_000 + i * 4_500,
+        bytes_out: 95_000 + i * 2_000,
+        packets_in: 1200 + i * 30,
+        packets_out: 900 + i * 25,
+        duration: 0.4,
+        destination_port: i % 2 === 0 ? 4444 : 31337,
+        timestamp: nowIso,
+      }));
+      const evaluation = await runDriftEvaluation(shiftedEvents);
+
+      if (supabaseServer) {
+        await supabaseServer.from('ml_drift_snapshots').insert([
+          {
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            model_version: evaluation.model_version || 'v1.0.0',
+            overall_psi: evaluation.overall_psi || 0,
+            overall_ks: evaluation.overall_ks || 0,
+            status: evaluation.status || 'DRIFTED',
+            sample_count: evaluation.sample_count || shiftedEvents.length,
+            drifted_features: evaluation.drifted_features || [],
+            per_feature: evaluation.per_feature || [],
+          },
+        ]);
+      }
+
+      return res.json({ ok: true, simulated: true, ...evaluation });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to simulate concept drift.' });
+    }
+  });
+
   return router;
 }
