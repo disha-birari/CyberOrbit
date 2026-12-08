@@ -572,6 +572,7 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 };
