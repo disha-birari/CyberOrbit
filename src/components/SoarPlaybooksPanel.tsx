@@ -52,6 +52,8 @@ export const SoarPlaybooksPanel: React.FC<SoarPlaybooksPanelProps> = ({
   const [queueBlockIp, setQueueBlockIp] = useState(true);
   const [blockTtlMinutes, setBlockTtlMinutes] = useState(60);
   const [autoCreateIncident, setAutoCreateIncident] = useState(true);
+  const [testIp, setTestIp] = useState('');
+  const [testAsset, setTestAsset] = useState('');
 
   const loadPlaybooks = useCallback(async () => {
     setLoading(true);
@@ -148,8 +150,8 @@ export const SoarPlaybooksPanel: React.FC<SoarPlaybooksPanelProps> = ({
         method: 'POST',
         body: JSON.stringify({
           severity: pb.trigger_severity === 'ANY' ? 'CRITICAL' : pb.trigger_severity,
-          ip: '185.220.101.47',
-          asset: 'auth-gateway-01',
+          ip: testIp.trim() || 'test-source-ip',
+          asset: testAsset.trim() || 'test-target-asset',
           event: `Playbook Trigger Test (${pb.name})`,
           threat_intel_match: pb.require_threat_intel,
         }),
@@ -179,6 +181,25 @@ export const SoarPlaybooksPanel: React.FC<SoarPlaybooksPanelProps> = ({
           <p className="text-xs text-[#6c8582] mt-0.5 m-0">
             Automate Slack/PagerDuty alerts, Incident creation, and TTL-scoped BLOCK_IP queues for human approval.
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            aria-label="Test target IP"
+            value={testIp}
+            onChange={(e) => setTestIp(e.target.value)}
+            placeholder="Test IP (optional)"
+            className="px-3 py-1.5 rounded-full border border-[#d4deda] bg-[#f8faf9] text-xs font-mono-code text-[#253835] w-36"
+          />
+          <input
+            type="text"
+            aria-label="Test target asset"
+            value={testAsset}
+            onChange={(e) => setTestAsset(e.target.value)}
+            placeholder="Test asset (optional)"
+            className="px-3 py-1.5 rounded-full border border-[#d4deda] bg-[#f8faf9] text-xs font-mono-code text-[#253835] w-36"
+          />
         </div>
 
         {permissions.canApproveResponseActions && (

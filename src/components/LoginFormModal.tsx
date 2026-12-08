@@ -196,7 +196,7 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({ onClose, onTrigg
               <input
                 type="email"
                 required
-                placeholder="analyst@cyberorbit.sec"
+                placeholder="you@organization.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 bg-[#f0f5f3] rounded-xl text-xs font-semibold text-[#253835] outline-none border border-[#d4deda] focus:border-[#334d4a]"

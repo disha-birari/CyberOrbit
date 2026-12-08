@@ -440,7 +440,7 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
                 <input
                   type="text"
                   required
-                  placeholder="e.g. 203.0.113.42 or evil-c2.example.com"
+                  placeholder="Enter IP address, domain, or file hash"
                   value={iocValue}
                   onChange={(e) => setIocValue(e.target.value)}
                   className="w-full border border-[#d4deda] p-2 rounded-xl text-xs font-mono-code"

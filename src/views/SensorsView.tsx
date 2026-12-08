@@ -101,7 +101,7 @@ export const SensorsView: React.FC<SensorsViewProps> = ({ onTriggerToast }) => {
     }
   };
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const tokenPlaceholder = generatedToken || '<CYBERORBIT_COLLECTOR_TOKEN>';
 
   const commandByPlatform: Record<SensorPlatform, { title: string; cli: string; docker: string }> = {
