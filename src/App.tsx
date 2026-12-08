@@ -130,6 +130,8 @@ function CyberOrbitApp() {
       threats: 'Threat Intel',
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
+      sensors: 'Sensors & Heartbeat',
+      mlops: 'ML Model Ops',
       replay: 'Attack Replay',
       audit: 'Audit Trail',
       reports: 'Reports',
