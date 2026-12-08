@@ -348,6 +348,146 @@ class GeminiSOCCopilot:
         except json.JSONDecodeError as err:
             raise GeminiValidationError(f"Failed to parse Gemini output as JSON: {err}. Raw text: {text[:200]}")
 
+    def run_adversarial_debate(
+        self,
+        alert: Dict[str, Any],
+        threat_intel_matches: Optional[List[Dict[str, Any]]] = None,
+        similar_cases: Optional[List[Dict[str, Any]]] = None,
+        fp_rate: float = 0.0,
+    ) -> Dict[str, Any]:
+        """
+        3-stage Prosecutor / Defender / Arbiter adversarial triage debate.
+        Uses Gemini when configured, or deterministic heuristic debate otherwise.
+        """
+        ti_list = threat_intel_matches or []
+        rag_list = similar_cases or []
+        ip = str(alert.get("ip") or alert.get("source_ip") or "0.0.0.0")
+        severity = str(alert.get("severity") or "MEDIUM").upper()
+        event_name = str(alert.get("event") or alert.get("attackVector") or "Security Anomaly")
+        raw_conf = float(alert.get("confidence") or 70)
+        if raw_conf <= 1.0:
+            raw_conf *= 100.0
+
+        is_private_ip = ip.startswith(("10.", "192.168.", "127.", "172.16.", "172.17.", "172.18.", "172.19."))
+        sev_score = {"CRITICAL": 92, "HIGH": 78, "MEDIUM": 58, "LOW": 35}.get(severity, 55)
+
+        def deterministic_debate() -> Dict[str, Any]:
+            p_conf = int(min(99, max(20, (sev_score * 0.55) + (raw_conf * 0.35) + (12 if ti_list else 0) + (6 if rag_list else 0))))
+            mitre_ttps = []
+            lower_ev = f"{event_name} {alert.get('payloadSnippet', '')}".lower()
+            if "scan" in lower_ev:
+                mitre_ttps.append("T1046")
+            if "brute" in lower_ev or "credential" in lower_ev or "login" in lower_ev:
+                mitre_ttps.append("T1110")
+            if "sql" in lower_ev or "xss" in lower_ev or "rce" in lower_ev:
+                mitre_ttps.append("T1190")
+            if "exfil" in lower_ev or "outbound" in lower_ev:
+                mitre_ttps.append("T1041")
+            if not mitre_ttps:
+                mitre_ttps.append("T1071")
+
+            prosecutor = {
+                "malicious_case": f"{severity} event '{event_name}' from {ip} with {int(raw_conf)}% detector confidence"
+                + (f" and {len(ti_list)} Threat Intel match(es)." if ti_list else "."),
+                "mitre_ttps": mitre_ttps,
+                "prosecutor_confidence": p_conf,
+            }
+
+            fp_signals: List[str] = []
+            d_conf = 18
+            if is_private_ip:
+                fp_signals.append(f"Source IP {ip} is in RFC1918/internal address space")
+                d_conf += 28
+            if fp_rate >= 0.25:
+                fp_signals.append(f"Historical false-positive rate is {int(fp_rate * 100)}% for this source/rule")
+                d_conf += 25
+            if not ti_list:
+                fp_signals.append("No active external Threat Intel IOC match found")
+                d_conf += 12
+            if raw_conf < 75:
+                fp_signals.append(f"Detector confidence ({int(raw_conf)}%) is below high-certainty threshold")
+                d_conf += 12
+            d_conf = int(min(95, d_conf))
+
+            defender = {
+                "benign_case": "Could represent authorized administrative scanning, automated health checks, or noisy baseline traffic."
+                if fp_signals
+                else "Limited benign indicators found; payload and telemetry align with anomalous behavior.",
+                "false_positive_signals": fp_signals or ["No significant benign baseline signals detected"],
+                "defender_confidence": d_conf,
+            }
+
+            diff = abs(p_conf - d_conf)
+            uncertainty_score = round(diff / 100.0, 2)
+            disagreement = diff <= 25 or (p_conf >= 55 and d_conf >= 55)
+
+            if disagreement or (p_conf >= 55 and d_conf >= 45):
+                verdict = "NEEDS_HUMAN_REVIEW"
+            elif p_conf - d_conf > 25 and p_conf >= 65:
+                verdict = "ESCALATE"
+            else:
+                verdict = "LIKELY_BENIGN"
+
+            calibrated = round(max(0.05, min(0.99, (p_conf / (p_conf + d_conf)) if (p_conf + d_conf) > 0 else 0.5)), 2)
+            arbiter = {
+                "final_verdict": verdict,
+                "calibrated_confidence": calibrated,
+                "uncertainty_score": uncertainty_score,
+                "disagreement": disagreement,
+                "auditable_rationale": (
+                    f"Prosecutor scored {p_conf}% vs Defender {d_conf}% (|Δ|/100 = {uncertainty_score}). "
+                    + ("Substantial competing evidence requires human analyst verification." if disagreement else f"Verdict {verdict} based on net evidentiary margin.")
+                ),
+            }
+            return {"prosecutor": prosecutor, "defender": defender, "arbiter": arbiter}
+
+        if not self.is_configured():
+            return deterministic_debate()
+
+        try:
+            ctx = json.dumps({"alert": alert, "threat_intel_matches": ti_list, "similar_cases": rag_list, "historical_fp_rate": fp_rate}, default=str)
+            p_raw = self._parse_json_response(self._call_gemini_api(
+                f"You are Agent 1 (Threat Hunter / Prosecutor). Build the strongest malicious case for this alert.\n{ctx}\n"
+                'Return strict JSON: {"malicious_case":"...","mitre_ttps":["T1046"],"prosecutor_confidence":0-100}'
+            ))
+            d_raw = self._parse_json_response(self._call_gemini_api(
+                f"You are Agent 2 (Baseline Skeptic / Defender). Evaluate benign explanations and false-positive signals.\n{ctx}\n"
+                'Return strict JSON: {"benign_case":"...","false_positive_signals":["..."],"defender_confidence":0-100}'
+            ))
+            p_conf = int(max(0, min(100, float(p_raw.get("prosecutor_confidence", 70)))))
+            d_conf = int(max(0, min(100, float(d_raw.get("defender_confidence", 30)))))
+            j_raw = self._parse_json_response(self._call_gemini_api(
+                f"You are Agent 3 (Arbiter / Judge). Weigh Prosecutor vs Defender:\nProsecutor: {json.dumps(p_raw)}\nDefender: {json.dumps(d_raw)}\n"
+                'Return strict JSON: {"final_verdict":"ESCALATE|NEEDS_HUMAN_REVIEW|LIKELY_BENIGN","calibrated_confidence":0.0-1.0,"auditable_rationale":"..."}'
+            ))
+            diff = abs(p_conf - d_conf)
+            uncertainty_score = round(diff / 100.0, 2)
+            disagreement = diff <= 25 or (p_conf >= 55 and d_conf >= 55)
+            verdict = str(j_raw.get("final_verdict") or "NEEDS_HUMAN_REVIEW").upper()
+            if verdict not in {"ESCALATE", "NEEDS_HUMAN_REVIEW", "LIKELY_BENIGN"}:
+                verdict = "NEEDS_HUMAN_REVIEW"
+            return {
+                "prosecutor": {
+                    "malicious_case": str(p_raw.get("malicious_case", "")),
+                    "mitre_ttps": list(p_raw.get("mitre_ttps") or []),
+                    "prosecutor_confidence": p_conf,
+                },
+                "defender": {
+                    "benign_case": str(d_raw.get("benign_case", "")),
+                    "false_positive_signals": list(d_raw.get("false_positive_signals") or []),
+                    "defender_confidence": d_conf,
+                },
+                "arbiter": {
+                    "final_verdict": verdict,
+                    "calibrated_confidence": float(j_raw.get("calibrated_confidence", 0.7)),
+                    "uncertainty_score": uncertainty_score,
+                    "disagreement": disagreement,
+                    "auditable_rationale": str(j_raw.get("auditable_rationale", "")),
+                },
+            }
+        except Exception:
+            return deterministic_debate()
+
 
 # Backward compatibility alias
 OrbitAICopilot = GeminiSOCCopilot

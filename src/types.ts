@@ -116,6 +116,28 @@ export interface AnomalyEvent {
   reviewedAt?: string | null;
   updatedBy?: string | null;
   version?: number;
+  triage_debate?: TriageDebateResult | null;
+  shap_attributions?: Record<string, number> | null;
+}
+
+export interface TriageDebateResult {
+  prosecutor: {
+    malicious_case: string;
+    mitre_ttps: string[];
+    prosecutor_confidence: number;
+  };
+  defender: {
+    benign_case: string;
+    false_positive_signals: string[];
+    defender_confidence: number;
+  };
+  arbiter: {
+    final_verdict: 'ESCALATE' | 'NEEDS_HUMAN_REVIEW' | 'LIKELY_BENIGN' | string;
+    calibrated_confidence: number;
+    uncertainty_score: number;
+    disagreement: boolean;
+    auditable_rationale: string;
+  };
 }
 
 export interface TrafficPoint {

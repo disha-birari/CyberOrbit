@@ -143,6 +143,28 @@ class TestGeminiSOCCopilot(unittest.TestCase):
         self.assertTrue(result["is_advisory_only"])
         self.assertTrue(result["execution_prohibited"])
 
+    def test_adversarial_debate_fallback_structure(self):
+        copilot = GeminiSOCCopilot(api_key="")
+        debate = copilot.run_adversarial_debate(
+            {
+                "severity": "HIGH",
+                "event": "Port Scan from internal host",
+                "ip": "10.0.1.50",
+                "asset": "auth-gateway-01",
+                "confidence": 82,
+            },
+            threat_intel_matches=[],
+            similar_cases=[],
+            fp_rate=0.35,
+        )
+        self.assertIn("prosecutor", debate)
+        self.assertIn("defender", debate)
+        self.assertIn("arbiter", debate)
+        self.assertTrue(debate["arbiter"]["disagreement"])
+        self.assertEqual(debate["arbiter"]["final_verdict"], "NEEDS_HUMAN_REVIEW")
+        self.assertIn("mitre_ttps", debate["prosecutor"])
+        self.assertIn("false_positive_signals", debate["defender"])
+
 
 if __name__ == "__main__":
     unittest.main()

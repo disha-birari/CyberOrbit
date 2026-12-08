@@ -3,6 +3,7 @@ import {
   AlertStatusType,
   AnomalyEvent,
   SeverityLevel,
+  TriageDebateResult,
 } from '../types';
 import { supabase } from '../lib/supabase';
 import { authorizedFetch } from '../lib/apiClient';
@@ -58,6 +59,7 @@ export interface AISecurityAnalysis {
   recommended_investigation_steps: string[];
   recommended_containment_options: string[];
   confidence: number;
+  triage_debate?: TriageDebateResult | null;
   similar_cases?: Array<{
     id: string;
     source_type: string;
@@ -821,6 +823,99 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
 
             {analysis && !isGenerating && (
               <div className="space-y-3 text-xs">
+                {(analysis.triage_debate || alert.triage_debate) && (() => {
+                  const debate = (analysis.triage_debate || alert.triage_debate)!;
+                  const uncertaintyPct = Math.round((debate.arbiter?.uncertainty_score ?? 0) * 100);
+                  return (
+                    <div className="space-y-3 pt-1">
+                      {debate.arbiter?.disagreement && (
+                        <div className="bg-[#fdf3e1] border border-[#d49b28] text-[#8a5d0a] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-[#d49b28] shrink-0" />
+                          <span>Agents disagree — human analyst verification required</span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {/* Column 1: Threat Hunter (Prosecutor) */}
+                        <div className="bg-[#fde8e8]/70 border border-[#f8b4b4] rounded-xl p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-extrabold uppercase text-[#a61b1b]">
+                              Prosecutor (Threat Hunter)
+                            </span>
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white text-[#d94b4b]">
+                              {debate.prosecutor?.prosecutor_confidence ?? 0}%
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#253835] m-0 leading-relaxed">
+                            {debate.prosecutor?.malicious_case}
+                          </p>
+                          {debate.prosecutor?.mitre_ttps?.length > 0 && (
+                            <div className="flex flex-wrap gap-1 pt-1">
+                              {debate.prosecutor.mitre_ttps.map((ttp, idx) => (
+                                <span
+                                  key={idx}
+                                  className="text-[9px] font-mono-code font-bold px-1.5 py-0.5 rounded bg-white border border-[#f8b4b4] text-[#a61b1b]"
+                                >
+                                  {ttp}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Column 2: Baseline Skeptic (Defender) */}
+                        <div className="bg-[#e8f5e9]/70 border border-[#a5d6a7] rounded-xl p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-extrabold uppercase text-[#1b5e20]">
+                              Defender (Baseline Skeptic)
+                            </span>
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white text-[#2d9d78]">
+                              {debate.defender?.defender_confidence ?? 0}%
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#253835] m-0 leading-relaxed">
+                            {debate.defender?.benign_case}
+                          </p>
+                          {debate.defender?.false_positive_signals?.length > 0 && (
+                            <ul className="pl-3.5 m-0 space-y-0.5 text-[10px] text-[#253835]">
+                              {debate.defender.false_positive_signals.map((sig, idx) => (
+                                <li key={idx}>{sig}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        {/* Column 3: Arbiter (Judge) + Uncertainty Meter */}
+                        <div className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-extrabold uppercase text-[#334d4a]">
+                              Arbiter Verdict
+                            </span>
+                            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#334d4a] text-white">
+                              {debate.arbiter?.final_verdict}
+                            </span>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-bold text-[#6c8582] mb-1">
+                              <span>Uncertainty Meter</span>
+                              <span>{uncertaintyPct}% (Calibrated {Math.round((debate.arbiter?.calibrated_confidence ?? 0) * 100)}%)</span>
+                            </div>
+                            <div className="w-full h-2 bg-[#dce3e0] rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#d49b28] transition-all"
+                                style={{ width: `${Math.min(100, Math.max(8, uncertaintyPct))}%` }}
+                              />
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[#334d4a] m-0 leading-relaxed">
+                            {debate.arbiter?.auditable_rationale}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div className="bg-[#f0f5f3] p-3.5 rounded-xl border border-[#d4deda]">
                   <p className="font-semibold text-[#253835] m-0">{analysis.summary}</p>
                 </div>

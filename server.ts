@@ -417,7 +417,7 @@ Provide a structured analysis including:
     }
   });
 
-  // Structured Alert AI Security Analysis Endpoint (with pgvector RAG enrichment)
+  // Structured Alert AI Security Analysis Endpoint (3-Stage Adversarial Debate + pgvector RAG)
   app.post('/api/analyze-alert', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
       const { alert } = req.body;
@@ -432,59 +432,223 @@ Provide a structured analysis including:
         ownerId: req.actor?.userId ?? null,
       });
 
+      // Gather Threat Intel & historical FP context for Prosecutor & Defender
+      const alertIp = String(alert.ip || '').trim();
+      let threatIntelMatches: any[] = [];
+      let historicalFpRate = 0;
+      if (supabaseServer && alertIp) {
+        const [{ data: tiRows }, { data: histAlerts }] = await Promise.all([
+          supabaseServer
+            .from('threat_indicators')
+            .select('origin, risk_score, risk_label, attack_type')
+            .eq('origin', alertIp)
+            .limit(5),
+          supabaseServer
+            .from('alerts')
+            .select('status')
+            .eq('ip', alertIp)
+            .limit(25),
+        ]);
+        if (Array.isArray(tiRows)) threatIntelMatches = tiRows;
+        if (Array.isArray(histAlerts) && histAlerts.length > 0) {
+          const dismissed = histAlerts.filter((h: any) => h.status === 'DISMISSED').length;
+          historicalFpRate = Number((dismissed / histAlerts.length).toFixed(2));
+        }
+      }
+
+      const buildDeterministicDebate = () => {
+        const sev = String(alert.severity || 'MEDIUM').toUpperCase();
+        const rawConf = Number(alert.confidence || 75);
+        const confPct = rawConf <= 1 ? rawConf * 100 : rawConf;
+        const sevScore: Record<string, number> = { CRITICAL: 92, HIGH: 78, MEDIUM: 58, LOW: 35 };
+        const pConf = Math.min(
+          99,
+          Math.max(
+            20,
+            Math.round(
+              (sevScore[sev] || 55) * 0.55 +
+                confPct * 0.35 +
+                (threatIntelMatches.length > 0 ? 12 : 0) +
+                (similarCases.length > 0 ? 6 : 0)
+            )
+          )
+        );
+        const isPrivate =
+          /^(10\.|192\.168\.|127\.|172\.(1[6-9]|2\d|3[01])\.)/.test(alertIp);
+        const fpSignals: string[] = [];
+        let dConf = 18;
+        if (isPrivate) {
+          fpSignals.push(`Source IP ${alertIp} is internal/RFC1918 space`);
+          dConf += 28;
+        }
+        if (historicalFpRate >= 0.25) {
+          fpSignals.push(`Historical false-positive rate is ${Math.round(historicalFpRate * 100)}%`);
+          dConf += 25;
+        }
+        if (threatIntelMatches.length === 0) {
+          fpSignals.push('No matching external Threat Intel IOC');
+          dConf += 12;
+        }
+        if (confPct < 75) {
+          fpSignals.push(`Detector confidence (${Math.round(confPct)}%) is below high-certainty threshold`);
+          dConf += 12;
+        }
+        dConf = Math.min(95, dConf);
+
+        const diff = Math.abs(pConf - dConf);
+        const uncertaintyScore = Number((diff / 100).toFixed(2));
+        const disagreement = diff <= 25 || (pConf >= 55 && dConf >= 55);
+        const finalVerdict = disagreement
+          ? 'NEEDS_HUMAN_REVIEW'
+          : pConf - dConf > 25 && pConf >= 65
+          ? 'ESCALATE'
+          : 'LIKELY_BENIGN';
+        const calibrated = Number((pConf / Math.max(1, pConf + dConf)).toFixed(2));
+
+        return {
+          prosecutor: {
+            malicious_case: `${sev} severity event "${alert.event || 'Anomaly'}" from ${alertIp || 'unknown IP'} targeting ${alert.asset || 'asset'} (${Math.round(confPct)}% detector confidence${threatIntelMatches.length ? `, ${threatIntelMatches.length} IOC match(es)` : ''}).`,
+            mitre_ttps: [alert.ruleId || 'T1071'],
+            prosecutor_confidence: pConf,
+          },
+          defender: {
+            benign_case: fpSignals.length
+              ? 'Potential benign administrative activity, internal health check, or baseline noise.'
+              : 'Minimal benign baseline signals observed.',
+            false_positive_signals: fpSignals.length ? fpSignals : ['No benign baseline signals detected'],
+            defender_confidence: dConf,
+          },
+          arbiter: {
+            final_verdict: finalVerdict,
+            calibrated_confidence: calibrated,
+            uncertainty_score: uncertaintyScore,
+            disagreement,
+            auditable_rationale: `Prosecutor ${pConf}% vs Defender ${dConf}% (|Δ|/100 = ${uncertaintyScore}). ${disagreement ? 'Agents disagree — human analyst verification required.' : `Verdict ${finalVerdict} reached by evidentiary margin.`}`,
+          },
+        };
+      };
+
+      let triageDebate: any = null;
+      let summaryPayload: any = null;
+
       if (!ai) {
-        // Structured fallback when Gemini API key is missing
-        return res.json({
-          summary: `High severity security event (${alert.event || 'Anomaly'}) detected from source ${alert.ip || 'Unknown IP'} targeting ${alert.asset || 'Internal Asset'}.`,
+        triageDebate = buildDeterministicDebate();
+        summaryPayload = {
+          summary: `${triageDebate.arbiter.final_verdict}: ${alert.event || 'Anomaly'} from ${alertIp || 'Unknown IP'} targeting ${alert.asset || 'Internal Asset'}.`,
           possible_attack_type: alert.attackVector || alert.event || 'Network Telemetry Anomaly',
-          evidence_explanation: `Detected suspicious payload "${alert.payloadSnippet || 'Abnormal traffic spike'}" with ${alert.confidence || 90}% detection confidence score.`,
+          evidence_explanation: triageDebate.arbiter.auditable_rationale,
           recommended_investigation_steps: [
             `Verify active network socket connections on ${alert.asset || 'target asset'}.`,
             `Inspect authentication and application logs around timestamp ${alert.timestamp || 'event time'}.`,
-            `Cross-reference source IP ${alert.ip || 'origin'} against threat intelligence feeds.`,
-            `Audit ingress firewall and WAF ACL rules.`
+            `Cross-reference source IP ${alertIp || 'origin'} against threat intelligence feeds.`,
+            `Audit ingress firewall and WAF ACL rules.`,
           ],
           recommended_containment_options: [
-            `Apply rate-limiting or ACL drop rule to source IP ${alert.ip || 'origin'}.`,
+            `Apply rate-limiting or ACL drop rule to source IP ${alertIp || 'origin'}.`,
             `Quarantine target asset ${alert.asset || 'host'} if lateral movement is observed.`,
-            `Deploy WAF signature update to block payload pattern.`
+            `Deploy WAF signature update to block payload pattern.`,
           ],
-          confidence: 0.88,
+          confidence: triageDebate.arbiter.calibrated_confidence,
           is_advisory_only: true,
-          similar_cases: similarCases,
+        };
+      } else {
+        const ctxBlock = JSON.stringify(
+          {
+            alert,
+            threat_intel_matches: threatIntelMatches,
+            similar_cases: similarCases,
+            historical_fp_rate: historicalFpRate,
+          },
+          null,
+          2
+        );
+        const [pResp, dResp] = await Promise.all([
+          ai.models.generateContent({
+            model: geminiModel,
+            contents: `You are Agent 1 — Threat Hunter (Prosecutor). Build the malicious case for this alert:\n${ctxBlock}\nReturn strict JSON: {"malicious_case":"...","mitre_ttps":["T1046"],"prosecutor_confidence":0-100}`,
+            config: { responseMimeType: 'application/json', temperature: 0.2 },
+          }),
+          ai.models.generateContent({
+            model: geminiModel,
+            contents: `You are Agent 2 — Baseline Skeptic (Defender). Evaluate benign explanations (internal IP, low repetition, historical FP rate):\n${ctxBlock}\nReturn strict JSON: {"benign_case":"...","false_positive_signals":["..."],"defender_confidence":0-100}`,
+            config: { responseMimeType: 'application/json', temperature: 0.2 },
+          }),
+        ]);
+        const pParsed = parseGeminiJson(pResp.text || '{}');
+        const dParsed = parseGeminiJson(dResp.text || '{}');
+        const pConf = Math.max(0, Math.min(100, Math.round(Number(pParsed.prosecutor_confidence ?? 70))));
+        const dConf = Math.max(0, Math.min(100, Math.round(Number(dParsed.defender_confidence ?? 30))));
+
+        const jResp = await ai.models.generateContent({
+          model: geminiModel,
+          contents: `You are Agent 3 — Arbiter (Judge). Weigh Prosecutor vs Defender and produce the final SOC triage brief:\nProsecutor: ${JSON.stringify(pParsed)}\nDefender: ${JSON.stringify(dParsed)}\nAlert: ${JSON.stringify(alert)}\nReturn strict JSON: {"final_verdict":"ESCALATE|NEEDS_HUMAN_REVIEW|LIKELY_BENIGN","calibrated_confidence":0.0-1.0,"auditable_rationale":"...","summary":"...","possible_attack_type":"...","evidence_explanation":"...","recommended_investigation_steps":["..."],"recommended_containment_options":["..."]}`,
+          config: { responseMimeType: 'application/json', temperature: 0.2 },
         });
+        const jParsed = parseGeminiJson(jResp.text || '{}');
+        const diff = Math.abs(pConf - dConf);
+        const uncertaintyScore = Number((diff / 100).toFixed(2));
+        const disagreement = diff <= 25 || (pConf >= 55 && dConf >= 55);
+        const verdict = ['ESCALATE', 'NEEDS_HUMAN_REVIEW', 'LIKELY_BENIGN'].includes(
+          String(jParsed.final_verdict || '').toUpperCase()
+        )
+          ? String(jParsed.final_verdict).toUpperCase()
+          : 'NEEDS_HUMAN_REVIEW';
+
+        triageDebate = {
+          prosecutor: {
+            malicious_case: String(pParsed.malicious_case || ''),
+            mitre_ttps: Array.isArray(pParsed.mitre_ttps) ? pParsed.mitre_ttps : [],
+            prosecutor_confidence: pConf,
+          },
+          defender: {
+            benign_case: String(dParsed.benign_case || ''),
+            false_positive_signals: Array.isArray(dParsed.false_positive_signals)
+              ? dParsed.false_positive_signals
+              : [],
+            defender_confidence: dConf,
+          },
+          arbiter: {
+            final_verdict: verdict,
+            calibrated_confidence: Number(jParsed.calibrated_confidence ?? 0.75),
+            uncertainty_score: uncertaintyScore,
+            disagreement,
+            auditable_rationale: String(jParsed.auditable_rationale || ''),
+          },
+        };
+        summaryPayload = {
+          summary: jParsed.summary || triageDebate.arbiter.auditable_rationale,
+          possible_attack_type: jParsed.possible_attack_type || alert.attackVector || alert.event || 'Security Anomaly',
+          evidence_explanation: jParsed.evidence_explanation || triageDebate.prosecutor.malicious_case,
+          recommended_investigation_steps: Array.isArray(jParsed.recommended_investigation_steps)
+            ? jParsed.recommended_investigation_steps
+            : [],
+          recommended_containment_options: Array.isArray(jParsed.recommended_containment_options)
+            ? jParsed.recommended_containment_options
+            : [],
+          confidence: triageDebate.arbiter.calibrated_confidence,
+          is_advisory_only: true,
+        };
       }
 
-      const ragContextBlock =
-        similarCases.length > 0
-          ? `\nSimilar Historical Cases from pgvector RAG:\n${JSON.stringify(similarCases, null, 2)}`
-          : '';
+      // Persist triage_debate to public.alerts (best-effort if alert.id exists)
+      if (supabaseServer && alert.id) {
+        try {
+          let upd = supabaseServer
+            .from('alerts')
+            .update({ triage_debate: triageDebate })
+            .eq('id', alert.id);
+          if (req.actor?.userId) upd = upd.eq('owner_id', req.actor.userId);
+          await upd;
+        } catch {
+          // Non-fatal if migration 011 not yet applied
+        }
+      }
 
-      const prompt = `You are Gemini SOC Copilot. Perform a structured AI Security Analysis for this alert:
-${JSON.stringify(alert, null, 2)}${ragContextBlock}
-
-Respond strictly with a JSON object matching this schema:
-{
-  "summary": "<Concise 1-2 sentence executive overview>",
-  "possible_attack_type": "<Specific security attack classification>",
-  "evidence_explanation": "<Detailed evidence breakdown of payload and telemetry>",
-  "recommended_investigation_steps": ["<Step 1>", "<Step 2>", ...],
-  "recommended_containment_options": ["<Option 1>", "<Option 2>", ...],
-  "confidence": <Float between 0.0 and 1.0>
-}`;
-
-      const response = await ai.models.generateContent({
-        model: geminiModel,
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
+      return res.json({
+        ...summaryPayload,
+        triage_debate: triageDebate,
+        similar_cases: similarCases,
       });
-
-      const text = response.text || '{}';
-      const parsed = parseGeminiJson(text);
-      res.json({ ...parsed, similar_cases: similarCases });
     } catch (err: any) {
       console.error('Error in /api/analyze-alert:', err);
       res.status(500).json({ error: err.message || 'Failed to generate AI Security Analysis.' });
