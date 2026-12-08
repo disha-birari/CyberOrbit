@@ -10,7 +10,7 @@ interface TopHeaderProps {
   activeTab: NavigationTab;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onRunSimulation: () => void;
+  onRunSimulation: (mode?: 'single' | 'kill_chain') => void;
   isSimulating: boolean;
   connectionState?: RealtimeConnectionState;
   isStale?: boolean;
@@ -128,7 +128,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           />
           <button
             id="simBtn"
-            onClick={onRunSimulation}
+            onClick={() => onRunSimulation('single')}
             disabled={isSimulating}
             className="bg-[#d49b28] hover:bg-[#b8821a] text-white border-none rounded-full px-3.5 py-1.5 font-bold text-xs cursor-pointer transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50"
           >
@@ -138,6 +138,15 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <Play className="w-3.5 h-3.5 fill-current" />
             )}
             <span>{isSimulating ? 'Simulating...' : 'Run Simulation'}</span>
+          </button>
+          <button
+            id="simKillChainBtn"
+            onClick={() => onRunSimulation('kill_chain')}
+            disabled={isSimulating}
+            title="Run 4-Stage Correlated Kill-Chain (Port Scan → Credential Stuffing → SQLi → Exfiltration)"
+            className="bg-[#334d4a] hover:bg-[#253835] text-white border-none rounded-full px-3 py-1.5 font-bold text-[11px] cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+          >
+            Kill-Chain 4x
           </button>
         </div>
 

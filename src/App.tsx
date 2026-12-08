@@ -319,19 +319,84 @@ function CyberOrbitApp() {
     }
     : null;
 
-  // Run Simulation Handler
-  const handleRunSimulation = async () => {
+  // Run Simulation Handler (single attack or 4-stage correlated kill-chain)
+  const handleRunSimulation = async (mode: 'single' | 'kill_chain' = 'single') => {
     if (!permissions.canTriageAlerts) {
       triggerToast('Permission Denied: Read-Only VIEWER role cannot run attack simulations.');
       return;
     }
 
     setIsSimulating(true);
-    triggerToast('Synthetic simulation initiated');
+    triggerToast(
+      mode === 'kill_chain'
+        ? '4-Stage Kill-Chain campaign initiated (spaced over ~4.5s)'
+        : 'Synthetic simulation initiated'
+    );
+
+    const persistSimulatedStage = async (stagePayload: any, stageMeta?: { stage: number; tactic: string; mitre_id: string }) => {
+      const nowIso = new Date().toISOString();
+      const alertUuid =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : '00000000-0000-4000-8000-' + Date.now().toString(16).padStart(12, '0');
+
+      const anom = stagePayload.anomaly;
+      if (supabase && user) {
+        const { error: insertErr } = await supabase.from('alerts').insert([
+          {
+            id: alertUuid,
+            owner_id: user.id,
+            severity: anom.severity || 'CRITICAL',
+            event: anom.event || 'Synthetic Attack Surge',
+            ip: anom.ip || '198.51.100.99',
+            asset: anom.asset || 'edge-api-02',
+            timestamp: nowIso,
+            detected_at: nowIso,
+            status: 'UNREVIEWED',
+            confidence: anom.confidence || 95,
+            payload_snippet: anom.payloadSnippet || 'GET /api/v2/products?query=DDoS HTTP/2',
+            geo_origin: stagePayload.vector?.origin || 'UNKNOWN',
+            attack_vector: stagePayload.scenarioName || 'Layer 7 Flood',
+            rule_id: stageMeta ? `MITRE-${stageMeta.mitre_id}` : undefined,
+            rule_name: stageMeta ? `${stageMeta.tactic} (${stageMeta.mitre_id})` : undefined,
+            source: 'simulation',
+          },
+        ]);
+        if (insertErr) throw insertErr;
+      } else {
+        const newAnom: AnomalyEvent = {
+          id: alertUuid,
+          severity: anom.severity || 'CRITICAL',
+          event: anom.event || 'Synthetic Attack Surge',
+          ip: anom.ip || '198.51.100.99',
+          asset: anom.asset || 'edge-api-02',
+          timestamp: nowIso,
+          status: 'UNREVIEWED',
+          confidence: anom.confidence || 95,
+          payloadSnippet: anom.payloadSnippet || 'GET /api/v2/products?query=DDoS HTTP/2',
+          geoOrigin: stagePayload.vector?.origin || 'UNKNOWN',
+          attackVector: stagePayload.scenarioName || 'Layer 7 Flood',
+        };
+        setAnomalies((prev) => [newAnom, ...prev]);
+      }
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          sender: 'bot',
+          text: stageMeta
+            ? `[KILL-CHAIN STAGE ${stageMeta.stage}/4 · ${stageMeta.mitre_id}] ${anom.event} (${anom.ip} -> ${anom.asset}). Mitigation: ${anom.mitigationRule}`
+            : `[SIMULATION] Detected ${anom.event} from ${anom.ip}. Recommended mitigation: ${anom.mitigationRule}`,
+          timestamp: nowIso.slice(11, 16),
+        },
+      ]);
+    };
 
     try {
       const res = await authorizedFetch('/api/simulate-attack', {
         method: 'POST',
+        body: JSON.stringify({ mode }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -339,69 +404,46 @@ function CyberOrbitApp() {
       }
       const data = await res.json();
 
-      if (data.anomaly) {
-        const nowIso = new Date().toISOString();
-        const alertUuid =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : '00000000-0000-4000-8000-' + Date.now().toString(16).padStart(12, '0');
-
-        if (supabase && user) {
-          const { data: insertedRows, error: insertErr } = await supabase
-            .from('alerts')
-            .insert([
-              {
-                id: alertUuid,
-                owner_id: user.id,
-                severity: data.anomaly.severity || 'CRITICAL',
-                event: data.anomaly.event || 'Synthetic Attack Surge',
-                ip: data.anomaly.ip || '198.51.100.99',
-                asset: data.anomaly.asset || 'edge-api-02',
-                timestamp: nowIso,
-                detected_at: nowIso,
-                status: 'UNREVIEWED',
-                confidence: data.anomaly.confidence || 95,
-                payload_snippet:
-                  data.anomaly.payloadSnippet || 'GET /api/v2/products?query=DDoS HTTP/2',
-                geo_origin: data.vector?.origin || 'UNKNOWN',
-                attack_vector: data.scenarioName || 'Layer 7 Flood',
-                source: 'simulation',
-              },
-            ])
-            .select();
-
-          if (insertErr) {
-            throw insertErr;
+      if (data.mode === 'kill_chain' && Array.isArray(data.stages)) {
+        for (let i = 0; i < data.stages.length; i += 1) {
+          const st = data.stages[i];
+          if (i > 0) {
+            await new Promise((r) => setTimeout(r, 1500));
           }
-          if (insertedRows && insertedRows.length > 0) {
-            triggerToast('Simulated alert persisted to database');
-          }
-        } else {
-          const newAnom: AnomalyEvent = {
-            id: alertUuid,
-            severity: data.anomaly.severity || 'CRITICAL',
-            event: data.anomaly.event || 'Synthetic Attack Surge',
-            ip: data.anomaly.ip || '198.51.100.99',
-            asset: data.anomaly.asset || 'edge-api-02',
-            timestamp: nowIso,
-            status: 'UNREVIEWED',
-            confidence: data.anomaly.confidence || 95,
-            payloadSnippet: data.anomaly.payloadSnippet || 'GET /api/v2/products?query=DDoS HTTP/2',
-            geoOrigin: data.vector?.origin || 'UNKNOWN',
-            attackVector: data.scenarioName || 'Layer 7 Flood',
-          };
-          setAnomalies((prev) => [newAnom, ...prev]);
+          await persistSimulatedStage(st, {
+            stage: st.stage,
+            tactic: st.tactic,
+            mitre_id: st.mitre_id,
+          });
+          triggerToast(`Kill-Chain Stage ${st.stage}/4: ${st.scenarioName}`);
         }
-
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `msg-${Date.now()}`,
-            sender: 'bot',
-            text: `[SIMULATION] Detected ${data.anomaly.event} from ${data.anomaly.ip}. Recommended mitigation: ${data.anomaly.mitigationRule}`,
-            timestamp: nowIso.slice(11, 16),
-          },
-        ]);
+        if (supabase && user) {
+          const nowIso = new Date().toISOString();
+          await supabase.from('incidents').insert([
+            {
+              id: `inc-${Date.now()}`,
+              owner_id: user.id,
+              title: `Correlated 4-Stage Kill-Chain from ${data.attacker_ip}`,
+              severity: 'CRITICAL',
+              status: 'OPEN',
+              source_ip: data.attacker_ip,
+              target_asset: 'db-cluster-primary',
+              attack_vector: 'Port Scan -> Credential Stuffing -> SQLi -> Exfiltration',
+              confidence: 98,
+              risk_score: 96,
+              alert_count: 4,
+              rule_ids: ['MITRE-T1046', 'MITRE-T1110', 'MITRE-T1190', 'MITRE-T1041'],
+              summary: 'Multi-stage correlated campaign progressing from external reconnaissance to database exfiltration.',
+              first_seen_at: nowIso,
+              last_seen_at: nowIso,
+            },
+          ]);
+        }
+      } else if (data.anomaly) {
+        await persistSimulatedStage(data);
+        if (supabase && user) {
+          triggerToast('Simulated alert persisted to database');
+        }
       }
     } catch (err: any) {
       triggerToast(err?.message || 'Simulation failed');

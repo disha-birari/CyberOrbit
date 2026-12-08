@@ -213,9 +213,94 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
     }
   });
 
-  // Synthetic Attack Generator Endpoint
+  // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
   app.post('/api/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
     try {
+      const mode = req.body?.mode === 'kill_chain' ? 'kill_chain' : 'single';
+      if (mode === 'kill_chain') {
+        const campaignId = `camp-${Date.now()}`;
+        const attackerIp = `185.220.101.${Math.floor(Math.random() * 200 + 20)}`;
+        const stages = [
+          {
+            stage: 1,
+            tactic: 'Reconnaissance',
+            mitre_id: 'T1046',
+            delayMs: 0,
+            scenarioName: 'Stage 1: External Port Scan',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 52 },
+            anomaly: {
+              severity: 'MEDIUM' as const,
+              event: 'SYN Port Scan Across Edge Ports (22, 80, 443, 5432)',
+              ip: attackerIp,
+              asset: 'edge-api-01',
+              payloadSnippet: `Nmap SYN Stealth Scan -> ${attackerIp} probing 10.0.1.10:22,80,443,5432`,
+              confidence: 86,
+              mitigationRule: 'Rate-limit SYN packets from scanner ASN',
+            },
+          },
+          {
+            stage: 2,
+            tactic: 'Credential Access',
+            mitre_id: 'T1110',
+            delayMs: 1500,
+            scenarioName: 'Stage 2: Credential Stuffing',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 74 },
+            anomaly: {
+              severity: 'HIGH' as const,
+              event: 'Automated Credential Stuffing Brute Force',
+              ip: attackerIp,
+              asset: 'auth-gateway-01',
+              payloadSnippet: 'POST /v1/auth/login HTTP/2.0 (420 failed logins/min, rotating User-Agent)',
+              confidence: 92,
+              mitigationRule: 'Enforce adaptive MFA & temporary IP throttle on auth-gateway-01',
+            },
+          },
+          {
+            stage: 3,
+            tactic: 'Initial Access',
+            mitre_id: 'T1190',
+            delayMs: 3000,
+            scenarioName: 'Stage 3: SQLi Probe',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 86 },
+            anomaly: {
+              severity: 'HIGH' as const,
+              event: 'SQL Injection Union-Select Probe on API Gateway',
+              ip: attackerIp,
+              asset: 'edge-api-01',
+              payloadSnippet: "GET /api/v2/users?id=1' UNION SELECT username,password_hash FROM users--",
+              confidence: 95,
+              mitigationRule: 'Block SQLi signature & isolate compromised session token',
+            },
+          },
+          {
+            stage: 4,
+            tactic: 'Exfiltration',
+            mitre_id: 'T1041',
+            delayMs: 4500,
+            scenarioName: 'Stage 4: Data Exfiltration',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 96 },
+            anomaly: {
+              severity: 'CRITICAL' as const,
+              event: 'Anomalous Outbound Bulk Transfer from Primary DB',
+              ip: attackerIp,
+              asset: 'db-cluster-primary',
+              payloadSnippet: '184.6 MB outbound TLS stream db-cluster-primary:5432 -> external C2',
+              confidence: 98,
+              mitigationRule: 'BLOCK_IP external C2 & ISOLATE_HOST db-cluster-primary',
+            },
+          },
+        ];
+        return res.json({
+          mode: 'kill_chain',
+          campaign_id: campaignId,
+          attacker_ip: attackerIp,
+          stages,
+          scenarioName: '4-Stage Correlated Kill-Chain Campaign',
+          vector: stages[3].vector,
+          anomaly: stages[3].anomaly,
+        });
+      }
+
       if (!ai) {
         // Fallback simulation
         return res.json({
