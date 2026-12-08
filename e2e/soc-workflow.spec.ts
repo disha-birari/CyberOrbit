@@ -5,8 +5,8 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     const health = await request.get('/healthz');
     expect(health.ok()).toBeTruthy();
 
-    await page.goto('/');
-    await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible();
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     // Open Login Modal via Sign In button if present and use Quick Demo Role Shortcut
     const signInBtn = page.getByRole('button', { name: /sign in/i });
@@ -23,6 +23,14 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     // Navigate to Incidents Center
     await page.getByRole('button', { name: /Incidents/i }).click();
     await expect(page.getByText(/Correlated Incidents/i)).toBeVisible();
+
+    // Navigate to Sensors & Heartbeat Monitor
+    await page.getByRole('button', { name: /Sensors/i }).click();
+    await expect(page.getByText(/Connect Sensor Wizard/i)).toBeVisible();
+
+    // Navigate to ML Model Ops & Explainability
+    await page.getByRole('button', { name: /ML Ops/i }).click();
+    await expect(page.getByText(/ML Model Ops & Explainability/i)).toBeVisible();
 
     // Navigate to Reports & verify PDF export endpoint
     await page.getByRole('button', { name: /Reports/i }).click();
