@@ -57,6 +57,29 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
   const [orgs, setOrgs] = useState<any[]>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const [orgBusy, setOrgBusy] = useState(false);
+  const [orgMembers, setOrgMembers] = useState<Array<{ org_id: string; user_id: string; email?: string; name?: string; role: UserRole }>>([]);
+  const [orgRequesterRole, setOrgRequesterRole] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<UserRole>('ANALYST');
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [orgMemberError, setOrgMemberError] = useState<string | null>(null);
+
+  const loadOrgMembers = useCallback(async (orgId: string | null) => {
+    if (!user || !orgId) {
+      setOrgMembers([]);
+      setOrgRequesterRole(null);
+      return;
+    }
+    try {
+      const res = await authorizedFetch(`/api/orgs/${orgId}/members`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setOrgMembers(Array.isArray(data.members) ? data.members : []);
+      setOrgRequesterRole(data.requester_role ?? null);
+    } catch {
+      // Non-fatal
+    }
+  }, [user]);
 
   const loadOrganizations = useCallback(async () => {
     if (!user) return;
@@ -65,15 +88,77 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
       if (!res.ok) return;
       const data = await res.json();
       setOrgs(Array.isArray(data.organizations) ? data.organizations : []);
-      setActiveOrgId(data.active_org_id ?? null);
+      const nextActive = data.active_org_id ?? null;
+      setActiveOrgId(nextActive);
+      await loadOrgMembers(nextActive);
     } catch {
       // Non-fatal
     }
-  }, [user]);
+  }, [user, loadOrgMembers]);
 
   useEffect(() => {
     void loadOrganizations();
   }, [loadOrganizations]);
+
+  const handleSwitchOrg = async (orgId: string | null) => {
+    if (!user) return;
+    setOrgBusy(true);
+    setOrgMemberError(null);
+    try {
+      const res = await authorizedFetch('/api/orgs/switch', {
+        method: 'POST',
+        body: JSON.stringify({ org_id: orgId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setActiveOrgId(orgId);
+      await loadOrgMembers(orgId);
+      onTriggerToast(orgId ? 'Switched active organization workspace' : 'Switched to Personal Workspace');
+    } catch (err: any) {
+      setOrgMemberError(err?.message || 'Failed to switch organization.');
+    } finally {
+      setOrgBusy(false);
+    }
+  };
+
+  const handleInviteMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeOrgId || !inviteEmail.trim()) return;
+    setInviteBusy(true);
+    setOrgMemberError(null);
+    try {
+      const res = await authorizedFetch(`/api/orgs/${activeOrgId}/invite`, {
+        method: 'POST',
+        body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setInviteEmail('');
+      await loadOrgMembers(activeOrgId);
+      onTriggerToast(`Invited ${data.member?.email || inviteEmail.trim()} as ${inviteRole}`);
+    } catch (err: any) {
+      setOrgMemberError(err?.message || 'Failed to invite member.');
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleUpdateOrgMemberRole = async (targetUserId: string, nextRole: UserRole) => {
+    if (!activeOrgId) return;
+    setOrgMemberError(null);
+    try {
+      const res = await authorizedFetch(`/api/orgs/${activeOrgId}/members/${targetUserId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: nextRole }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setOrgMembers((prev) => prev.map((m) => (m.user_id === targetUserId ? { ...m, role: nextRole } : m)));
+      onTriggerToast(`Updated organization member role to ${nextRole}`);
+    } catch (err: any) {
+      setOrgMemberError(err?.message || 'Failed to update member role.');
+    }
+  };
 
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -730,31 +815,62 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
 
         {/* Team / Organization Workspace */}
         {user && (
-          <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] mb-5">
-            <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider block mb-2">
-              Team / Organization Workspace
-            </span>
+          <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] mb-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider">
+                Team / Organization Workspace
+              </span>
+              {activeOrgId && (
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchOrg(null)}
+                  disabled={orgBusy}
+                  className="text-[10px] font-bold text-[#6c8582] hover:text-[#253835] bg-white px-2.5 py-1 rounded-full border border-[#d4deda] cursor-pointer"
+                >
+                  Use Personal Workspace
+                </button>
+              )}
+            </div>
+
             {orgs.length > 0 ? (
-              <div className="space-y-1 mb-2.5">
-                {orgs.map((m: any) => (
-                  <div
-                    key={m.org_id}
-                    className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#d4deda] text-[11px]"
-                  >
-                    <span className="font-bold text-[#253835]">
-                      {m.organizations?.name || m.org_id}
-                    </span>
-                    <span className="text-[10px] font-bold text-[#2d9d78]">
-                      {m.org_id === activeOrgId ? `ACTIVE · ${m.role}` : m.role}
-                    </span>
-                  </div>
-                ))}
+              <div className="space-y-1.5">
+                {orgs.map((m: any) => {
+                  const isActive = m.org_id === activeOrgId;
+                  return (
+                    <div
+                      key={m.org_id}
+                      className={`flex items-center justify-between px-3 py-2 rounded-xl border text-[11px] ${
+                        isActive ? 'bg-[#e8f5e9]/60 border-[#2d9d78]' : 'bg-white border-[#d4deda]'
+                      }`}
+                    >
+                      <div>
+                        <span className="font-bold text-[#253835]">
+                          {m.organizations?.name || m.org_id}
+                        </span>
+                        <span className="ml-2 text-[10px] font-bold text-[#6c8582]">({m.role})</span>
+                      </div>
+                      {isActive ? (
+                        <span className="text-[10px] font-extrabold text-[#2d9d78]">ACTIVE</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleSwitchOrg(m.org_id)}
+                          disabled={orgBusy}
+                          className="px-2.5 py-1 rounded-full bg-[#334d4a] text-white text-[10px] font-bold border-none cursor-pointer disabled:opacity-40"
+                        >
+                          Switch
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
-              <p className="text-[11px] text-[#6c8582] mb-2 m-0">
+              <p className="text-[11px] text-[#6c8582] m-0">
                 Single-user tenant mode. Create an organization to collaborate with teammates.
               </p>
             )}
+
             <form onSubmit={handleCreateOrg} className="flex gap-2">
               <input
                 type="text"
@@ -771,6 +887,75 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
                 {orgBusy ? 'Creating...' : 'Create Org'}
               </button>
             </form>
+
+            {activeOrgId && (
+              <div className="pt-2 border-t border-[#d4deda] space-y-2.5">
+                <div className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider">
+                  Organization Members & Invites
+                </div>
+                {orgMemberError && (
+                  <p className="text-[11px] text-[#d94b4b] font-semibold m-0">{orgMemberError}</p>
+                )}
+                {(orgRequesterRole === 'ADMIN' || orgRequesterRole === 'SOC_LEAD') && (
+                  <form onSubmit={handleInviteMember} className="flex flex-wrap gap-2">
+                    <input
+                      type="email"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      placeholder="Invite analyst by email..."
+                      className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border border-[#d4deda] text-[11px] bg-white outline-none"
+                    />
+                    <select
+                      value={inviteRole}
+                      onChange={(e) => setInviteRole(e.target.value as UserRole)}
+                      className="px-2 py-1.5 rounded-lg border border-[#d4deda] text-[11px] font-bold bg-white text-[#253835]"
+                    >
+                      <option value="ADMIN">ADMIN</option>
+                      <option value="SOC_LEAD">SOC_LEAD</option>
+                      <option value="ANALYST">ANALYST</option>
+                      <option value="VIEWER">VIEWER</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={inviteBusy || !inviteEmail.trim()}
+                      className="px-3 py-1.5 rounded-full bg-[#d49b28] text-white text-[10px] font-bold border-none cursor-pointer disabled:opacity-40"
+                    >
+                      {inviteBusy ? 'Inviting...' : 'Invite'}
+                    </button>
+                  </form>
+                )}
+
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {orgMembers.map((mem) => (
+                    <div
+                      key={mem.user_id}
+                      className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-[#d4deda] text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#253835] truncate">{mem.name || 'SOC Member'}</div>
+                        <div className="text-[10px] text-[#6c8582] truncate">{mem.email || mem.user_id}</div>
+                      </div>
+                      {orgRequesterRole === 'ADMIN' && mem.user_id !== user.id ? (
+                        <select
+                          value={mem.role}
+                          onChange={(e) => void handleUpdateOrgMemberRole(mem.user_id, e.target.value as UserRole)}
+                          className="px-2 py-1 rounded-lg border border-[#d4deda] text-[10px] font-bold bg-[#f8faf9] text-[#253835]"
+                        >
+                          <option value="ADMIN">ADMIN</option>
+                          <option value="SOC_LEAD">SOC_LEAD</option>
+                          <option value="ANALYST">ANALYST</option>
+                          <option value="VIEWER">VIEWER</option>
+                        </select>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f0f5f3] text-[#334d4a]">
+                          {mem.role}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -1305,6 +1305,36 @@ Respond strictly with a JSON object matching this schema:
       const rawMeta = await fs.readFile(metaPath, 'utf8').catch(() => '{}');
       const metadata = JSON.parse(rawMeta || '{}');
 
+      const csvPath = path.join(process.cwd(), 'backend', 'ml', 'reports', 'model_comparison.csv');
+      const rawCsv = await fs.readFile(csvPath, 'utf8').catch(() => '');
+      const benchmarkModels = rawCsv
+        .trim()
+        .split(/\r?\n/)
+        .slice(1)
+        .filter(Boolean)
+        .map((line) => {
+          const [
+            model_name,
+            accuracy,
+            precision,
+            recall,
+            f1_score,
+            roc_auc,
+            training_time_sec,
+            inference_time_sec,
+          ] = line.split(',');
+          return {
+            model_name: String(model_name || '').trim(),
+            accuracy: Number(accuracy || 0),
+            precision: Number(precision || 0),
+            recall: Number(recall || 0),
+            f1_score: Number(f1_score || 0),
+            roc_auc: Number(roc_auc || 0),
+            training_time_sec: Number(training_time_sec || 0),
+            inference_time_sec: Number(inference_time_sec || 0),
+          };
+        });
+
       let mlAlerts: any[] = [];
       if (supabaseServer) {
         let q = supabaseServer
@@ -1312,16 +1342,59 @@ Respond strictly with a JSON object matching this schema:
           .select('id, event, ip, asset, severity, status, confidence, payload_snippet, timestamp, raw_event')
           .eq('source', 'stream-worker-ml')
           .order('timestamp', { ascending: false })
-          .limit(10);
+          .limit(15);
         if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
         const { data } = await q;
         if (Array.isArray(data)) mlAlerts = data;
       }
 
-      return res.json({ metadata, recent_ml_alerts: mlAlerts });
+      return res.json({
+        metadata,
+        benchmark_models: benchmarkModels,
+        recent_ml_alerts: mlAlerts,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to read ML status.' });
     }
+  });
+
+  app.post('/api/ml/feedback', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer) {
+      return res.status(503).json({ error: 'Supabase client is not configured.' });
+    }
+    const alertId = String(req.body?.alert_id || '').trim();
+    const verdict = req.body?.verdict === 'CONFIRMED_ANOMALY' ? 'CONFIRMED_ANOMALY' : 'FALSE_POSITIVE';
+    if (!alertId) {
+      return res.status(400).json({ error: 'alert_id is required.' });
+    }
+    const targetStatus = verdict === 'FALSE_POSITIVE' ? 'DISMISSED' : 'CONFIRMED';
+    let q = supabaseServer
+      .from('alerts')
+      .update({
+        status: targetStatus,
+        updated_by: req.actor?.email || 'analyst',
+      })
+      .eq('id', alertId);
+    if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+    const { data, error } = await q.select().maybeSingle();
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    if (!data) {
+      return res.status(404).json({ error: 'ML alert not found.' });
+    }
+    await supabaseServer.from('audit_logs').insert([
+      {
+        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        user: req.actor?.email || 'analyst',
+        action: 'ALERT_STATUS_CHANGED',
+        entity: alertId,
+        new_value: { status: targetStatus, ml_feedback: verdict, notes: req.body?.notes || null },
+        owner_id: req.actor?.userId ?? null,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    return res.json({ ok: true, verdict, alert: data });
   });
 
   // Retrain IsolationForest ML Model from Tenant Telemetry (excluding DISMISSED false-positive sources)
@@ -1509,6 +1582,269 @@ Respond strictly with a JSON object matching this schema:
       .update({ org_id: org.id })
       .or(`id.eq.${req.actor.userId},user_id.eq.${req.actor.userId}`);
     return res.json({ ok: true, organization: org });
+  });
+
+  app.post('/api/orgs/switch', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const orgId = req.body?.org_id ? String(req.body.org_id).trim() : null;
+    if (orgId) {
+      const { data: member } = await supabaseServer
+        .from('organization_members')
+        .select('org_id')
+        .eq('org_id', orgId)
+        .eq('user_id', req.actor.userId)
+        .maybeSingle();
+      if (!member) {
+        return res.status(403).json({ error: 'You are not a member of that organization.' });
+      }
+    }
+    const { error } = await supabaseServer
+      .from('user_profiles')
+      .update({ org_id: orgId })
+      .or(`id.eq.${req.actor.userId},user_id.eq.${req.actor.userId}`);
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    return res.json({ ok: true, active_org_id: orgId });
+  });
+
+  app.get('/api/orgs/:orgId/members', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.json({ members: [] });
+    }
+    const { orgId } = req.params;
+    const { data: myMembership } = await supabaseServer
+      .from('organization_members')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', req.actor.userId)
+      .maybeSingle();
+    if (!myMembership) {
+      return res.status(403).json({ error: 'Access denied to this organization.' });
+    }
+    const { data: rows, error } = await supabaseServer
+      .from('organization_members')
+      .select('org_id, user_id, role, created_at')
+      .eq('org_id', orgId);
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    const userIds = (rows || []).map((r: any) => r.user_id).filter(Boolean);
+    let profilesById: Record<string, { email?: string; name?: string }> = {};
+    if (userIds.length > 0) {
+      const { data: profs } = await supabaseServer
+        .from('user_profiles')
+        .select('id, user_id, email, name');
+      for (const p of profs || []) {
+        if (p.id) profilesById[p.id] = { email: p.email, name: p.name };
+        if (p.user_id) profilesById[p.user_id] = { email: p.email, name: p.name };
+      }
+    }
+    const members = (rows || []).map((r: any) => ({
+      ...r,
+      email: profilesById[r.user_id]?.email || r.user_id,
+      name: profilesById[r.user_id]?.name || 'SOC Member',
+    }));
+    return res.json({ members, requester_role: myMembership.role });
+  });
+
+  app.post('/api/orgs/:orgId/invite', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const { orgId } = req.params;
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const invitedRole = String(req.body?.role || 'ANALYST').toUpperCase();
+    const allowedRoles = ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'];
+    if (!email || !allowedRoles.includes(invitedRole)) {
+      return res.status(400).json({ error: 'Valid email and role (ADMIN, SOC_LEAD, ANALYST, VIEWER) are required.' });
+    }
+    const { data: requester } = await supabaseServer
+      .from('organization_members')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', req.actor.userId)
+      .maybeSingle();
+    if (!requester || !['ADMIN', 'SOC_LEAD'].includes(requester.role)) {
+      return res.status(403).json({ error: 'Only organization ADMIN or SOC_LEAD can invite members.' });
+    }
+    const { data: targetProfile } = await supabaseServer
+      .from('user_profiles')
+      .select('id, user_id, email, name, org_id')
+      .ilike('email', email)
+      .limit(1)
+      .maybeSingle();
+    const targetUserId = targetProfile?.user_id || targetProfile?.id;
+    if (!targetUserId) {
+      return res.status(404).json({ error: `No registered CyberOrbit user found with email ${email}. Ask them to sign up first.` });
+    }
+    const { error: upsertErr } = await supabaseServer
+      .from('organization_members')
+      .upsert([{ org_id: orgId, user_id: targetUserId, role: invitedRole }], { onConflict: 'org_id,user_id' });
+    if (upsertErr) {
+      return res.status(500).json({ error: upsertErr.message });
+    }
+    if (!targetProfile.org_id) {
+      await supabaseServer
+        .from('user_profiles')
+        .update({ org_id: orgId })
+        .or(`id.eq.${targetUserId},user_id.eq.${targetUserId}`);
+    }
+    await supabaseServer.from('audit_logs').insert([
+      {
+        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        user: req.actor.email || 'admin',
+        action: 'USER_ROLE_CHANGED',
+        entity: `${orgId}:${email}`,
+        new_value: { org_id: orgId, role: invitedRole, invited_email: email },
+        owner_id: req.actor.userId,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    return res.json({
+      ok: true,
+      member: { org_id: orgId, user_id: targetUserId, email: targetProfile.email, name: targetProfile.name, role: invitedRole },
+    });
+  });
+
+  app.patch('/api/orgs/:orgId/members/:userId', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const { orgId, userId } = req.params;
+    const nextRole = String(req.body?.role || '').toUpperCase();
+    if (!['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'].includes(nextRole)) {
+      return res.status(400).json({ error: 'Invalid role.' });
+    }
+    const { data: requester } = await supabaseServer
+      .from('organization_members')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', req.actor.userId)
+      .maybeSingle();
+    if (!requester || requester.role !== 'ADMIN') {
+      return res.status(403).json({ error: 'Only organization ADMINs can change member roles.' });
+    }
+    const { error } = await supabaseServer
+      .from('organization_members')
+      .update({ role: nextRole })
+      .eq('org_id', orgId)
+      .eq('user_id', userId);
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    await supabaseServer.from('audit_logs').insert([
+      {
+        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        user: req.actor.email || 'admin',
+        action: 'USER_ROLE_CHANGED',
+        entity: `${orgId}:${userId}`,
+        new_value: { org_id: orgId, user_id: userId, role: nextRole },
+        owner_id: req.actor.userId,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    return res.json({ ok: true, user_id: userId, role: nextRole });
+  });
+
+  // Live Sensor Onboarding & Heartbeat Monitor Endpoints
+  app.get('/api/sensors/heartbeat', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.json({ sensors: [], total_events_last_60s: 0, global_eps: 0 });
+    }
+    const sinceIso = new Date(Date.now() - 60_000).toISOString();
+    const [{ data: tokens }, { data: recentEvents }] = await Promise.all([
+      supabaseServer
+        .from('collector_tokens')
+        .select('id, label, token_prefix, is_active, last_used_at, created_at')
+        .eq('owner_id', req.actor.userId)
+        .order('created_at', { ascending: false }),
+      supabaseServer
+        .from('network_events')
+        .select('source')
+        .eq('owner_id', req.actor.userId)
+        .gte('timestamp', sinceIso)
+        .limit(1000),
+    ]);
+
+    const totalEvents60s = Array.isArray(recentEvents) ? recentEvents.length : 0;
+    const globalEps = Number((totalEvents60s / 60).toFixed(2));
+    const sourceCounts: Record<string, number> = {};
+    for (const ev of recentEvents || []) {
+      const src = String(ev?.source || 'unknown').toLowerCase();
+      sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+    }
+
+    const nowMs = Date.now();
+    const sensors = (tokens || []).map((t: any) => {
+      const lastUsedMs = t.last_used_at ? new Date(t.last_used_at).getTime() : 0;
+      const ageSec = lastUsedMs ? (nowMs - lastUsedMs) / 1000 : Infinity;
+      let status: 'ONLINE' | 'IDLE' | 'OFFLINE' | 'REVOKED' = 'OFFLINE';
+      if (!t.is_active) status = 'REVOKED';
+      else if (ageSec <= 120) status = 'ONLINE';
+      else if (ageSec <= 900) status = 'IDLE';
+
+      const labelLower = String(t.label || '').toLowerCase();
+      let matchedCount = 0;
+      for (const [src, cnt] of Object.entries(sourceCounts)) {
+        if (labelLower.includes(src) || src.includes(labelLower)) matchedCount += cnt;
+      }
+      const sensorEps = matchedCount > 0 ? Number((matchedCount / 60).toFixed(2)) : status === 'ONLINE' ? globalEps : 0;
+      return {
+        ...t,
+        status,
+        events_per_sec: sensorEps,
+      };
+    });
+
+    return res.json({
+      sensors,
+      total_events_last_60s: totalEvents60s,
+      global_eps: globalEps,
+      source_counts: sourceCounts,
+    });
+  });
+
+  app.post('/api/sensors/tokens', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const label = String(req.body?.label || 'Production Sensor').trim().slice(0, 80);
+    const rawToken = `cb_col_${crypto.randomBytes(24).toString('hex')}`;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenPrefix = rawToken.slice(0, 14);
+    const { data, error } = await supabaseServer
+      .from('collector_tokens')
+      .insert([{
+        owner_id: req.actor.userId,
+        label,
+        token_hash: tokenHash,
+        token_prefix: tokenPrefix,
+        is_active: true,
+      }])
+      .select('id, label, token_prefix, is_active, last_used_at, created_at')
+      .single();
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    return res.json({ ok: true, token: rawToken, record: data });
+  });
+
+  app.delete('/api/sensors/tokens/:id', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const { error } = await supabaseServer
+      .from('collector_tokens')
+      .update({ is_active: false })
+      .eq('id', req.params.id)
+      .eq('owner_id', req.actor.userId);
+    if (error) {
+      return res.status(500).json({ error: error.message });
+    }
+    return res.json({ ok: true, id: req.params.id });
   });
 
   // STIX / TAXII 2.1 Feed Polling Endpoint

@@ -5,6 +5,8 @@ export type NavigationTab =
   | 'alerts'
   | 'incidents'
   | 'rules'
+  | 'sensors'
+  | 'mlops'
   | 'replay'
   | 'audit'
   | 'reports';

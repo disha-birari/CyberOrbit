@@ -12,7 +12,9 @@ import {
   FileText,
   Sparkles,
   ChevronUp,
-  ClipboardList
+  ClipboardList,
+  Radio,
+  Cpu
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -39,6 +41,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const opsNav = [
     { id: 'rules', label: 'Rules Engine', icon: SlidersHorizontal },
+    { id: 'sensors', label: 'Sensors', icon: Radio },
+    { id: 'mlops', label: 'ML Ops', icon: Cpu },
     { id: 'replay', label: 'Attack Replay', icon: RotateCcw },
     { id: 'audit', label: 'Audit Trail', icon: ClipboardList },
     { id: 'reports', label: 'Reports', icon: FileText },

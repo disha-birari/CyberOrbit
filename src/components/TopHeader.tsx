@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2 } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { authorizedFetch } from '../lib/apiClient';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
 import type { NotificationRecord } from '../hooks/useRealtimeIncidents';
 
@@ -30,7 +31,47 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [orgs, setOrgs] = useState<Array<{ org_id: string; role: string; organizations?: { name?: string } }>>([]);
+  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  useEffect(() => {
+    if (!user) {
+      setOrgs([]);
+      setActiveOrgId(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await authorizedFetch('/api/orgs');
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (!cancelled) {
+          setOrgs(Array.isArray(data.organizations) ? data.organizations : []);
+          setActiveOrgId(data.active_org_id ?? null);
+        }
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const handleHeaderSwitchOrg = async (nextOrgId: string) => {
+    const targetId = nextOrgId || null;
+    try {
+      const res = await authorizedFetch('/api/orgs/switch', {
+        method: 'POST',
+        body: JSON.stringify({ org_id: targetId }),
+      });
+      if (res.ok) setActiveOrgId(targetId);
+    } catch {
+      // Non-fatal
+    }
+  };
 
   const titles: Record<NavigationTab, { breadcrumb: string; main: string }> = {
     overview: { breadcrumb: 'SOC COMMAND / PRODUCTION', main: 'Security Dashboard' },
@@ -39,6 +80,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     threats: { breadcrumb: 'SOC COMMAND / INTEL', main: 'Threat Intelligence Vault' },
     alerts: { breadcrumb: 'SOC COMMAND / TRIAGE', main: 'Alerts & Incidents Console' },
     rules: { breadcrumb: 'OPERATIONS / FIREWALL', main: 'WAF & Rules Engine' },
+    sensors: { breadcrumb: 'OPERATIONS / TELEMETRY', main: 'Sensor Onboarding & Heartbeat' },
+    mlops: { breadcrumb: 'OPERATIONS / AI & ML', main: 'ML Model Ops & Explainability' },
     replay: { breadcrumb: 'OPERATIONS / FORENSICS', main: 'Attack Sequence Replay' },
     audit: { breadcrumb: 'OPERATIONS / COMPLIANCE', main: 'SOC Audit Trail Ledger' },
     reports: { breadcrumb: 'OPERATIONS / INTELLIGENCE', main: 'Security Executive Reports' },
@@ -188,6 +231,26 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
           )}
         </div>
+
+        {/* Workspace / Organization Switcher */}
+        {user && orgs.length > 0 && (
+          <div className="bg-white px-3 py-1.5 rounded-full text-xs font-bold text-[#253835] shadow-xs flex items-center gap-1.5 border border-[#d4deda]/60">
+            <Building2 className="w-3.5 h-3.5 text-[#d49b28]" />
+            <select
+              aria-label="Active workspace"
+              value={activeOrgId || ''}
+              onChange={(e) => void handleHeaderSwitchOrg(e.target.value)}
+              className="bg-transparent border-none outline-none text-[11px] font-bold text-[#253835] cursor-pointer pr-1"
+            >
+              <option value="">Personal Workspace</option>
+              {orgs.map((m) => (
+                <option key={m.org_id} value={m.org_id}>
+                  {m.organizations?.name || m.org_id} ({m.role})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Profile / Auth Button */}
         <button
