@@ -15,7 +15,8 @@ interface AttackTopologyGraphProps {
   onInspectEntity?: (target: string) => void;
 }
 
-type NodeTier = 'external' | 'edge' | 'internal';
+type NodeTier = 'process' | 'external' | 'edge' | 'internal';
+type GraphMode = 'topology' | 'provenance';
 type ContainmentState = 'BLOCKED' | 'ISOLATED' | 'ACTIVE_THREAT' | 'NORMAL';
 
 interface TopologyNode {
@@ -53,6 +54,7 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
   onInspectEntity,
 }) => {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [graphMode, setGraphMode] = useState<GraphMode>('topology');
 
   const { nodes, edges } = useMemo(() => {
     const blockedTargets = new Set<string>();
@@ -256,6 +258,41 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
     return { nodes: allNodes, edges: builtEdges };
   }, [alerts, incidents, responseActions]);
 
+  const provenance = useMemo(() => {
+    const chains: Array<{
+      id: string;
+      parentProcess: string;
+      processLabel: string;
+      host: string;
+      externalIp: string;
+      severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+    }> = [];
+
+    for (const a of alerts.slice(0, 40)) {
+      const raw = (a as any).raw_event || {};
+      const procBin = raw.process_binary || raw.binary;
+      const pid = raw.pid;
+      const parentBin = raw.parent_binary || 'systemd';
+      const snippet = String(a.payloadSnippet || '');
+      const pidMatch = snippet.match(/pid[=:\s]+(\d+)/i);
+      const binMatch = snippet.match(/(\/(?:tmp|bin|usr\/bin|dev\/shm)\/[^\s,;]+|python3?|bash|ncat|curl)/i);
+
+      if (procBin || pid || binMatch) {
+        const resolvedBin = String(procBin || binMatch?.[1] || 'unknown-process');
+        const resolvedPid = String(pid || pidMatch?.[1] || '?');
+        chains.push({
+          id: a.id,
+          parentProcess: String(parentBin),
+          processLabel: `${resolvedBin} (PID ${resolvedPid})`,
+          host: a.asset || String(raw.node_name || 'linux-host'),
+          externalIp: a.ip || 'local-socket',
+          severity: a.severity,
+        });
+      }
+    }
+    return chains.slice(0, 6);
+  }, [alerts]);
+
   const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0] || null;
 
   const nodeColor = (n: TopologyNode) => {
@@ -284,6 +321,26 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
+          <div className="inline-flex rounded-full bg-[#f0f5f3] p-0.5 border border-[#d4deda]" role="group" aria-label="Graph visualization mode">
+            <button
+              type="button"
+              onClick={() => setGraphMode('topology')}
+              className={`px-3 py-1 rounded-full border-none cursor-pointer text-[10px] font-bold transition-colors ${
+                graphMode === 'topology' ? 'bg-[#334d4a] text-white' : 'bg-transparent text-[#6c8582]'
+              }`}
+            >
+              Network Topology
+            </button>
+            <button
+              type="button"
+              onClick={() => setGraphMode('provenance')}
+              className={`px-3 py-1 rounded-full border-none cursor-pointer text-[10px] font-bold transition-colors ${
+                graphMode === 'provenance' ? 'bg-[#334d4a] text-white' : 'bg-transparent text-[#6c8582]'
+              }`}
+            >
+              eBPF Provenance ({provenance.length})
+            </button>
+          </div>
           <span className="px-2.5 py-1 rounded-full bg-[#fde8e8] text-[#d94b4b]">CRITICAL RISK</span>
           <span className="px-2.5 py-1 rounded-full bg-[#fdf3e1] text-[#b8821a]">ELEVATED</span>
           <span className="px-2.5 py-1 rounded-full bg-[#f3e5f5] text-[#8e24aa]">BLOCKED / ISOLATED</span>
@@ -291,6 +348,53 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
         </div>
       </div>
 
+      {graphMode === 'provenance' ? (
+        <div className="bg-[#f8faf9] rounded-2xl border border-[#d4deda] p-4 space-y-3">
+          {provenance.length === 0 ? (
+            <div className="py-8 text-center">
+              <p className="text-xs font-bold text-[#334d4a] m-0">
+                No Cross-Layer eBPF Process Provenance Chains Detected Yet
+              </p>
+              <p className="text-[11px] text-[#6c8582] mt-1 m-0">
+                Stream Cilium Tetragon telemetry via <code>backend.collector.ebpf_collector</code> to link kernel PIDs with outbound network alerts.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {provenance.map((chain) => (
+                <div
+                  key={chain.id}
+                  className="bg-white rounded-xl border border-[#d4deda] p-3 flex flex-wrap items-center gap-2 text-xs font-mono-code"
+                >
+                  <span className="px-2.5 py-1 rounded-lg bg-[#f0f5f3] text-[#334d4a] font-bold">
+                    {chain.parentProcess}
+                  </span>
+                  <span className="text-[#6c8582]">─ fork_exec →</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#fde8e8] text-[#d94b4b] font-bold border border-[#f8b4b4]">
+                    {chain.processLabel}
+                  </span>
+                  <span className="text-[#6c8582]">─ runs_on →</span>
+                  <button
+                    type="button"
+                    onClick={() => onInspectEntity?.(chain.host)}
+                    className="px-2.5 py-1 rounded-lg bg-[#fdf3e1] text-[#b8821a] font-bold border border-[#f6d79b] cursor-pointer"
+                  >
+                    {chain.host}
+                  </button>
+                  <span className="text-[#6c8582]">─ socket →</span>
+                  <button
+                    type="button"
+                    onClick={() => onInspectEntity?.(chain.externalIp)}
+                    className="px-2.5 py-1 rounded-lg bg-[#334d4a] text-white font-bold border-none cursor-pointer"
+                  >
+                    {chain.externalIp}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         <div className="lg:col-span-2 bg-[#f8faf9] rounded-2xl border border-[#d4deda] p-3 overflow-x-auto">
           <svg viewBox="0 0 760 250" className="w-full min-w-[560px] h-[250px]">

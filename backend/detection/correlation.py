@@ -290,3 +290,100 @@ class EventCorrelator:
 
         # Legacy object fallback
         return events
+
+
+def build_provenance_chains(
+    alerts: List[Dict[str, Any]],
+    network_events: Optional[List[Dict[str, Any]]] = None,
+    window_seconds: int = 60,
+) -> List[Dict[str, Any]]:
+    """
+    Cross-Layer Causal Provenance Builder (Flash / IDS-HGAT style):
+    Correlates kernel-level eBPF process execution telemetry (process_binary, pid,
+    parent_binary, node_name) with network-layer alerts/flows within `window_seconds`
+    to reconstruct causal chains:
+      Parent Process -> Process (PID) -> Host/Asset -> External IP
+    """
+    combined = list(alerts or []) + list(network_events or [])
+    if not combined:
+        return []
+
+    def _parse_ts(val: Any) -> float:
+        if not val:
+            return 0.0
+        try:
+            s = str(val).strip()
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            return datetime.fromisoformat(s).timestamp()
+        except Exception:
+            return 0.0
+
+    process_events: List[Dict[str, Any]] = []
+    network_records: List[Dict[str, Any]] = []
+
+    for item in combined:
+        if not isinstance(item, dict):
+            continue
+        raw = item.get("raw_event") if isinstance(item.get("raw_event"), dict) else {}
+        proc_bin = raw.get("process_binary") or raw.get("binary") or item.get("process_binary")
+        pid = raw.get("pid") or item.get("pid")
+        parent_bin = raw.get("parent_binary") or item.get("parent_binary")
+        host = raw.get("node_name") or item.get("asset") or item.get("destination_ip") or "linux-host"
+
+        if proc_bin or pid:
+            process_events.append({
+                "host": str(host),
+                "process_binary": str(proc_bin or "unknown-proc"),
+                "pid": str(pid or "?"),
+                "parent_binary": str(parent_bin or "systemd"),
+                "ip": str(item.get("ip") or item.get("source_ip") or raw.get("saddr") or ""),
+                "severity": str(item.get("severity") or "MEDIUM"),
+                "ts": _parse_ts(item.get("timestamp") or item.get("detected_at")),
+            })
+        else:
+            network_records.append({
+                "host": str(item.get("asset") or item.get("destination_ip") or "edge-asset"),
+                "ip": str(item.get("ip") or item.get("source_ip") or ""),
+                "dest_ip": str(item.get("dest_ip") or item.get("destination_ip") or ""),
+                "severity": str(item.get("severity") or "MEDIUM"),
+                "event": str(item.get("event") or item.get("rule_name") or "Network Flow"),
+                "ts": _parse_ts(item.get("timestamp") or item.get("detected_at")),
+            })
+
+    chains: List[Dict[str, Any]] = []
+    for idx, proc in enumerate(process_events):
+        matched_net = None
+        for net in network_records:
+            same_host = net["host"] == proc["host"] or (proc["ip"] and net["ip"] == proc["ip"])
+            close_in_time = (
+                proc["ts"] == 0.0
+                or net["ts"] == 0.0
+                or abs(net["ts"] - proc["ts"]) <= window_seconds
+            )
+            if same_host and close_in_time:
+                matched_net = net
+                break
+
+        ext_ip = (matched_net["ip"] if matched_net else proc["ip"]) or "local-socket"
+        target_asset = (matched_net["host"] if matched_net else proc["host"])
+        proc_label = f"{proc['process_binary']} (PID {proc['pid']})"
+
+        edges = [
+            {"from": proc["parent_binary"], "to": proc_label, "relation": "fork_exec"},
+            {"from": proc_label, "to": target_asset, "relation": "runs_on"},
+            {"from": target_asset, "to": ext_ip, "relation": "socket_connect"},
+        ]
+        chains.append({
+            "chain_id": f"prov-{idx + 1}",
+            "host": target_asset,
+            "parent_process": proc["parent_binary"],
+            "process_binary": proc["process_binary"],
+            "pid": proc["pid"],
+            "external_ip": ext_ip,
+            "severity": matched_net["severity"] if matched_net else proc["severity"],
+            "network_event": matched_net["event"] if matched_net else None,
+            "edges": edges,
+        })
+
+    return chains
