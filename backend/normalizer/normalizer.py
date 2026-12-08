@@ -178,21 +178,15 @@ class NormalizedEvent:
         return asdict(self)
 
 
+from backend.config.settings import settings
+
 class EventNormalizer:
     """
     Legacy wrapper for CyberOrbit Event Normalizer.
     Normalizes raw telemetry logs into standard SOC AnomalyEvent & canonical schemas.
     """
 
-    ASSET_MAP = {
-        80: "edge-api-01",
-        443: "auth-gateway-01",
-        3000: "soc-dashboard-web",
-        5432: "db-cluster-primary",
-        22: "bastion-ssh-01",
-        53: "dns-resolver-04",
-        8080: "app-server-02"
-    }
+    ASSET_MAP = dict(settings.ASSET_PORT_MAP)
 
     GEO_IP_MOCK = {
         "127.0.0.1": "LOCAL / INT",

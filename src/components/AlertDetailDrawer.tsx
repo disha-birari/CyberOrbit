@@ -109,6 +109,15 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!alert) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [alert, onClose]);
+
   const loadContext = useCallback(async () => {
     if (!alert) return;
     setContextLoading(true);
@@ -291,6 +300,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={`Alert detail view for ${alert.event}`}
         className="bg-white w-full max-w-3xl h-full flex flex-col shadow-2xl border-l border-[#d4deda] overflow-hidden"
       >

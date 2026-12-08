@@ -38,6 +38,15 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!incident) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [incident, onClose]);
+
+  useEffect(() => {
     let active = true;
     const defaultLabel = profile?.name ? `${profile.name} (${profile.role.toUpperCase()})` : null;
 

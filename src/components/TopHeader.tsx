@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2 } from 'lucide-react';
+import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2, Menu } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { authorizedFetch } from '../lib/apiClient';
@@ -16,6 +16,7 @@ interface TopHeaderProps {
   isStale?: boolean;
   notifications?: NotificationRecord[];
   onMarkNotificationRead?: (id: string) => void;
+  onOpenMobileMenu?: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -28,6 +29,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   isStale = false,
   notifications = [],
   onMarkNotificationRead,
+  onOpenMobileMenu,
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
   const [notifOpen, setNotifOpen] = useState(false);
@@ -105,13 +107,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-4 mb-7">
-      <div>
-        <div className="text-[11px] font-bold tracking-[1px] text-[#6c8582] uppercase mb-1">
-          {currentInfo.breadcrumb}
+      <div className="flex items-center gap-3">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Open navigation menu"
+            className="md:hidden bg-white p-2.5 rounded-xl border border-[#d4deda] text-[#334d4a] cursor-pointer shadow-xs"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
+        <div>
+          <div className="text-[11px] font-bold tracking-[1px] text-[#6c8582] uppercase mb-1">
+            {currentInfo.breadcrumb}
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#253835] tracking-tight">
+            {currentInfo.main}
+          </h1>
         </div>
-        <h1 className="font-display text-3xl font-extrabold text-[#253835] tracking-tight">
-          {currentInfo.main}
-        </h1>
       </div>
 
       <div className="flex items-center gap-3 flex-wrap">
@@ -121,10 +135,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <input
             id="searchInput"
             type="text"
+            aria-label="Search IP, node, or rule"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search IP, node, or rule..."
-            className="border-none bg-transparent outline-none text-xs text-[#253835] w-48 placeholder-[#9cb1ae] font-sans"
+            className="border-none bg-transparent outline-none text-xs text-[#253835] w-36 sm:w-48 placeholder-[#9cb1ae] font-sans"
           />
           <button
             id="simBtn"
@@ -183,6 +198,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <button
             type="button"
             aria-label="Open security notifications"
+            aria-expanded={notifOpen}
             onClick={() => setNotifOpen((o) => !o)}
             className="bg-white p-2 rounded-full border border-[#d4deda]/60 shadow-xs cursor-pointer relative text-[#334d4a]"
           >

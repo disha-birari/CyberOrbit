@@ -70,6 +70,7 @@ const ReportsView = lazy(() =>
 
 function CyberOrbitApp() {
   const [activeTab, setActiveTab] = useState<NavigationTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [inspectedEntity, setInspectedEntity] = useState<string | null>(null);
@@ -348,8 +349,8 @@ function CyberOrbitApp() {
             owner_id: user.id,
             severity: anom.severity || 'CRITICAL',
             event: anom.event || 'Synthetic Attack Surge',
-            ip: anom.ip || '198.51.100.99',
-            asset: anom.asset || 'edge-api-02',
+            ip: anom.ip || 'unknown-ip',
+            asset: anom.asset || 'unassigned-asset',
             timestamp: nowIso,
             detected_at: nowIso,
             status: 'UNREVIEWED',
@@ -368,8 +369,8 @@ function CyberOrbitApp() {
           id: alertUuid,
           severity: anom.severity || 'CRITICAL',
           event: anom.event || 'Synthetic Attack Surge',
-          ip: anom.ip || '198.51.100.99',
-          asset: anom.asset || 'edge-api-02',
+          ip: anom.ip || 'unknown-ip',
+          asset: anom.asset || 'unassigned-asset',
           timestamp: nowIso,
           status: 'UNREVIEWED',
           confidence: anom.confidence || 95,
@@ -427,7 +428,7 @@ function CyberOrbitApp() {
               severity: 'CRITICAL',
               status: 'OPEN',
               source_ip: data.attacker_ip,
-              target_asset: 'db-cluster-primary',
+              target_asset: data.target_asset || data.stages?.[data.stages.length - 1]?.anomaly?.asset || 'target-asset',
               attack_vector: 'Port Scan -> Credential Stuffing -> SQLi -> Exfiltration',
               confidence: 98,
               risk_score: 96,
@@ -632,15 +633,24 @@ function CyberOrbitApp() {
 
   return (
     <div className="flex bg-[#e8eceb] text-[#253835] font-sans antialiased min-h-screen">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:bg-[#334d4a] focus:text-white focus:px-4 focus:py-2 focus:rounded-full focus:text-xs focus:font-bold focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       {/* Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
         onTabChange={handleTabChange}
         onOpenRoleModal={() => setIsProfileModalOpen(true)}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 p-8 md:p-10 max-w-[1600px] w-full mx-auto overflow-x-hidden">
+      <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-8 md:p-10 max-w-[1600px] w-full mx-auto overflow-x-hidden outline-none">
         <TopHeader
           activeTab={activeTab}
           searchQuery={searchQuery}
@@ -651,6 +661,7 @@ function CyberOrbitApp() {
           isStale={globalIsStale}
           notifications={notificationsStream.notifications}
           onMarkNotificationRead={notificationsStream.markNotificationRead}
+          onOpenMobileMenu={() => setMobileNavOpen(true)}
         />
 
         {(activeTab === 'overview' || activeTab === 'alerts' || activeTab === 'rules') && (

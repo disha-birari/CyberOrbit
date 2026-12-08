@@ -90,7 +90,8 @@ class InternalDatabaseProvider(ThreatIntelProvider):
 
     def __init__(self):
         self.supabase_client: Optional[Client] = None
-        self.local_cache: Dict[str, Dict[str, Any]] = dict(self.DEFAULT_SEED_INDICATORS)
+        disable_seed = os.getenv("CYBERORBIT_DISABLE_DEFAULT_THREAT_SEED", "false").lower() == "true"
+        self.local_cache: Dict[str, Dict[str, Any]] = {} if disable_seed else dict(self.DEFAULT_SEED_INDICATORS)
 
         if getattr(settings, "SUPABASE_URL", None) and getattr(settings, "SUPABASE_KEY", None) and create_client:
             try:

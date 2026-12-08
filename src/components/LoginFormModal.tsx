@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth, UserRole, DEMO_PROFILES } from '../context/AuthContext';
 import {
   X,
@@ -28,16 +28,28 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({ onClose, onTrigg
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
+    if (isSignUpMode && password.trim().length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
 
     setLoading(true);
     setError(null);
 
     try {
       if (isSignUpMode) {
-        const success = await signup(email, password || 'cyberorbit123', name || email.split('@')[0], role);
+        const success = await signup(email, password, name || email.split('@')[0], role);
         if (success) {
           onTriggerToast(`Account created successfully with role ${role}`);
           onClose();
@@ -67,15 +79,20 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({ onClose, onTrigg
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-[32px] max-w-lg w-full p-8 shadow-2xl border border-[#d4deda] relative overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-modal-title"
+        className="bg-white rounded-[32px] max-w-lg w-full p-8 shadow-2xl border border-[#d4deda] relative overflow-hidden"
+      >
         {/* Top Header */}
         <div className="flex justify-between items-start mb-6">
           <div className="flex items-center gap-3">
             <div className="p-3 bg-[#334d4a] text-white rounded-2xl shadow-xs">
-              <ShieldCheck className="w-6 h-6 text-[#d49b28]" />
+              <ShieldCheck className="w-6 h-6 text-[#d49b28]" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="font-display text-xl font-bold text-[#253835] m-0">
+              <h2 id="login-modal-title" className="font-display text-xl font-bold text-[#253835] m-0">
                 CyberOrbit SOC Authentication
               </h2>
               <p className="text-xs text-[#6c8582] m-0 mt-0.5">

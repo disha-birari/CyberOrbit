@@ -1,5 +1,7 @@
+import json
 import os
 from pathlib import Path
+from typing import Dict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 try:
@@ -10,6 +12,18 @@ try:
 except ImportError:
     pass
 
+
+def _load_json_env(var_name: str, default: Dict) -> Dict:
+    raw = os.getenv(var_name, "").strip()
+    if not raw:
+        return dict(default)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return dict(default)
 
 
 class Settings:
@@ -33,13 +47,48 @@ class Settings:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
+    # Configurable Asset Inventory & Criticality Weights (overridable via JSON env vars)
+    ASSET_PORT_MAP: Dict[int, str] = {
+        int(k): str(v)
+        for k, v in _load_json_env(
+            "CYBERORBIT_ASSET_MAP_JSON",
+            {
+                "80": "edge-api-01",
+                "443": "auth-gateway-01",
+                "3000": "soc-dashboard-web",
+                "5432": "db-cluster-primary",
+                "22": "bastion-ssh-01",
+                "53": "dns-resolver-04",
+                "8080": "app-server-02",
+            },
+        ).items()
+    }
+    ASSET_CRITICALITY_MULTIPLIERS: Dict[str, float] = {
+        str(k): float(v)
+        for k, v in _load_json_env(
+            "CYBERORBIT_ASSET_CRITICALITY_JSON",
+            {
+                "CRITICAL": 1.4,
+                "HIGH": 1.2,
+                "MEDIUM": 1.0,
+                "LOW": 0.8,
+                "auth-gateway-01": 1.3,
+                "db-cluster-primary": 1.4,
+                "edge-api-01": 1.1,
+                "bastion-ssh-01": 1.25,
+                "dns-resolver-04": 1.0,
+                "soc-dashboard-web": 1.0,
+            },
+        ).items()
+    }
+
     # Risk Scoring Thresholds
-    RISK_THRESHOLD_CRITICAL: int = 80
-    RISK_THRESHOLD_HIGH: int = 60
-    RISK_THRESHOLD_MEDIUM: int = 40
+    RISK_THRESHOLD_CRITICAL: int = int(os.getenv("RISK_THRESHOLD_CRITICAL", "80"))
+    RISK_THRESHOLD_HIGH: int = int(os.getenv("RISK_THRESHOLD_HIGH", "60"))
+    RISK_THRESHOLD_MEDIUM: int = int(os.getenv("RISK_THRESHOLD_MEDIUM", "40"))
 
     # ML Settings
-    ANOMALY_CONTAMINATION: float = 0.05
+    ANOMALY_CONTAMINATION: float = float(os.getenv("ANOMALY_CONTAMINATION", "0.05"))
     MODEL_PATH: Path = MODEL_DIR / "isolation_forest.pkl"
     def __init__(self):
         pass

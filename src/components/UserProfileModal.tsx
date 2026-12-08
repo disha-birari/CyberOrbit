@@ -413,9 +413,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
     onTriggerToast(`Switched active role to ${newRole}`);
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const ingestOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-[32px] max-w-lg w-full max-h-[90vh] overflow-y-auto p-8 shadow-2xl border border-[#d4deda] relative">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Operator profile and security settings"
+        className="bg-white rounded-[32px] max-w-lg w-full max-h-[90vh] overflow-y-auto p-8 shadow-2xl border border-[#d4deda] relative"
+      >
         {/* Header */}
         <div className="flex justify-between items-start mb-6">
           <div className="flex items-center gap-3">
@@ -662,12 +677,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
                   </div>
                   <div className="flex justify-between items-start gap-2 text-white/75 break-all">
                     <span>
-                      CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN={generatedToken} python -m backend.collector.suricata_collector --watch
+                      CYBERORBIT_INGEST_URL={ingestOrigin}/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN={generatedToken} python -m backend.collector.suricata_collector --watch
                     </span>
                     <button
                       onClick={() => {
                         void navigator.clipboard?.writeText(
-                          `CYBERORBIT_INGEST_URL=http://localhost:3000/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN=${generatedToken} python -m backend.collector.suricata_collector --watch`
+                          `CYBERORBIT_INGEST_URL=${ingestOrigin}/api/ingest/telemetry CYBERORBIT_COLLECTOR_TOKEN=${generatedToken} python -m backend.collector.suricata_collector --watch`
                         );
                         onTriggerToast('Collector command copied');
                       }}

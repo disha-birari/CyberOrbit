@@ -43,6 +43,15 @@ export const EntityDossierDrawer: React.FC<EntityDossierDrawerProps> = ({
   const [blockSuccess, setBlockSuccess] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!target) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [target, onClose]);
+
+  useEffect(() => {
     if (!target) {
       setDossier(null);
       setBlockError(null);
@@ -115,6 +124,7 @@ export const EntityDossierDrawer: React.FC<EntityDossierDrawerProps> = ({
     <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={`Entity dossier for ${target}`}
         className="bg-white w-full max-w-2xl h-full flex flex-col shadow-2xl border-l border-[#d4deda] overflow-hidden"
       >

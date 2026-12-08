@@ -18,12 +18,17 @@ import {
   stampTenantOwner,
 } from './src/lib/serverSecurity';
 import { parsePcapBuffer } from './src/lib/pcapParser';
+import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
+import { createHealthRouter } from './server/routes/health';
+import { createOrgsRouter } from './server/routes/orgs';
+import { createSensorsRouter } from './server/routes/sensors';
+import { createMlRouter } from './server/routes/ml';
+import { createPlaybooksRouter } from './server/routes/playbooks';
 
 dotenv.config();
 
-async function startServer() {
+export function createApiApp() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
   const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
   function parseGeminiJson(rawText: string) {
@@ -36,12 +41,7 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '12mb' }));
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    next();
-  });
+  app.use(securityHeadersAndCorsMiddleware);
 
   // Initialize Gemini AI client
   const apiKey = process.env.GEMINI_API_KEY;
@@ -87,53 +87,12 @@ async function startServer() {
     next();
   });
 
-  app.get('/healthz', (_req, res) => {
-    res.json({
-      status: 'ok',
-      service: 'cyberorbit-web',
-      uptime_seconds: Math.round(process.uptime()),
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  app.get('/readyz', async (_req, res) => {
-    if (!supabaseServer) {
-      return res.status(200).json({ status: 'ready', supabase: 'unconfigured' });
-    }
-    try {
-      const { error } = await supabaseServer.from('alerts').select('id', { count: 'exact', head: true });
-      if (error) {
-        return res.status(503).json({ status: 'degraded', supabase: error.message });
-      }
-      return res.json({ status: 'ready', supabase: 'connected' });
-    } catch (err: any) {
-      return res.status(503).json({ status: 'degraded', supabase: err?.message || 'error' });
-    }
-  });
-
-  app.get('/metrics', (_req, res) => {
-    const mem = process.memoryUsage();
-    const lines = [
-      '# HELP cyberorbit_uptime_seconds Express server uptime in seconds.',
-      '# TYPE cyberorbit_uptime_seconds gauge',
-      `cyberorbit_uptime_seconds ${Math.round(process.uptime())}`,
-      '# HELP cyberorbit_http_requests_total Total HTTP requests handled.',
-      '# TYPE cyberorbit_http_requests_total counter',
-      `cyberorbit_http_requests_total ${totalHttpRequests}`,
-      '# HELP cyberorbit_api_errors_total Total HTTP 5xx responses on /api/*.',
-      '# TYPE cyberorbit_api_errors_total counter',
-      `cyberorbit_api_errors_total ${totalApiErrors}`,
-      '# HELP cyberorbit_memory_rss_bytes Resident set size in bytes.',
-      '# TYPE cyberorbit_memory_rss_bytes gauge',
-      `cyberorbit_memory_rss_bytes ${mem.rss}`,
-      '# HELP cyberorbit_process_heap_bytes V8 heap used in bytes.',
-      '# TYPE cyberorbit_process_heap_bytes gauge',
-      `cyberorbit_process_heap_bytes ${mem.heapUsed}`,
-      '',
-    ];
-    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
-    res.send(lines.join('\n'));
-  });
+  app.use(
+    createHealthRouter({
+      supabaseServer,
+      getMetrics: () => ({ totalHttpRequests, totalApiErrors }),
+    })
+  );
 
   app.use('/api', apiRateLimiter, verifySupabaseJwt);
 
@@ -2471,6 +2430,20 @@ Respond strictly with a JSON object matching this schema:
     return res.json(saved);
   });
 
+  // Modular Routers: ML Ops, Organizations, Sensors, SOAR Playbooks
+  app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
+  app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
+  app.use('/api', createSensorsRouter({ supabaseServer, requireApiAuth }));
+  app.use(
+    '/api',
+    createPlaybooksRouter({
+      supabaseServer,
+      requireApiAuth,
+      memoryResponseActions,
+      dispatchSoarWebhook,
+    })
+  );
+
   // Explicit JSON 404 for unknown /api/* routes (prevents SPA HTML fallback on bad API paths)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -2481,6 +2454,13 @@ Respond strictly with a JSON object matching this schema:
     const status = err?.status || err?.statusCode || 500;
     res.status(status).json({ error: err?.message || 'Internal server error.' });
   });
+
+  return app;
+}
+
+async function startServer() {
+  const app = createApiApp();
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Vite middleware or production build handling
   if (process.env.NODE_ENV !== 'production') {
@@ -2502,4 +2482,6 @@ Respond strictly with a JSON object matching this schema:
   });
 }
 
-startServer();
+if (process.env.CYBERORBIT_NO_AUTOSTART !== 'true') {
+  startServer();
+}

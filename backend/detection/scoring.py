@@ -20,20 +20,10 @@ class ScoringConfig:
         }
     )
 
+from backend.config.settings import settings
+
     asset_criticality_multipliers: Dict[str, float] = field(
-        default_factory=lambda: {
-            "CRITICAL": 1.4,
-            "HIGH": 1.2,
-            "MEDIUM": 1.0,
-            "LOW": 0.8,
-            # Common named asset mappings
-            "auth-gateway-01": 1.3,
-            "db-cluster-primary": 1.4,
-            "edge-api-01": 1.1,
-            "bastion-ssh-01": 1.25,
-            "dns-resolver-04": 1.0,
-            "soc-dashboard-web": 1.0,
-        }
+        default_factory=lambda: dict(settings.ASSET_CRITICALITY_MULTIPLIERS)
     )
 
     ml_anomaly_max_weight: float = 20.0

@@ -72,12 +72,12 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
     }
 
     const attackerMap = new Map<string, { risk: number; count: number }>();
-    const edgeAssets = new Set<string>(['edge-api-01', 'auth-gateway-01']);
-    const internalAssets = new Set<string>(['db-cluster-primary']);
+    const edgeAssets = new Set<string>();
+    const internalAssets = new Set<string>();
     const assetStats = new Map<string, { risk: number; count: number }>();
 
     const recordAsset = (assetName: string, sev: string) => {
-      const a = assetName || 'edge-api-01';
+      const a = assetName || 'unassigned-asset';
       if (a.includes('db') || a.includes('cluster') || a.includes('internal') || a.includes('worker')) {
         internalAssets.add(a);
       } else {
@@ -185,7 +185,7 @@ export const AttackTopologyGraph: React.FC<AttackTopologyGraphProps> = ({
       if (src && dst) {
         if (dst.tier === 'internal' && gwNodes.length > 0) {
           // Show lateral movement path External -> Edge Gateway -> Internal Asset
-          const gw = gwNodes.find((g) => g.id === 'auth-gateway-01') || gwNodes[0];
+          const gw = gwNodes[0];
           const k1 = `${src.id}->${gw.id}`;
           if (!seenEdge.has(k1)) {
             seenEdge.add(k1);
