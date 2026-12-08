@@ -4,6 +4,15 @@ import express from 'express';
 import http from 'node:http';
 import { createRateLimiter, createSupabaseAuthMiddleware, requireRole } from '../serverSecurity';
 import { parsePcapBuffer } from '../pcapParser';
+import { securityHeadersAndCorsMiddleware } from '../../../server/middleware/security';
+import { createPlaybooksRouter } from '../../../server/routes/playbooks';
+import { createOrgsRouter } from '../../../server/routes/orgs';
+import { createSensorsRouter } from '../../../server/routes/sensors';
+import { createMlRouter } from '../../../server/routes/ml';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AttackTopologyGraph } from '../../components/AttackTopologyGraph';
+import { MitreAttackMatrix } from '../../components/MitreAttackMatrix';
 
 function createTestApp() {
   const app = express();
@@ -102,4 +111,149 @@ test('2. parsePcapBuffer parses libpcap Ethernet+IPv4+TCP packet into normalized
   assert.equal(events[0].destination_ip, '10.0.1.25');
   assert.equal(events[0].destination_port, 443);
   assert.equal(events[0].protocol, 'TCP');
+});
+
+test('3. Modular routers (/api/playbooks, /api/orgs, /api/sensors, /api/ml) & CSP/CORS headers', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use(securityHeadersAndCorsMiddleware);
+  const memoryResponseActions: any[] = [];
+  let webhookCalls = 0;
+
+  app.use((req: any, _res, next) => {
+    req.actor = { userId: 'user-1', email: 'lead@cyberorbit.local', role: 'SOC_LEAD' };
+    next();
+  });
+
+  app.use(
+    '/api',
+    createPlaybooksRouter({
+      supabaseServer: null,
+      requireApiAuth: false,
+      memoryResponseActions,
+      dispatchSoarWebhook: async () => {
+        webhookCalls += 1;
+        return true;
+      },
+    })
+  );
+  app.use('/api', createOrgsRouter({ supabaseServer: null, requireApiAuth: false }));
+  app.use('/api', createSensorsRouter({ supabaseServer: null, requireApiAuth: false }));
+  app.use('/api', createMlRouter({ supabaseServer: null, requireApiAuth: false }));
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address() as { port: number };
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Playbook create + evaluate -> queues BLOCK_IP & fires webhook
+    const createPb = await fetch(`${baseUrl}/api/playbooks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+      body: JSON.stringify({
+        name: 'Critical TI Block',
+        trigger_severity: 'CRITICAL',
+        require_threat_intel: true,
+        action_block_ttl_minutes: 60,
+      }),
+    });
+    assert.equal(createPb.status, 200);
+    assert.ok(createPb.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+    assert.equal(createPb.headers.get('access-control-allow-origin'), 'http://localhost:3000');
+
+    const evalResp = await fetch(`${baseUrl}/api/playbooks/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        severity: 'CRITICAL',
+        ip: '185.220.101.47',
+        asset: 'auth-gateway-01',
+        threat_intel_match: true,
+      }),
+    });
+    assert.equal(evalResp.status, 200);
+    const evalJson: any = await evalResp.json();
+    assert.equal(evalJson.triggered_count, 1);
+    assert.equal(webhookCalls, 1);
+    assert.equal(memoryResponseActions.length, 1);
+    assert.equal(memoryResponseActions[0].action, 'BLOCK_IP');
+    assert.equal(memoryResponseActions[0].status, 'PENDING');
+
+    // 2. Orgs & Sensors endpoints
+    const orgsResp = await fetch(`${baseUrl}/api/orgs`);
+    assert.equal(orgsResp.status, 200);
+    const orgsJson: any = await orgsResp.json();
+    assert.deepEqual(orgsJson.organizations, []);
+
+    const sensorsResp = await fetch(`${baseUrl}/api/sensors/heartbeat`);
+    assert.equal(sensorsResp.status, 200);
+    const sensorsJson: any = await sensorsResp.json();
+    assert.deepEqual(sensorsJson.sensors, []);
+
+    // 3. ML Status reads model_comparison.csv benchmarks
+    const mlResp = await fetch(`${baseUrl}/api/ml/status`);
+    assert.equal(mlResp.status, 200);
+    const mlJson: any = await mlResp.json();
+    assert.ok(Array.isArray(mlJson.benchmark_models));
+    assert.ok(mlJson.benchmark_models.some((m: any) => m.model_name === 'Isolation Forest'));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('4. AttackTopologyGraph and MitreAttackMatrix render attacker paths and ATT&CK techniques', () => {
+  const sampleAlerts: any[] = [
+    {
+      id: 'a-1',
+      severity: 'CRITICAL',
+      event: 'SQL Injection Probe & Data Exfiltration',
+      ip: '185.220.101.47',
+      asset: 'db-cluster-primary',
+      timestamp: new Date().toISOString(),
+      status: 'UNREVIEWED',
+      confidence: 96,
+      payloadSnippet: 'UNION SELECT * FROM users',
+      geoOrigin: 'FRA / DE',
+      attackVector: 'SQLi -> Exfil',
+    },
+  ];
+  const sampleIncidents: any[] = [
+    {
+      id: 'inc-1',
+      title: 'Kill-Chain Campaign',
+      severity: 'CRITICAL',
+      status: 'CONTAINED',
+      source_ip: '185.220.101.47',
+      target_asset: 'db-cluster-primary',
+      attack_vector: 'Port Scan -> Brute Force -> SQLi -> Exfiltration',
+      confidence: 98,
+      risk_score: 96,
+      first_seen_at: new Date().toISOString(),
+      last_seen_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ];
+
+  const topoHtml = renderToStaticMarkup(
+    React.createElement(AttackTopologyGraph, {
+      alerts: sampleAlerts,
+      incidents: sampleIncidents,
+    })
+  );
+  assert.match(topoHtml, /185\.220\.101\.47/);
+  assert.match(topoHtml, /db-cluster-primary/);
+  assert.match(topoHtml, /Interactive Attack Topology/);
+
+  const matrixHtml = renderToStaticMarkup(
+    React.createElement(MitreAttackMatrix, {
+      alerts: sampleAlerts,
+      incidents: sampleIncidents,
+    })
+  );
+  assert.match(matrixHtml, /T1046/);
+  assert.match(matrixHtml, /T1110/);
+  assert.match(matrixHtml, /T1190/);
+  assert.match(matrixHtml, /T1041/);
 });

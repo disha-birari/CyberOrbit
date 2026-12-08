@@ -20,8 +20,6 @@ class ScoringConfig:
         }
     )
 
-from backend.config.settings import settings
-
     asset_criticality_multipliers: Dict[str, float] = field(
         default_factory=lambda: dict(settings.ASSET_CRITICALITY_MULTIPLIERS)
     )
