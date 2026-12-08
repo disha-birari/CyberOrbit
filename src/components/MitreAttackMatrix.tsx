@@ -98,7 +98,9 @@ export const MitreAttackMatrix: React.FC<MitreAttackMatrixProps> = ({ alerts, in
     return hits;
   }, [alerts, incidents]);
 
-  const coveredCount = Array.from(techniqueHits.values()).filter((h) => h.count > 0).length;
+  const coveredCount = Array.from(techniqueHits.values()).filter(
+    (h: { count: number; examples: string[] }) => h.count > 0
+  ).length;
   const totalTechniques = ATTCK_MATRIX.reduce((acc, c) => acc + c.techniques.length, 0);
 
   const cellStyle = (count: number, isSelected: boolean) => {

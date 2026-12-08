@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { ExternalLink, Network, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
-import { AnomalyEvent, CyberIncident, ResponseActionRecord } from '../types';
+import { AnomalyEvent, CyberIncident } from '../types';
+
+interface ResponseActionItem {
+  action_type: string;
+  target: string;
+  status: string;
+}
 
 interface AttackTopologyGraphProps {
   alerts: AnomalyEvent[];
   incidents: CyberIncident[];
-  responseActions?: ResponseActionRecord[];
+  responseActions?: ResponseActionItem[];
   onInspectEntity?: (target: string) => void;
 }
 

@@ -32,6 +32,11 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     await page.getByRole('button', { name: /ML Ops/i }).click();
     await expect(page.getByText(/ML Model Ops & Explainability/i)).toBeVisible();
 
+    // Navigate to Attack Replay & verify Topology Graph + MITRE ATT&CK Matrix
+    await page.getByRole('button', { name: /Attack Replay/i }).click();
+    await expect(page.getByText(/Interactive Attack Topology & Asset Graph/i)).toBeVisible();
+    await expect(page.getByText(/MITRE ATT&CK Coverage Matrix/i)).toBeVisible();
+
     // Navigate to Reports & verify PDF export endpoint
     await page.getByRole('button', { name: /Reports/i }).click();
     await expect(page.getByText(/Security Executive Reports/i)).toBeVisible();
