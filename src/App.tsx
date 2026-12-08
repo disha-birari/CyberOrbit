@@ -52,6 +52,12 @@ const AlertsConsoleView = lazy(() =>
 const RulesEngineView = lazy(() =>
   import('./views/RulesEngineView').then((m) => ({ default: m.RulesEngineView }))
 );
+const SensorsView = lazy(() =>
+  import('./views/SensorsView').then((m) => ({ default: m.SensorsView }))
+);
+const MlOpsView = lazy(() =>
+  import('./views/MlOpsView').then((m) => ({ default: m.MlOpsView }))
+);
 const AttackReplayView = lazy(() =>
   import('./views/AttackReplayView').then((m) => ({ default: m.AttackReplayView }))
 );
@@ -699,6 +705,10 @@ function CyberOrbitApp() {
               onReorderRule={reorderRule}
             />
           )}
+
+          {activeTab === 'sensors' && <SensorsView onTriggerToast={triggerToast} />}
+
+          {activeTab === 'mlops' && <MlOpsView onTriggerToast={triggerToast} />}
 
           {activeTab === 'replay' && (
             <AttackReplayView onInspectEntity={setInspectedEntity} />

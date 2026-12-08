@@ -7,6 +7,8 @@ export const AuditLogsView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState<string>('ALL');
+  const [actorFilter, setActorFilter] = useState<string>('ALL');
+  const [timeWindow, setTimeWindow] = useState<'ALL' | '24H' | '7D'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   const loadLogs = useCallback(async () => {
@@ -26,18 +28,52 @@ export const AuditLogsView: React.FC = () => {
     void loadLogs();
   }, [loadLogs]);
 
+  const uniqueActors = useMemo(() => {
+    const actors = new Set<string>();
+    for (const l of logs) {
+      if (l.user) actors.add(l.user);
+    }
+    return Array.from(actors).sort();
+  }, [logs]);
+
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const now = Date.now();
+    const cutoffMs =
+      timeWindow === '24H'
+        ? now - 24 * 3600_000
+        : timeWindow === '7D'
+        ? now - 7 * 24 * 3600_000
+        : 0;
+
     return logs.filter((entry) => {
       const matchesAction = actionFilter === 'ALL' || entry.action === actionFilter;
+      const matchesActor = actorFilter === 'ALL' || entry.user === actorFilter;
+      const matchesTime =
+        cutoffMs === 0 || new Date(entry.timestamp).getTime() >= cutoffMs;
       const matchesQuery =
         !q ||
         String(entry.user || '').toLowerCase().includes(q) ||
         String(entry.entity || '').toLowerCase().includes(q) ||
-        String(entry.action || '').toLowerCase().includes(q);
-      return matchesAction && matchesQuery;
+        String(entry.action || '').toLowerCase().includes(q) ||
+        JSON.stringify(entry.new_value ?? '').toLowerCase().includes(q);
+      return matchesAction && matchesActor && matchesTime && matchesQuery;
     });
-  }, [logs, actionFilter, searchQuery]);
+  }, [logs, actionFilter, actorFilter, timeWindow, searchQuery]);
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(filteredLogs, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cyberorbit-audit-trail-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const handleExportCsv = () => {
     const escapeCsv = (val: unknown) => {
@@ -97,6 +133,14 @@ export const AuditLogsView: React.FC = () => {
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV ({filteredLogs.length})</span>
           </button>
+          <button
+            onClick={handleExportJson}
+            disabled={filteredLogs.length === 0}
+            className="bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] px-4 py-2 rounded-full font-bold text-xs border border-[#d4deda] cursor-pointer flex items-center gap-1.5 disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export JSON</span>
+          </button>
         </div>
       </div>
 
@@ -124,6 +168,29 @@ export const AuditLogsView: React.FC = () => {
               {act}
             </option>
           ))}
+        </select>
+
+        <select
+          value={actorFilter}
+          onChange={(e) => setActorFilter(e.target.value)}
+          className="bg-[#f0f5f3] text-[#253835] text-xs font-bold px-3.5 py-2 rounded-full border border-[#d4deda] outline-none cursor-pointer"
+        >
+          <option value="ALL">ALL ACTORS ({uniqueActors.length})</option>
+          {uniqueActors.map((actor) => (
+            <option key={actor} value={actor}>
+              {actor}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={timeWindow}
+          onChange={(e) => setTimeWindow(e.target.value as 'ALL' | '24H' | '7D')}
+          className="bg-[#f0f5f3] text-[#253835] text-xs font-bold px-3.5 py-2 rounded-full border border-[#d4deda] outline-none cursor-pointer"
+        >
+          <option value="ALL">All Time</option>
+          <option value="24H">Last 24 Hours</option>
+          <option value="7D">Last 7 Days</option>
         </select>
       </div>
 
