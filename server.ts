@@ -860,6 +860,123 @@ Respond strictly with a JSON object matching this schema:
     return res.json({ ...record, soar_dispatched: soarDispatched });
   });
 
+  // Temporary IP Ban TTL & Auto-Rollback Sweeper
+  const sweepExpiredBlockIps = async (ownerId?: string | null) => {
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const expiredRecords: any[] = [];
+
+    if (supabaseServer) {
+      try {
+        let q = supabaseServer
+          .from('response_actions')
+          .select('*')
+          .eq('action', 'BLOCK_IP')
+          .in('status', ['SIMULATED', 'EXECUTED', 'APPROVED'])
+          .not('expires_at', 'is', null)
+          .lte('expires_at', nowIso)
+          .limit(25);
+        if (ownerId) q = q.eq('owner_id', ownerId);
+        const { data } = await q;
+        if (Array.isArray(data)) expiredRecords.push(...data);
+      } catch {
+        // Non-fatal
+      }
+    } else {
+      for (const r of memoryResponseActions) {
+        if (
+          String(r.action).toUpperCase() === 'BLOCK_IP' &&
+          ['SIMULATED', 'EXECUTED', 'APPROVED'].includes(String(r.status).toUpperCase()) &&
+          r.expires_at &&
+          new Date(r.expires_at).getTime() <= nowMs &&
+          (!ownerId || r.owner_id === ownerId)
+        ) {
+          expiredRecords.push(r);
+        }
+      }
+    }
+
+    const rolledBack: any[] = [];
+    for (const rec of expiredRecords) {
+      const prefix = enableActiveContainment ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[SIMULATED]';
+      const cmd = `${prefix} iptables -D INPUT -s ${rec.target} -j DROP`;
+      let unblockStatus = 'SIMULATED';
+
+      if (enableActiveContainment) {
+        try {
+          const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+          const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+          const pyCmd = `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(rec.target))})))`;
+          await new Promise<void>((resolve) => {
+            const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
+            p.on('close', () => resolve());
+            p.on('error', () => resolve());
+          });
+          unblockStatus = 'EXECUTED';
+        } catch {
+          unblockStatus = 'SIMULATED';
+        }
+      }
+
+      const unblockRecord: Record<string, any> = {
+        id: crypto.randomUUID(),
+        ...(rec.owner_id ? { owner_id: rec.owner_id } : {}),
+        requested_by: 'TTL Auto-Rollback Scheduler',
+        approved_by: 'System TTL Expiry',
+        action: 'UNBLOCK_IP',
+        target: rec.target,
+        reason: `Automatic TTL expiry rollback for BLOCK_IP (${rec.ttl_minutes || 60}m)`,
+        timestamp: nowIso,
+        status: unblockStatus,
+        command_executed: cmd,
+        incident_id: rec.incident_id || null,
+      };
+
+      if (supabaseServer) {
+        await supabaseServer
+          .from('response_actions')
+          .update({ status: 'EXPIRED' })
+          .eq('id', rec.id);
+        await supabaseServer.from('response_actions').insert([unblockRecord]);
+      } else {
+        rec.status = 'EXPIRED';
+        memoryResponseActions.unshift(unblockRecord);
+      }
+
+      await persistAuditEntry({
+        id: crypto.randomUUID(),
+        ...(rec.owner_id ? { owner_id: rec.owner_id } : {}),
+        user: 'System TTL Scheduler',
+        action: 'RESPONSE_APPROVED',
+        entity: unblockRecord.id,
+        old_value: { expired_block_id: rec.id, status: rec.status },
+        new_value: { action: 'UNBLOCK_IP', target: rec.target, status: unblockStatus },
+        timestamp: nowIso,
+      });
+
+      await dispatchSoarWebhook({
+        event: 'block_ip_ttl_expired',
+        action: 'UNBLOCK_IP',
+        target: rec.target,
+        expired_action_id: rec.id,
+        command_executed: cmd,
+      });
+
+      rolledBack.push(unblockRecord);
+    }
+
+    return rolledBack;
+  };
+
+  setInterval(() => {
+    void sweepExpiredBlockIps();
+  }, 30_000).unref();
+
+  app.post('/api/response-actions/sweep-expired', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rolledBack = await sweepExpiredBlockIps(req.actor?.userId ?? null);
+    return res.json({ ok: true, rolled_back_count: rolledBack.length, rolled_back: rolledBack });
+  });
+
   // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST, INVESTIGATE_HOST)
   app.post('/api/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const { action, target, reason, incident_id } = req.body || {};
@@ -1930,6 +2047,236 @@ Respond strictly with a JSON object matching this schema:
       return res.status(500).json({ error: error.message });
     }
     return res.json({ ok: true, id: req.params.id });
+  });
+
+  // Configurable SOAR Playbooks (If-This-Then-That)
+  const memorySoarPlaybooks: any[] = [];
+
+  app.get('/api/playbooks', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (supabaseServer && req.actor?.userId) {
+      const { data, error } = await supabaseServer
+        .from('soar_playbooks')
+        .select('*')
+        .eq('owner_id', req.actor.userId)
+        .order('created_at', { ascending: false });
+      if (!error && Array.isArray(data)) {
+        return res.json({ playbooks: data });
+      }
+    }
+    const list = req.actor?.userId
+      ? memorySoarPlaybooks.filter((p) => p.owner_id === req.actor?.userId)
+      : memorySoarPlaybooks;
+    return res.json({ playbooks: list });
+  });
+
+  app.post('/api/playbooks', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const body = req.body || {};
+    const name = String(body.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Playbook name is required.' });
+    const triggerSeverity = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'ANY'].includes(
+      String(body.trigger_severity || '').toUpperCase()
+    )
+      ? String(body.trigger_severity).toUpperCase()
+      : 'CRITICAL';
+    const ttlMinutes = Math.max(5, Math.min(43200, Number(body.action_block_ttl_minutes || 60)));
+    const nowIso = new Date().toISOString();
+    const record: Record<string, any> = {
+      id: crypto.randomUUID(),
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+      name,
+      description: String(body.description || '').trim() || null,
+      enabled: body.enabled !== false,
+      trigger_severity: triggerSeverity,
+      require_threat_intel: Boolean(body.require_threat_intel),
+      action_notify_webhook: body.action_notify_webhook !== false,
+      action_queue_block_ip: body.action_queue_block_ip !== false,
+      action_block_ttl_minutes: ttlMinutes,
+      action_auto_create_incident: body.action_auto_create_incident !== false,
+      execution_count: 0,
+      last_triggered_at: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    if (supabaseServer && req.actor?.userId) {
+      const { data, error } = await supabaseServer
+        .from('soar_playbooks')
+        .insert([record])
+        .select()
+        .single();
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, playbook: data });
+    }
+    memorySoarPlaybooks.unshift(record);
+    return res.json({ ok: true, playbook: record });
+  });
+
+  app.patch('/api/playbooks/:id', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { id } = req.params;
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (typeof req.body?.enabled === 'boolean') patch.enabled = req.body.enabled;
+    if (typeof req.body?.name === 'string' && req.body.name.trim()) patch.name = req.body.name.trim();
+
+    if (supabaseServer && req.actor?.userId) {
+      const { data, error } = await supabaseServer
+        .from('soar_playbooks')
+        .update(patch)
+        .eq('id', id)
+        .eq('owner_id', req.actor.userId)
+        .select()
+        .maybeSingle();
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, playbook: data });
+    }
+    const found = memorySoarPlaybooks.find((p) => p.id === id);
+    if (!found) return res.status(404).json({ error: 'Playbook not found.' });
+    Object.assign(found, patch);
+    return res.json({ ok: true, playbook: found });
+  });
+
+  app.delete('/api/playbooks/:id', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { id } = req.params;
+    if (supabaseServer && req.actor?.userId) {
+      const { error } = await supabaseServer
+        .from('soar_playbooks')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', req.actor.userId);
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, id });
+    }
+    const idx = memorySoarPlaybooks.findIndex((p) => p.id === id);
+    if (idx >= 0) memorySoarPlaybooks.splice(idx, 1);
+    return res.json({ ok: true, id });
+  });
+
+  app.post('/api/playbooks/evaluate', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const severity = String(req.body?.severity || 'CRITICAL').toUpperCase();
+    const ip = String(req.body?.ip || '185.220.101.47').trim();
+    const asset = String(req.body?.asset || 'edge-api-01').trim();
+    const eventName = String(req.body?.event || 'Critical Threat Intel Match').trim();
+    let threatIntelMatch = Boolean(req.body?.threat_intel_match);
+
+    if (!threatIntelMatch && supabaseServer && ip) {
+      const { data: ioc } = await supabaseServer
+        .from('threat_indicators')
+        .select('id')
+        .eq('indicator', ip)
+        .limit(1)
+        .maybeSingle();
+      if (ioc) threatIntelMatch = true;
+    }
+
+    let playbooks: any[] = memorySoarPlaybooks;
+    if (supabaseServer && req.actor?.userId) {
+      const { data } = await supabaseServer
+        .from('soar_playbooks')
+        .select('*')
+        .eq('owner_id', req.actor.userId)
+        .eq('enabled', true);
+      if (Array.isArray(data)) playbooks = data;
+    } else {
+      playbooks = memorySoarPlaybooks.filter((p) => p.enabled);
+    }
+
+    const nowIso = new Date().toISOString();
+    const matchedResults: any[] = [];
+
+    for (const pb of playbooks) {
+      const sevMatches = pb.trigger_severity === 'ANY' || pb.trigger_severity === severity;
+      const tiMatches = !pb.require_threat_intel || threatIntelMatch;
+      if (!sevMatches || !tiMatches) continue;
+
+      let incidentId: string | null = null;
+      let queuedActionId: string | null = null;
+      let webhookSent = false;
+
+      if (pb.action_auto_create_incident && supabaseServer && req.actor?.userId) {
+        incidentId = `inc-pb-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        await supabaseServer.from('incidents').insert([
+          {
+            id: incidentId,
+            owner_id: req.actor.userId,
+            title: `[Playbook: ${pb.name}] ${eventName}`,
+            severity,
+            status: 'OPEN',
+            source_ip: ip,
+            target_asset: asset,
+            attack_vector: pb.name,
+            confidence: 95,
+            risk_score: severity === 'CRITICAL' ? 94 : 78,
+            alert_count: 1,
+            summary: `Automatically opened by SOAR Playbook "${pb.name}" for ${ip} targeting ${asset}.`,
+            first_seen_at: nowIso,
+            last_seen_at: nowIso,
+          },
+        ]);
+      }
+
+      if (pb.action_queue_block_ip) {
+        queuedActionId = crypto.randomUUID();
+        const actionRec: Record<string, any> = {
+          id: queuedActionId,
+          ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+          requested_by: `SOAR Playbook: ${pb.name}`,
+          approved_by: 'Pending Analyst Review',
+          action: 'BLOCK_IP',
+          target: ip,
+          reason: `Playbook "${pb.name}" matched (${severity}${threatIntelMatch ? ' + Threat Intel' : ''}) — TTL ${pb.action_block_ttl_minutes}m`,
+          timestamp: nowIso,
+          status: 'PENDING',
+          ttl_minutes: pb.action_block_ttl_minutes || 60,
+          incident_id: incidentId,
+        };
+        if (supabaseServer) {
+          await supabaseServer.from('response_actions').insert([actionRec]);
+        } else {
+          memoryResponseActions.unshift(actionRec);
+        }
+      }
+
+      if (pb.action_notify_webhook) {
+        webhookSent = await dispatchSoarWebhook({
+          event: 'soar_playbook_triggered',
+          playbook: pb.name,
+          severity,
+          ip,
+          asset,
+          threat_intel_match: threatIntelMatch,
+          queued_block_ip: Boolean(queuedActionId),
+          incident_id: incidentId,
+        });
+      }
+
+      if (supabaseServer && req.actor?.userId) {
+        await supabaseServer
+          .from('soar_playbooks')
+          .update({
+            execution_count: Number(pb.execution_count || 0) + 1,
+            last_triggered_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', pb.id);
+      } else {
+        pb.execution_count = Number(pb.execution_count || 0) + 1;
+        pb.last_triggered_at = nowIso;
+      }
+
+      matchedResults.push({
+        playbook_id: pb.id,
+        playbook_name: pb.name,
+        incident_id: incidentId,
+        queued_action_id: queuedActionId,
+        webhook_sent: webhookSent,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      evaluated_count: playbooks.length,
+      triggered_count: matchedResults.length,
+      triggered: matchedResults,
+    });
   });
 
   // STIX / TAXII 2.1 Feed Polling Endpoint

@@ -329,9 +329,35 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
 
       {/* Decision Audit Log Table */}
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
-        <h3 className="font-display text-base font-extrabold text-[#253835] m-0 mb-4 flex items-center gap-2">
-          <Activity className="w-4 h-4 text-[#334d4a]" />
-          <span>Response Decisions Audit Log ({historyActions.length})</span>
+        <h3 className="font-display text-base font-extrabold text-[#253835] m-0 mb-4 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-[#334d4a]" />
+            <span>Response Decisions Audit Log ({historyActions.length})</span>
+          </span>
+          {permissions.canApproveResponseActions && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await authorizedFetch('/api/response-actions/sweep-expired', {
+                    method: 'POST',
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (res.ok) {
+                    onTriggerToast(
+                      `TTL Sweep complete: ${data.rolled_back_count ?? 0} expired IP block(s) rolled back`
+                    );
+                    await fetchActions();
+                  }
+                } catch {
+                  // Non-fatal
+                }
+              }}
+              className="px-3 py-1 rounded-full bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] text-[11px] font-bold border border-[#d4deda] cursor-pointer"
+            >
+              Sweep Expired TTLs
+            </button>
+          )}
         </h3>
 
         <div className="overflow-x-auto">
@@ -360,6 +386,11 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                     </td>
                     <td className="py-3 px-3 text-[#334d4a]">
                       <div className="font-medium">{rec.reason}</div>
+                      {rec.expires_at && (
+                        <div className="text-[10px] font-mono-code text-[#b8821a] mt-0.5">
+                          TTL {rec.ttl_minutes ?? 60}m · Expires: {new Date(rec.expires_at).toLocaleString()}
+                        </div>
+                      )}
                       {rec.command_executed && (
                         <code className="text-[10px] text-[#6c8582] block mt-0.5">{rec.command_executed}</code>
                       )}

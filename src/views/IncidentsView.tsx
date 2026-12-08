@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer';
 import { HumanInTheLoopResponsePanel } from '../components/HumanInTheLoopResponsePanel';
+import { SoarPlaybooksPanel } from '../components/SoarPlaybooksPanel';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 import {
   ShieldAlert,
@@ -289,6 +290,12 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
 
       {/* Human-in-the-Loop AI Response Control Panel */}
       <HumanInTheLoopResponsePanel onTriggerToast={onTriggerToast} />
+
+      {/* Configurable SOAR Playbooks */}
+      <SoarPlaybooksPanel
+        onTriggerToast={onTriggerToast}
+        onPlaybookTriggered={() => void reload()}
+      />
 
       {/* Main Incident List Table */}
       <div className="bg-white rounded-[28px] p-6 border border-[#d4deda] shadow-xs">
