@@ -67,6 +67,10 @@ DROP POLICY IF EXISTS "Public select access for alerts" ON public.alerts;
 DROP POLICY IF EXISTS "RBAC Alerts Insert" ON public.alerts;
 DROP POLICY IF EXISTS "RBAC Alerts Update" ON public.alerts;
 DROP POLICY IF EXISTS "RBAC Alerts Delete" ON public.alerts;
+DROP POLICY IF EXISTS "Tenant Alerts Select" ON public.alerts;
+DROP POLICY IF EXISTS "Tenant Alerts Insert" ON public.alerts;
+DROP POLICY IF EXISTS "Tenant Alerts Update" ON public.alerts;
+DROP POLICY IF EXISTS "Tenant Alerts Delete" ON public.alerts;
 
 CREATE POLICY "Tenant Alerts Select" ON public.alerts
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
@@ -82,6 +86,8 @@ CREATE POLICY "Tenant Alerts Delete" ON public.alerts
 -- Alert Status History & Notes
 DROP POLICY IF EXISTS "Select alert status history" ON public.alert_status_history;
 DROP POLICY IF EXISTS "Insert alert status history RBAC" ON public.alert_status_history;
+DROP POLICY IF EXISTS "Tenant Alert History Select" ON public.alert_status_history;
+DROP POLICY IF EXISTS "Tenant Alert History Insert" ON public.alert_status_history;
 CREATE POLICY "Tenant Alert History Select" ON public.alert_status_history
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Alert History Insert" ON public.alert_status_history
@@ -89,6 +95,8 @@ CREATE POLICY "Tenant Alert History Insert" ON public.alert_status_history
 
 DROP POLICY IF EXISTS "Select alert notes" ON public.alert_notes;
 DROP POLICY IF EXISTS "Insert alert notes RBAC" ON public.alert_notes;
+DROP POLICY IF EXISTS "Tenant Alert Notes Select" ON public.alert_notes;
+DROP POLICY IF EXISTS "Tenant Alert Notes Insert" ON public.alert_notes;
 CREATE POLICY "Tenant Alert Notes Select" ON public.alert_notes
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Alert Notes Insert" ON public.alert_notes
@@ -97,6 +105,8 @@ CREATE POLICY "Tenant Alert Notes Insert" ON public.alert_notes
 -- Network Events & Traffic Metrics
 DROP POLICY IF EXISTS "Public select access for network_events" ON public.network_events;
 DROP POLICY IF EXISTS "Public insert access for network_events" ON public.network_events;
+DROP POLICY IF EXISTS "Tenant Network Events Select" ON public.network_events;
+DROP POLICY IF EXISTS "Tenant Network Events Insert" ON public.network_events;
 CREATE POLICY "Tenant Network Events Select" ON public.network_events
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Network Events Insert" ON public.network_events
@@ -104,6 +114,8 @@ CREATE POLICY "Tenant Network Events Insert" ON public.network_events
 
 DROP POLICY IF EXISTS "Public select access for traffic_metrics" ON public.traffic_metrics;
 DROP POLICY IF EXISTS "Public insert access for traffic_metrics" ON public.traffic_metrics;
+DROP POLICY IF EXISTS "Tenant Traffic Metrics Select" ON public.traffic_metrics;
+DROP POLICY IF EXISTS "Tenant Traffic Metrics Insert" ON public.traffic_metrics;
 CREATE POLICY "Tenant Traffic Metrics Select" ON public.traffic_metrics
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Traffic Metrics Insert" ON public.traffic_metrics
@@ -113,6 +125,8 @@ CREATE POLICY "Tenant Traffic Metrics Insert" ON public.traffic_metrics
 DROP POLICY IF EXISTS "Public select access for incidents" ON public.incidents;
 DROP POLICY IF EXISTS "Public insert/update access for incidents" ON public.incidents;
 DROP POLICY IF EXISTS "RBAC Incidents Modify" ON public.incidents;
+DROP POLICY IF EXISTS "Tenant Incidents Select" ON public.incidents;
+DROP POLICY IF EXISTS "Tenant Incidents Manage" ON public.incidents;
 CREATE POLICY "Tenant Incidents Select" ON public.incidents
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Incidents Manage" ON public.incidents
@@ -124,6 +138,8 @@ CREATE POLICY "Tenant Incidents Manage" ON public.incidents
 DROP POLICY IF EXISTS "Public select access for security_rules" ON public.security_rules;
 DROP POLICY IF EXISTS "Public manage access for security_rules" ON public.security_rules;
 DROP POLICY IF EXISTS "RBAC Security Rules Manage" ON public.security_rules;
+DROP POLICY IF EXISTS "Tenant Security Rules Select" ON public.security_rules;
+DROP POLICY IF EXISTS "Tenant Security Rules Manage" ON public.security_rules;
 CREATE POLICY "Tenant Security Rules Select" ON public.security_rules
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Security Rules Manage" ON public.security_rules
@@ -133,6 +149,8 @@ CREATE POLICY "Tenant Security Rules Manage" ON public.security_rules
 
 -- Threat Indicators & Notifications & Response Actions & Audit Logs
 DROP POLICY IF EXISTS "Public select access for threat_indicators" ON public.threat_indicators;
+DROP POLICY IF EXISTS "Tenant Threat Indicators Select" ON public.threat_indicators;
+DROP POLICY IF EXISTS "Tenant Threat Indicators Manage" ON public.threat_indicators;
 CREATE POLICY "Tenant Threat Indicators Select" ON public.threat_indicators
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Threat Indicators Manage" ON public.threat_indicators
@@ -142,6 +160,8 @@ CREATE POLICY "Tenant Threat Indicators Manage" ON public.threat_indicators
 
 DROP POLICY IF EXISTS "RBAC Response Actions Select" ON public.response_actions;
 DROP POLICY IF EXISTS "RBAC Response Actions Manage" ON public.response_actions;
+DROP POLICY IF EXISTS "Tenant Response Actions Select" ON public.response_actions;
+DROP POLICY IF EXISTS "Tenant Response Actions Manage" ON public.response_actions;
 CREATE POLICY "Tenant Response Actions Select" ON public.response_actions
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Response Actions Manage" ON public.response_actions
@@ -150,6 +170,7 @@ CREATE POLICY "Tenant Response Actions Manage" ON public.response_actions
     WITH CHECK (auth.uid() IS NOT NULL AND owner_id = auth.uid() AND public.get_user_role() IN ('ADMIN', 'SOC_LEAD'));
 
 DROP POLICY IF EXISTS "Tenant Notifications Select" ON public.notifications;
+DROP POLICY IF EXISTS "Tenant Notifications Manage" ON public.notifications;
 CREATE POLICY "Tenant Notifications Select" ON public.notifications
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Notifications Manage" ON public.notifications
@@ -158,6 +179,7 @@ CREATE POLICY "Tenant Notifications Manage" ON public.notifications
     WITH CHECK (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 
 DROP POLICY IF EXISTS "Tenant Audit Logs Select" ON public.audit_logs;
+DROP POLICY IF EXISTS "Tenant Audit Logs Insert" ON public.audit_logs;
 CREATE POLICY "Tenant Audit Logs Select" ON public.audit_logs
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Audit Logs Insert" ON public.audit_logs
@@ -165,6 +187,8 @@ CREATE POLICY "Tenant Audit Logs Insert" ON public.audit_logs
 
 DROP POLICY IF EXISTS "Select security knowledge embeddings" ON public.security_knowledge_embeddings;
 DROP POLICY IF EXISTS "RBAC Manage security knowledge embeddings" ON public.security_knowledge_embeddings;
+DROP POLICY IF EXISTS "Tenant Knowledge Select" ON public.security_knowledge_embeddings;
+DROP POLICY IF EXISTS "Tenant Knowledge Manage" ON public.security_knowledge_embeddings;
 CREATE POLICY "Tenant Knowledge Select" ON public.security_knowledge_embeddings
     FOR SELECT USING (auth.uid() IS NOT NULL AND owner_id = auth.uid());
 CREATE POLICY "Tenant Knowledge Manage" ON public.security_knowledge_embeddings

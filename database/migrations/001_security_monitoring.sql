@@ -295,6 +295,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'threat_indicators' AND policyname = 'Public select access for threat_indicators') THEN
         CREATE POLICY "Public select access for threat_indicators" ON public.threat_indicators FOR SELECT USING (true);
     END IF;
+END $$;
 
 -- ==========================================
 -- 9. USER_PROFILES TABLE & ROLE-BASED ACCESS CONTROL (RBAC)
@@ -319,6 +320,8 @@ RETURNS TEXT AS $$
 $$ LANGUAGE sql SECURITY DEFINER STABLE;
 
 -- RLS POLICIES: Database level enforcement preventing VIEWER roles from modifying data
+DO $$
+BEGIN
 -- 1. User Profiles RLS
 IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'user_profiles' AND policyname = 'Read user profiles') THEN
     CREATE POLICY "Read user profiles" ON public.user_profiles FOR SELECT USING (true);
