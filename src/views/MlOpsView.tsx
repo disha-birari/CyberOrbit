@@ -73,6 +73,7 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
   const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
+  const [researchBenchmark, setResearchBenchmark] = useState<Record<string, any> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadMlStatus = useCallback(async () => {
@@ -87,6 +88,7 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setMetadata(data.metadata || {});
       setBenchmarks(Array.isArray(data.benchmark_models) ? data.benchmark_models : []);
+      setResearchBenchmark(data.research_benchmark || null);
       setMlAlerts(Array.isArray(data.recent_ml_alerts) ? data.recent_ml_alerts : []);
 
       if (driftRes.ok) {
@@ -432,6 +434,97 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
         )}
       </div>
 
+      {/* Quantitative Research Benchmark Suite (from backend/ml/reports/research_benchmark.json) */}
+      {researchBenchmark && (
+        <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm space-y-4">
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h3 className="font-display text-base font-extrabold text-[#253835] m-0">
+                Quantitative Research Benchmark Suite
+              </h3>
+              <p className="text-xs text-[#6c8582] m-0">
+                Empirical results from `backend/ml/benchmark_research.py` (`research_benchmark.json`)
+              </p>
+            </div>
+            {researchBenchmark.generated_at && (
+              <span className="text-[10px] font-mono-code text-[#6c8582]">
+                Generated: {new Date(researchBenchmark.generated_at).toLocaleString()}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {researchBenchmark.experiment_1_debate && (
+              <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] space-y-2 text-xs">
+                <div className="font-extrabold text-[#334d4a]">
+                  Exp 1: {researchBenchmark.experiment_1_debate.name}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Single-Pass FP Rate</div>
+                    <div className="text-base font-extrabold text-[#d94b4b]">
+                      {Math.round((researchBenchmark.experiment_1_debate.single_pass_fp_rate || 0) * 100)}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">3-Agent Debate FP Rate</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      {Math.round((researchBenchmark.experiment_1_debate.debate_fp_rate || 0) * 100)}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">FP Reduction</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_1_debate.false_positive_reduction_pct}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Disagreement Catch</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_1_debate.disagreement_catch_rate_pct}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {researchBenchmark.experiment_2_drift && (
+              <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] space-y-2 text-xs">
+                <div className="font-extrabold text-[#334d4a]">
+                  Exp 2: {researchBenchmark.experiment_2_drift.name}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 Before Adaptation</div>
+                    <div className="text-base font-extrabold text-[#b8821a]">
+                      {researchBenchmark.experiment_2_drift.f1_before_adaptation}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 After Retraining</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      {researchBenchmark.experiment_2_drift.f1_after_retraining}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 Recovery Delta</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      +{researchBenchmark.experiment_2_drift.f1_recovery_delta}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Detected Drift PSI</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_2_drift.overall_psi}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Recent ML Detections & Feature Contributions + False Positive Feedback */}
       <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm">
         <div className="flex items-center gap-2 mb-4">
@@ -537,6 +630,97 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
           </div>
         )}
       </div>
+
+      {/* Quantitative Research Benchmark Suite (from backend/ml/reports/research_benchmark.json) */}
+      {researchBenchmark && (
+        <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm space-y-4">
+          <div className="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h3 className="font-display text-base font-extrabold text-[#253835] m-0">
+                Quantitative Research Benchmark Suite
+              </h3>
+              <p className="text-xs text-[#6c8582] m-0">
+                Empirical results from `backend/ml/benchmark_research.py` (`research_benchmark.json`)
+              </p>
+            </div>
+            {researchBenchmark.generated_at && (
+              <span className="text-[10px] font-mono-code text-[#6c8582]">
+                Generated: {new Date(researchBenchmark.generated_at).toLocaleString()}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {researchBenchmark.experiment_1_debate && (
+              <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] space-y-2 text-xs">
+                <div className="font-extrabold text-[#334d4a]">
+                  Exp 1: {researchBenchmark.experiment_1_debate.name}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Single-Pass FP Rate</div>
+                    <div className="text-base font-extrabold text-[#d94b4b]">
+                      {Math.round((researchBenchmark.experiment_1_debate.single_pass_fp_rate || 0) * 100)}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">3-Agent Debate FP Rate</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      {Math.round((researchBenchmark.experiment_1_debate.debate_fp_rate || 0) * 100)}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">FP Reduction</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_1_debate.false_positive_reduction_pct}%
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Disagreement Catch</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_1_debate.disagreement_catch_rate_pct}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {researchBenchmark.experiment_2_drift && (
+              <div className="bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda] space-y-2 text-xs">
+                <div className="font-extrabold text-[#334d4a]">
+                  Exp 2: {researchBenchmark.experiment_2_drift.name}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 Before Adaptation</div>
+                    <div className="text-base font-extrabold text-[#b8821a]">
+                      {researchBenchmark.experiment_2_drift.f1_before_adaptation}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 After Retraining</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      {researchBenchmark.experiment_2_drift.f1_after_retraining}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">F1 Recovery Delta</div>
+                    <div className="text-base font-extrabold text-[#2d9d78]">
+                      +{researchBenchmark.experiment_2_drift.f1_recovery_delta}
+                    </div>
+                  </div>
+                  <div className="bg-white p-2.5 rounded-xl border border-[#d4deda]">
+                    <div className="text-[10px] text-[#6c8582] font-bold">Detected Drift PSI</div>
+                    <div className="text-base font-extrabold text-[#253835]">
+                      {researchBenchmark.experiment_2_drift.overall_psi}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

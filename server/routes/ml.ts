@@ -61,9 +61,14 @@ export function createMlRouter(options: {
         if (Array.isArray(data)) mlAlerts = data;
       }
 
+      const researchPath = path.join(process.cwd(), 'backend', 'ml', 'reports', 'research_benchmark.json');
+      const rawResearch = await fs.readFile(researchPath, 'utf8').catch(() => '');
+      const researchBenchmark = rawResearch ? JSON.parse(rawResearch) : null;
+
       return res.json({
         metadata,
         benchmark_models: benchmarkModels,
+        research_benchmark: researchBenchmark,
         recent_ml_alerts: mlAlerts,
       });
     } catch (err: any) {
