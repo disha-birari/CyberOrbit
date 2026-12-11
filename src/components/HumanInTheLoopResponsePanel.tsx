@@ -14,6 +14,14 @@ import {
   Lock,
 } from 'lucide-react';
 
+export interface BlastRadiusReport {
+  active_legitimate_flows: number;
+  unique_peer_hosts: number;
+  is_critical_infrastructure: boolean;
+  collateral_risk: 'LOW' | 'MEDIUM' | 'HIGH';
+  safer_alternative?: string | null;
+}
+
 export interface ResponseActionRecordUI {
   id: string;
   requested_by: string;
@@ -26,6 +34,7 @@ export interface ResponseActionRecordUI {
   command_executed?: string | null;
   ttl_minutes?: number | null;
   expires_at?: string | null;
+  blast_radius?: BlastRadiusReport | null;
 }
 
 interface HumanInTheLoopResponsePanelProps {
@@ -45,6 +54,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
   const [actionError, setActionError] = useState<string | null>(null);
   const [ttlByAction, setTtlByAction] = useState<Record<string, number>>({});
   const [dryRunPreview, setDryRunPreview] = useState<string | null>(null);
+  const [highRiskConfirmedIds, setHighRiskConfirmedIds] = useState<Record<string, boolean>>({});
 
   const fetchActions = async () => {
     setLoading(true);
@@ -264,6 +274,53 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                       {rec.reason}
                     </p>
 
+                    {/* Blast-Radius Digital Twin Pill */}
+                    {(() => {
+                      const br = rec.blast_radius;
+                      const risk = br?.collateral_risk || 'LOW';
+                      const flows = br?.active_legitimate_flows ?? 0;
+                      const peers = br?.unique_peer_hosts ?? 0;
+                      const pillClass =
+                        risk === 'HIGH'
+                          ? 'bg-[#fde8e8] text-[#a61b1b] border-[#f8b4b4]'
+                          : risk === 'MEDIUM'
+                          ? 'bg-[#fdf3e1] text-[#8a5d0a] border-[#f6d79b]'
+                          : 'bg-[#e8f5e9] text-[#1b5e20] border-[#a5d6a7]';
+                      return (
+                        <div className="space-y-1.5 pt-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${pillClass}`}
+                            >
+                              Collateral Risk: {risk} ({flows} active flows · {peers} peers)
+                            </span>
+                            {br?.safer_alternative && (
+                              <span className="text-[10px] font-semibold text-[#6c8582]">
+                                Tip: {br.safer_alternative}
+                              </span>
+                            )}
+                          </div>
+                          {risk === 'HIGH' && (
+                            <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#a61b1b] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(highRiskConfirmedIds[rec.id])}
+                                onChange={(e) =>
+                                  setHighRiskConfirmedIds((prev) => ({
+                                    ...prev,
+                                    [rec.id]: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span>
+                                Confirm High Collateral Risk override before executing containment
+                              </span>
+                            </label>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     <div className="text-[10px] text-[#6c8582] flex items-center gap-3">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3" />
@@ -299,7 +356,12 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                       Dry-Run
                     </button>
                     <button
-                      disabled={!permissions.canApproveResponseActions || busyActionId === rec.id}
+                      disabled={
+                        !permissions.canApproveResponseActions ||
+                        busyActionId === rec.id ||
+                        (rec.blast_radius?.collateral_risk === 'HIGH' &&
+                          !highRiskConfirmedIds[rec.id])
+                      }
                       onClick={() => handleDecide(rec.id, 'APPROVED', false)}
                       className="bg-[#2d9d78] hover:bg-[#238062] text-white px-5 py-2.5 rounded-full font-extrabold text-xs border-none cursor-pointer flex items-center gap-1.5 shadow-xs hover:shadow transition-all disabled:opacity-50"
                     >

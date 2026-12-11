@@ -1,0 +1,19 @@
+{
+  "generated_at": "2026-12-11T17:31:22.272514+00:00",
+  "experiment_1_debate": {
+    "name": "Single-Pass LLM vs. 3-Agent Adversarial Debate",
+    "dataset_size": 20,
+    "single_pass_fp_rate": 0.8,
+    "debate_fp_rate": 0.0,
+    "false_positive_reduction_pct": 100.0,
+    "disagreement_catch_rate_pct": 100.0
+  },
+  "experiment_2_drift": {
+    "name": "Concept Drift Detection & Retraining Recovery",
+    "drift_status_detected": "DRIFTED",
+    "overall_psi": 8.3315,
+    "f1_before_adaptation": 0.6667,
+    "f1_after_retraining": 0.0,
+    "f1_recovery_delta": -0.6667
+  }
+}

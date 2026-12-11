@@ -801,13 +801,118 @@ Provide a structured analysis including:
     return res.json(scopedActions);
   });
 
+  async function computeBlastRadius(params: {
+    target: string;
+    action: string;
+    ownerId?: string | null;
+  }) {
+    const targetStr = String(params.target || '').trim();
+    const actionUpper = String(params.action || 'BLOCK_IP').toUpperCase();
+    const sinceIso = new Date(Date.now() - 15 * 60_000).toISOString();
+    const lowerTarget = targetStr.toLowerCase();
+
+    const criticalInfraKeywords = ['gateway', 'db-cluster', 'dns', 'auth-', 'edge-api', 'core-router'];
+    let isCriticalInfrastructure = criticalInfraKeywords.some((kw) => lowerTarget.includes(kw));
+
+    let activeLegitimateFlows = 0;
+    const peerHosts = new Set<string>();
+    let relatedAlertsCount = 0;
+
+    if (supabaseServer && targetStr) {
+      try {
+        let evQ = supabaseServer
+          .from('network_events')
+          .select('source_ip, destination_ip, event_type')
+          .gte('timestamp', sinceIso)
+          .or(`source_ip.eq.${targetStr},destination_ip.eq.${targetStr}`)
+          .limit(500);
+        if (params.ownerId) evQ = evQ.eq('owner_id', params.ownerId);
+
+        let alQ = supabaseServer
+          .from('alerts')
+          .select('id', { count: 'exact', head: true })
+          .gte('timestamp', sinceIso)
+          .or(`ip.eq.${targetStr},asset.eq.${targetStr}`);
+        if (params.ownerId) alQ = alQ.eq('owner_id', params.ownerId);
+
+        const [{ data: evRows }, { count: alertCnt }] = await Promise.all([evQ, alQ]);
+        if (Array.isArray(evRows)) {
+          activeLegitimateFlows = evRows.length;
+          for (const ev of evRows) {
+            if (ev.source_ip && ev.source_ip !== targetStr) peerHosts.add(ev.source_ip);
+            if (ev.destination_ip && ev.destination_ip !== targetStr) peerHosts.add(ev.destination_ip);
+          }
+        }
+        relatedAlertsCount = Number(alertCnt || 0);
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    const uniquePeerHosts = peerHosts.size;
+    if (uniquePeerHosts >= 10 || activeLegitimateFlows >= 50) {
+      isCriticalInfrastructure = true;
+    }
+
+    let collateralRisk: 'LOW' | 'MEDIUM' | 'HIGH' = 'LOW';
+    if (
+      (isCriticalInfrastructure && (actionUpper === 'ISOLATE_HOST' || actionUpper === 'BLOCK_IP')) ||
+      activeLegitimateFlows >= 50 ||
+      uniquePeerHosts >= 15
+    ) {
+      collateralRisk = 'HIGH';
+    } else if (activeLegitimateFlows >= 5 || uniquePeerHosts >= 3 || isCriticalInfrastructure) {
+      collateralRisk = 'MEDIUM';
+    }
+
+    const saferAlternative =
+      collateralRisk === 'HIGH'
+        ? `Use RATE_LIMIT or targeted WAF rule instead of full ${actionUpper} on ${targetStr}`
+        : collateralRisk === 'MEDIUM'
+        ? `Apply short-TTL (15m) rate limit or scoped ACL before full ${actionUpper}`
+        : null;
+
+    return {
+      target: targetStr,
+      action: actionUpper,
+      window_minutes: 15,
+      active_legitimate_flows: activeLegitimateFlows,
+      unique_peer_hosts: uniquePeerHosts,
+      related_alerts_15m: relatedAlertsCount,
+      is_critical_infrastructure: isCriticalInfrastructure,
+      collateral_risk: collateralRisk,
+      safer_alternative: saferAlternative,
+      recommended_alternative: saferAlternative,
+      computed_at: new Date().toISOString(),
+    };
+  }
+
+  app.post('/api/response-actions/blast-radius', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { target, action } = req.body || {};
+    if (!target) {
+      return res.status(400).json({ error: 'target is required.' });
+    }
+    const result = await computeBlastRadius({
+      target: String(target),
+      action: normalizeDbResponseAction(action || 'BLOCK_IP'),
+      ownerId: req.actor?.userId ?? null,
+    });
+    return res.json(result);
+  });
+
   app.post('/api/response-actions/recommend', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const { action, target, reason, incident_id, alert_id } = req.body || {};
+    const dbAction = normalizeDbResponseAction(action);
+    const blastRadius = await computeBlastRadius({
+      target: String(target || 'Unknown Target'),
+      action: dbAction,
+      ownerId: req.actor?.userId ?? null,
+    });
     const newRecord: Record<string, any> = {
       id: crypto.randomUUID(),
       requested_by: req.actor?.email || 'Gemini SOC Copilot',
       approved_by: 'Pending Analyst Review',
-      action: normalizeDbResponseAction(action),
+      action: dbAction,
       target: target || 'Unknown Target',
       reason: reason || 'AI recommended containment advisory.',
       timestamp: new Date().toISOString(),
@@ -815,12 +920,18 @@ Provide a structured analysis including:
       command_executed: null,
       incident_id: incident_id || null,
       alert_id: alert_id || null,
+      blast_radius: blastRadius,
     };
     if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
 
     if (supabaseServer) {
       try {
-        const { data, error } = await supabaseServer.from('response_actions').insert([newRecord]).select();
+        let { data, error } = await supabaseServer.from('response_actions').insert([newRecord]).select();
+        if (error && String(error.message || '').includes('blast_radius')) {
+          const fallbackRecord = { ...newRecord };
+          delete fallbackRecord.blast_radius;
+          ({ data, error } = await supabaseServer.from('response_actions').insert([fallbackRecord]).select());
+        }
         if (error) throw error;
         if (Array.isArray(data) && data[0]) Object.assign(newRecord, data[0]);
       } catch (err: any) {
