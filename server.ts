@@ -9,10 +9,12 @@ import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import {
   AuthenticatedRequest,
+  applyTenantOrOrgFilter,
   createRateLimiter,
   createSupabaseAuthMiddleware,
   embedResolvedIncident,
   requireRole,
+  resolveActiveOrgId,
   resolveIngestOwnerId,
   retrieveSimilarSecurityCases,
   stampTenantOwner,
@@ -741,8 +743,9 @@ Provide a structured analysis including:
   app.get('/api/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (supabaseServer) {
       try {
+        const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
         let q = supabaseServer.from('audit_logs').select('*').order('timestamp', { ascending: false }).limit(100);
-        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
         const { data, error } = await q;
         if (!error && Array.isArray(data)) {
           return res.json(data);
@@ -785,8 +788,9 @@ Provide a structured analysis including:
   app.get('/api/response-actions', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (supabaseServer) {
       try {
+        const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
         let q = supabaseServer.from('response_actions').select('*').order('timestamp', { ascending: false }).limit(50);
-        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
         const { data, error } = await q;
         if (!error && Array.isArray(data)) {
           return res.json(data);

@@ -111,10 +111,13 @@ export const LoginFormModal: React.FC<LoginFormModalProps> = ({ onClose, onTrigg
 
         {/* Quick Demo Shortcuts */}
         <div className="mb-6 bg-[#f8faf9] p-4 rounded-2xl border border-[#d4deda]">
-          <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider block mb-2 flex items-center gap-1.5">
+          <span className="text-[10px] font-extrabold text-[#334d4a] uppercase tracking-wider block mb-1 flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#d49b28]" />
             Quick Demo Role Shortcuts
           </span>
+          <p className="text-[10px] text-[#6c8582] mb-2 mt-0">
+            Local UI preview only — sign in with email/password below for authenticated API writes &amp; PDF exports.
+          </p>
           <div className="grid grid-cols-2 gap-2">
             {(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'] as const).map((r) => (
               <button

@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import {
+  AuthenticatedRequest,
+  applyTenantOrOrgFilter,
+  requireRole,
+  resolveActiveOrgId,
+} from '../../src/lib/serverSecurity';
 
 export function createPlaybooksRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -15,11 +20,12 @@ export function createPlaybooksRouter(options: {
 
   router.get('/playbooks', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (supabaseServer && req.actor?.userId) {
-      const { data, error } = await supabaseServer
+      const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
+      const baseQ = supabaseServer
         .from('soar_playbooks')
         .select('*')
-        .eq('owner_id', req.actor.userId)
         .order('created_at', { ascending: false });
+      const { data, error } = await applyTenantOrOrgFilter(baseQ, req.actor.userId, orgId);
       if (!error && Array.isArray(data)) {
         return res.json({ playbooks: data });
       }
@@ -60,6 +66,8 @@ export function createPlaybooksRouter(options: {
     };
 
     if (supabaseServer && req.actor?.userId) {
+      const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
+      if (orgId) record.org_id = orgId;
       const { data, error } = await supabaseServer
         .from('soar_playbooks')
         .insert([record])
@@ -129,12 +137,15 @@ export function createPlaybooksRouter(options: {
     }
 
     let playbooks: any[] = memorySoarPlaybooks;
+    const orgId = supabaseServer && req.actor?.userId
+      ? await resolveActiveOrgId(supabaseServer, req.actor.userId)
+      : null;
     if (supabaseServer && req.actor?.userId) {
-      const { data } = await supabaseServer
+      const pbQ = supabaseServer
         .from('soar_playbooks')
         .select('*')
-        .eq('owner_id', req.actor.userId)
         .eq('enabled', true);
+      const { data } = await applyTenantOrOrgFilter(pbQ, req.actor.userId, orgId);
       if (Array.isArray(data)) playbooks = data;
     } else {
       playbooks = memorySoarPlaybooks.filter((p) => p.enabled);

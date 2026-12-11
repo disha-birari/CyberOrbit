@@ -366,3 +366,33 @@ export function stampTenantOwner<T extends Record<string, any>>(
     .filter((r) => r && typeof r === 'object')
     .map((r) => ({ ...r, owner_id: ownerId }));
 }
+
+export async function resolveActiveOrgId(
+  supabaseClient: any,
+  userId?: string | null
+): Promise<string | null> {
+  if (!supabaseClient || !userId) return null;
+  try {
+    const { data } = await supabaseClient
+      .from('user_profiles')
+      .select('org_id')
+      .or(`id.eq.${userId},user_id.eq.${userId}`)
+      .limit(1)
+      .maybeSingle();
+    return data?.org_id ? String(data.org_id) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyTenantOrOrgFilter(
+  query: any,
+  userId?: string | null,
+  orgId?: string | null
+) {
+  if (!userId) return query;
+  if (orgId) {
+    return query.or(`org_id.eq.${orgId},owner_id.eq.${userId}`);
+  }
+  return query.eq('owner_id', userId);
+}
