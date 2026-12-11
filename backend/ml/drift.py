@@ -30,11 +30,19 @@ def compute_psi(expected: Sequence[float], actual: Sequence[float], bins: int = 
         return 0.0
 
     # Quantile bin edges on expected distribution (standard PSI)
-    n_bins = max(2, min(bins, len(set(exp_vals))))
+    unique_vals = sorted(set(exp_vals))
+    unique_count = len(unique_vals)
     edges = []
-    for b in range(1, n_bins):
-        pos = int(b * len(exp_vals) / n_bins)
-        edges.append(exp_vals[min(len(exp_vals) - 1, pos)])
+    if unique_count <= 20:
+        n_bins = max(2, min(bins, unique_count // 2 if unique_count >= 4 else unique_count))
+        for b in range(1, n_bins):
+            pos = min(unique_count - 2, max(0, int(b * unique_count / n_bins)))
+            edges.append((unique_vals[pos] + unique_vals[pos + 1]) / 2.0)
+    else:
+        n_bins = bins
+        for b in range(1, n_bins):
+            pos = min(len(exp_vals) - 2, max(0, int(b * len(exp_vals) / n_bins)))
+            edges.append((exp_vals[pos] + exp_vals[pos + 1]) / 2.0)
     # Deduplicate monotonic edges
     unique_edges: List[float] = []
     for e in edges:
