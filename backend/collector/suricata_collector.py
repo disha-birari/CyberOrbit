@@ -71,8 +71,10 @@ class SuricataCollector:
         else:
             self.log_path = BASE_DIR / "security-data" / "suricata-output" / "eve.json"
 
-        # Resolve Supabase Credentials
-        self.supabase_url = (supabase_url or os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") or "").strip().replace(".cos", ".co")
+        # Resolve Supabase Credentials (strip any trailing /rest/v1 so REST/SDK URLs never double it)
+        import re
+        raw_sb_url = (supabase_url or os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL") or "").strip().replace(".cos", ".co").rstrip("/")
+        self.supabase_url = re.sub(r"/rest/v1$", "", raw_sb_url, flags=re.IGNORECASE)
         self.supabase_key = (
             supabase_key or
             os.getenv("SUPABASE_SERVICE_ROLE_KEY") or

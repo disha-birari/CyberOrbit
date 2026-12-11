@@ -180,7 +180,7 @@ export function createMlRouter(options: {
       'if not det.baseline_path.exists(): ModelTrainer().train_and_save(num_samples=200)',
       'events = json.loads(sys.stdin.read() or "[]")',
       'print(json.dumps(det.evaluate_events(events)))',
-    ].join('; ');
+    ].join('\n');
 
     const out = await new Promise<string>((resolve, reject) => {
       const proc = spawn(pythonBin, ['-c', pyScript], {
@@ -217,7 +217,7 @@ export function createMlRouter(options: {
           .limit(200);
         let histQ = supabaseServer
           .from('ml_drift_snapshots')
-          .select('id, model_version, overall_psi, overall_ks, status, sample_count, drifted_features, created_at')
+          .select('id, model_version, psi_score, ks_statistic, status, drifted_features, created_at')
           .order('created_at', { ascending: false })
           .limit(10);
         if (ownerId) {
@@ -252,16 +252,20 @@ export function createMlRouter(options: {
       const evaluation = await runDriftEvaluation(shiftedEvents);
 
       if (supabaseServer) {
+        const dbStatus =
+          evaluation.status === 'DRIFTED'
+            ? 'DRIFT_DETECTED'
+            : evaluation.status === 'MODERATE'
+            ? 'WARNING'
+            : 'HEALTHY';
         await supabaseServer.from('ml_drift_snapshots').insert([
           {
             ...(ownerId ? { owner_id: ownerId } : {}),
-            model_version: evaluation.model_version || 'v1.0.0',
-            overall_psi: evaluation.overall_psi || 0,
-            overall_ks: evaluation.overall_ks || 0,
-            status: evaluation.status || 'DRIFTED',
-            sample_count: evaluation.sample_count || shiftedEvents.length,
+            model_version: evaluation.model_version || '1.0.0',
+            psi_score: evaluation.overall_psi || 0,
+            ks_statistic: evaluation.overall_ks || 0,
+            status: dbStatus,
             drifted_features: evaluation.drifted_features || [],
-            per_feature: evaluation.per_feature || [],
           },
         ]);
       }
