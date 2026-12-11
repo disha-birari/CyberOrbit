@@ -22,7 +22,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
 
     // Navigate to Incidents Center
     await page.getByRole('button', { name: /Incidents/i }).click();
-    await expect(page.getByText(/Correlated Incidents/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Correlated Incidents Center' })).toBeVisible();
     await expect(page.getByText(/Configurable SOAR Playbooks/i)).toBeVisible();
 
     // Navigate to Sensors & Heartbeat Monitor
