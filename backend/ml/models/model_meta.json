@@ -10,7 +10,8 @@
     "failed_connection_count",
     "dns_request_count"
   ],
-  "num_samples_trained": 1000,
+  "num_samples_trained": 200,
   "contamination": 0.05,
-  "created_at": "cyberorbit"
+  "created_at": "2026-12-11T19:24:23.917454Z",
+  "source": "baseline_synthetic"
 }

@@ -186,7 +186,7 @@ export function createMlRouter(options: {
       const proc = spawn(pythonBin, ['-c', pyScript], {
         cwd: process.cwd(),
         stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: 20_000,
+        timeout: 45_000,
       });
       let stdout = '';
       let stderr = '';
