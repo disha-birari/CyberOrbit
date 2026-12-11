@@ -112,17 +112,17 @@ def run_experiment_2_drift() -> Dict[str, Any]:
         trainer = ModelTrainer(model_dir=tmp_path)
         trainer.train_and_save(num_samples=400)
 
-        # Shifted legitimate high-throughput microservice baseline + true anomalies
+        # Shifted legitimate high-throughput microservice baseline (>=50 samples, realistic variance) + true anomalies
         new_normal_flows = [
             {
-                "bytes_in": 180_000 + (i * 500),
-                "bytes_out": 95_000 + (i * 300),
-                "packets_in": 1200 + i * 5,
-                "packets_out": 900 + i * 4,
-                "duration": 0.4,
-                "destination_port": 443,
+                "bytes_in": 180_000 + ((i * 3571) % 24_000),
+                "bytes_out": 95_000 + ((i * 2113) % 14_000),
+                "packets_in": 1200 + ((i * 37) % 180),
+                "packets_out": 900 + ((i * 29) % 140),
+                "duration": 0.4 + ((i % 7) * 0.05),
+                "destination_port": 443 if i % 4 != 0 else 8443,
             }
-            for i in range(40)
+            for i in range(80)
         ]
         anomalous_flows = [
             {
