@@ -57,6 +57,34 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   const [newRuleAction, setNewRuleAction] = useState<SecurityRule['action']>('BLOCK');
   const [newRuleCategory, setNewRuleCategory] = useState('Application Layer');
 
+  // NL-to-Rule AI Generator state
+  const [nlPrompt, setNlPrompt] = useState('');
+  const [nlGenerating, setNlGenerating] = useState(false);
+
+  const handleGenerateRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nlPrompt.trim()) return;
+    setNlGenerating(true);
+    try {
+      const res = await authorizedFetch('/api/rules/generate', {
+        method: 'POST',
+        body: JSON.stringify({ description: nlPrompt.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setNewRuleName(data.name || '');
+      setNewRulePattern(data.pattern || '');
+      setTestPattern(data.pattern || '');
+      if (data.action) setNewRuleAction(data.action);
+      if (data.category) setNewRuleCategory(data.category);
+      setIsAddOpen(true);
+    } catch (err: any) {
+      setMlMessage(err?.message || 'Failed to generate rule from description.');
+    } finally {
+      setNlGenerating(false);
+    }
+  };
+
   // ML Ops & Explainability state
   const [mlMeta, setMlMeta] = useState<Record<string, any> | null>(null);
   const [mlAlerts, setMlAlerts] = useState<any[]>([]);
@@ -283,6 +311,32 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* NL-to-Rule AI Generator */}
+      {permissions.canManageSecurityRules && (
+        <form
+          onSubmit={handleGenerateRule}
+          className="bg-white rounded-[24px] p-4 border border-[#d4deda] shadow-xs flex flex-wrap items-center gap-3"
+        >
+          <span className="text-[11px] font-extrabold text-[#334d4a] uppercase tracking-wider px-2">
+            AI Rule Synthesizer
+          </span>
+          <input
+            type="text"
+            value={nlPrompt}
+            onChange={(e) => setNlPrompt(e.target.value)}
+            placeholder="Describe threat in plain English (e.g. Block SQL injection union select or xp_cmdshell)..."
+            className="flex-1 min-w-[240px] bg-[#f0f5f3] border border-[#d4deda] px-4 py-2 rounded-full text-xs text-[#253835] outline-none"
+          />
+          <button
+            type="submit"
+            disabled={nlGenerating || !nlPrompt.trim()}
+            className="bg-[#334d4a] hover:bg-[#253835] text-white px-5 py-2 rounded-full text-xs font-bold border-none cursor-pointer disabled:opacity-40"
+          >
+            {nlGenerating ? 'Synthesizing...' : 'Generate Rule'}
+          </button>
+        </form>
+      )}
 
       {/* Regex Pattern Tester Console */}
       <div className="bg-[#334d4a] text-white rounded-[32px] p-6 border border-white/10 shadow-xl">

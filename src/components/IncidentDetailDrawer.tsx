@@ -289,6 +289,32 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                   <span>Resolve</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    const bundle = {
+                      exported_at: new Date().toISOString(),
+                      incident,
+                      correlated_alerts: incident.related_alerts || [],
+                    };
+                    const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+                      type: 'application/json;charset=utf-8;',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `cyberorbit-incident-${incident.id}-evidence.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    onTriggerToast(`Exported forensic bundle for ${incident.id}`);
+                  }}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#f0f5f3] hover:bg-[#dce3e0] text-[#334d4a] border border-[#d4deda] cursor-pointer"
+                >
+                  Export Forensic Bundle
+                </button>
+
                 {/* Status Dropdown Selector */}
                 <select
                   value={incident.status}

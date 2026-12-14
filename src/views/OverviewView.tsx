@@ -6,6 +6,7 @@ import { ThreatVectorRadar } from '../components/ThreatVectorRadar';
 import { PriorityTriageStream } from '../components/PriorityTriageStream';
 import { OrbitCopilotCard } from '../components/OrbitCopilotCard';
 import { LiveEventPreviewCard } from '../components/LiveEventPreviewCard';
+import { LiveGeoAttackMap } from '../components/LiveGeoAttackMap';
 import { ThreatVector, AnomalyEvent, ChatMessage, AlertStatusType } from '../types';
 import { AlertTransitionResult } from '../lib/alertWorkflow';
 import { NetworkEvent } from '../types/network';
@@ -140,6 +141,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           />
         </div>
       </section>
+
+      {/* Live Geo-Attack Arc Map */}
+      <LiveGeoAttackMap anomalies={anomalies} onInspectEntity={onInspectEntity} />
 
       {/* Live Network Events Preview */}
       <LiveEventPreviewCard

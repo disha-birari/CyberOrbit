@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2, Menu } from 'lucide-react';
+import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2, Menu, Volume2, VolumeX } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { authorizedFetch } from '../lib/apiClient';
@@ -33,6 +33,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [orgs, setOrgs] = useState<Array<{ org_id: string; role: string; organizations?: { name?: string } }>>([]);
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
   const unreadCount = notifications.filter((n) => !n.is_read).length;
@@ -192,6 +193,43 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               : 'STALE TELEMETRY'}
           </span>
         </div>
+
+        {/* Sound Alert Toggle */}
+        <button
+          type="button"
+          onClick={() => {
+            const next = !soundEnabled;
+            setSoundEnabled(next);
+            if (next && typeof window !== 'undefined') {
+              try {
+                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+                if (AudioCtx) {
+                  const ctx = new AudioCtx();
+                  const osc = ctx.createOscillator();
+                  const gain = ctx.createGain();
+                  osc.type = 'sine';
+                  osc.frequency.setValueAtTime(660, ctx.currentTime);
+                  gain.gain.setValueAtTime(0.05, ctx.currentTime);
+                  osc.connect(gain);
+                  gain.connect(ctx.destination);
+                  osc.start();
+                  osc.stop(ctx.currentTime + 0.12);
+                }
+              } catch {
+                // Non-fatal if browser blocks autoplay audio
+              }
+            }
+          }}
+          title={soundEnabled ? 'Mute critical alert chimes' : 'Enable critical alert chimes'}
+          aria-label="Toggle critical alert audio"
+          className={`p-2 rounded-full border shadow-xs cursor-pointer transition-colors ${
+            soundEnabled
+              ? 'bg-[#334d4a] text-[#d49b28] border-[#334d4a]'
+              : 'bg-white text-[#6c8582] border-[#d4deda]/60'
+          }`}
+        >
+          {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+        </button>
 
         {/* Notifications Bell */}
         <div className="relative">

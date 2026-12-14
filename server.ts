@@ -1738,6 +1738,96 @@ Provide a structured analysis including:
     }
   });
 
+  // Natural-Language-to-WAF/Detection Rule Generator
+  app.post('/api/rules/generate', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const description = String(req.body?.description || '').trim();
+    if (!description) {
+      return res.status(400).json({ error: 'Rule description is required.' });
+    }
+
+    const buildDeterministicRule = () => {
+      const lower = description.toLowerCase();
+      if (lower.includes('sql') || lower.includes('union') || lower.includes('injection')) {
+        return {
+          name: 'AI: SQL Injection & Union Probe Guard',
+          pattern: "(union\\s+select|information_schema|xp_cmdshell|'\\s*or\\s*'1'='1)",
+          action: 'BLOCK',
+          category: 'Web Application Firewall',
+        };
+      }
+      if (lower.includes('xss') || lower.includes('script')) {
+        return {
+          name: 'AI: Cross-Site Scripting (XSS) Filter',
+          pattern: '(<script|javascript:|onerror=|onload=)',
+          action: 'BLOCK',
+          category: 'Web Application Firewall',
+        };
+      }
+      if (lower.includes('brute') || lower.includes('login') || lower.includes('credential') || lower.includes('password')) {
+        return {
+          name: 'AI: Credential Stuffing & Login Brute-Force',
+          pattern: '(/v1/auth/login|401\\s+unauthorized|failed\\s+password)',
+          action: 'RATE_LIMIT',
+          category: 'Authentication Guard',
+        };
+      }
+      if (lower.includes('rce') || lower.includes('shell') || lower.includes('exec') || lower.includes('passwd')) {
+        return {
+          name: 'AI: Remote Code Execution & Shell Probe',
+          pattern: '(;\\s*cat\\s+/etc/passwd|\\|\\s*nc\\s+|\\$\\(whoami\\)|/bin/sh)',
+          action: 'BLOCK',
+          category: 'Host Intrusion',
+        };
+      }
+      if (lower.includes('scan') || lower.includes('port') || lower.includes('nmap')) {
+        return {
+          name: 'AI: External Port Scan Detection',
+          pattern: '(syn_scan|nmap|masscan|port_sweep)',
+          action: 'CHALLENGE',
+          category: 'Network Intrusion',
+        };
+      }
+      const tokens = description
+        .replace(/[^a-zA-Z0-9_/\- ]/g, ' ')
+        .split(/\s+/)
+        .filter((t) => t.length >= 4)
+        .slice(0, 4);
+      const pattern = tokens.length > 0 ? `(${tokens.join('|')})` : '(suspicious_payload|anomaly)';
+      return {
+        name: `AI: ${description.slice(0, 48)}`,
+        pattern,
+        action: 'BLOCK',
+        category: 'Application Layer',
+      };
+    };
+
+    if (!ai) {
+      return res.json(buildDeterministicRule());
+    }
+
+    try {
+      const resp = await ai.models.generateContent({
+        model: geminiModel,
+        contents: `Convert this security rule requirement into a PCRE/JS-compatible regex rule:\n"${description}"\nReturn strict JSON: {"name":"...","pattern":"...","action":"BLOCK|RATE_LIMIT|CHALLENGE|ALERT","category":"..."}`,
+        config: { responseMimeType: 'application/json', temperature: 0.2 },
+      });
+      const parsed = parseGeminiJson(resp.text || '{}');
+      if (!parsed.pattern) {
+        return res.json(buildDeterministicRule());
+      }
+      return res.json({
+        name: String(parsed.name || `AI: ${description.slice(0, 42)}`),
+        pattern: String(parsed.pattern),
+        action: ['BLOCK', 'RATE_LIMIT', 'CHALLENGE', 'ALERT'].includes(String(parsed.action || '').toUpperCase())
+          ? String(parsed.action).toUpperCase()
+          : 'BLOCK',
+        category: String(parsed.category || 'Web Application Firewall'),
+      });
+    } catch {
+      return res.json(buildDeterministicRule());
+    }
+  });
+
   // Seed MITRE ATT&CK TTPs & Runbooks into pgvector security_knowledge_embeddings
   app.post('/api/knowledge/seed-mitre', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (!ai || !supabaseServer) {
