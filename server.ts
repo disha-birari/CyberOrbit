@@ -439,18 +439,22 @@ Provide a structured analysis including:
       let threatIntelMatches: any[] = [];
       let historicalFpRate = 0;
       if (supabaseServer && alertIp) {
-        const [{ data: tiRows }, { data: histAlerts }] = await Promise.all([
-          supabaseServer
-            .from('threat_indicators')
-            .select('origin, risk_score, risk_label, attack_type')
-            .eq('origin', alertIp)
-            .limit(5),
-          supabaseServer
-            .from('alerts')
-            .select('status')
-            .eq('ip', alertIp)
-            .limit(25),
-        ]);
+        const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
+        let tiQ = supabaseServer
+          .from('threat_indicators')
+          .select('origin, risk_score, risk_label, attack_type')
+          .eq('origin', alertIp)
+          .limit(5);
+        tiQ = applyTenantOrOrgFilter(tiQ, req.actor?.userId, orgId);
+
+        let histQ = supabaseServer
+          .from('alerts')
+          .select('status')
+          .eq('ip', alertIp)
+          .limit(25);
+        histQ = applyTenantOrOrgFilter(histQ, req.actor?.userId, orgId);
+
+        const [{ data: tiRows }, { data: histAlerts }] = await Promise.all([tiQ, histQ]);
         if (Array.isArray(tiRows)) threatIntelMatches = tiRows;
         if (Array.isArray(histAlerts) && histAlerts.length > 0) {
           const dismissed = histAlerts.filter((h: any) => h.status === 'DISMISSED').length;
@@ -1171,10 +1175,12 @@ Provide a structured analysis including:
       };
 
       if (supabaseServer) {
-        await supabaseServer
+        let expUpd = supabaseServer
           .from('response_actions')
           .update({ status: 'EXPIRED' })
           .eq('id', rec.id);
+        if (rec.owner_id) expUpd = expUpd.eq('owner_id', rec.owner_id);
+        await expUpd;
         await supabaseServer.from('response_actions').insert([unblockRecord]);
       } else {
         rec.status = 'EXPIRED';

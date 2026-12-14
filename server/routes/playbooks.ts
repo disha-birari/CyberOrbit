@@ -126,20 +126,24 @@ export function createPlaybooksRouter(options: {
     const eventName = String(req.body?.event || 'Critical Threat Intel Match').trim();
     let threatIntelMatch = Boolean(req.body?.threat_intel_match);
 
+    const orgId = supabaseServer && req.actor?.userId
+      ? await resolveActiveOrgId(supabaseServer, req.actor.userId)
+      : null;
+
     if (!threatIntelMatch && supabaseServer && ip) {
-      const { data: ioc } = await supabaseServer
+      let iocQ = supabaseServer
         .from('threat_indicators')
         .select('id')
         .eq('indicator', ip)
-        .limit(1)
-        .maybeSingle();
+        .limit(1);
+      if (req.actor?.userId) {
+        iocQ = applyTenantOrOrgFilter(iocQ, req.actor.userId, orgId);
+      }
+      const { data: ioc } = await iocQ.maybeSingle();
       if (ioc) threatIntelMatch = true;
     }
 
     let playbooks: any[] = memorySoarPlaybooks;
-    const orgId = supabaseServer && req.actor?.userId
-      ? await resolveActiveOrgId(supabaseServer, req.actor.userId)
-      : null;
     if (supabaseServer && req.actor?.userId) {
       const pbQ = supabaseServer
         .from('soar_playbooks')
@@ -221,7 +225,7 @@ export function createPlaybooksRouter(options: {
       }
 
       if (supabaseServer && req.actor?.userId) {
-        await supabaseServer
+        let pbUpd = supabaseServer
           .from('soar_playbooks')
           .update({
             execution_count: Number(pb.execution_count || 0) + 1,
@@ -229,6 +233,8 @@ export function createPlaybooksRouter(options: {
             updated_at: nowIso,
           })
           .eq('id', pb.id);
+        pbUpd = applyTenantOrOrgFilter(pbUpd, req.actor.userId, orgId);
+        await pbUpd;
       } else {
         pb.execution_count = Number(pb.execution_count || 0) + 1;
         pb.last_triggered_at = nowIso;
