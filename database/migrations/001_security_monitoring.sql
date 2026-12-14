@@ -353,13 +353,20 @@ END $$;
 -- ==========================================
 -- SEED DEFAULT SECURITY RULES (IF MISSING)
 -- ==========================================
+ALTER TABLE public.security_rules ADD COLUMN IF NOT EXISTS rule_code TEXT;
+
 INSERT INTO public.security_rules (rule_code, name, pattern, action, status, priority, category)
-VALUES
-    ('RL-1001', 'SQL Injection Guard', 'union select|\'' OR \''1\''=\''1|information_schema', 'BLOCK', 'ACTIVE', 1, 'Web Application Firewall'),
-    ('RL-1002', 'Cross-Site Scripting (XSS)', '<script|javascript:|onerror=', 'CHALLENGE', 'ACTIVE', 2, 'Web Application Firewall'),
-    ('RL-1003', 'RCE Command Execution', '; cat /etc/passwd|\| nc |\$(whoami)', 'BLOCK', 'ACTIVE', 1, 'Host Intrusion'),
-    ('RL-1004', 'SYN Flood Rate Control', 'syn_flood|tcp_syn_surge', 'RATE_LIMIT', 'ACTIVE', 1, 'DDoS Mitigation')
-ON CONFLICT (rule_code) DO NOTHING;
+SELECT v.rule_code, v.name, v.pattern, v.action, v.status, v.priority, v.category
+FROM (
+    VALUES
+        ('RL-1001', 'SQL Injection Guard', 'union select|\'' OR \''1\''=\''1|information_schema', 'BLOCK', 'ACTIVE', 1, 'Web Application Firewall'),
+        ('RL-1002', 'Cross-Site Scripting (XSS)', '<script|javascript:|onerror=', 'CHALLENGE', 'ACTIVE', 2, 'Web Application Firewall'),
+        ('RL-1003', 'RCE Command Execution', '; cat /etc/passwd|\| nc |\$(whoami)', 'BLOCK', 'ACTIVE', 1, 'Host Intrusion'),
+        ('RL-1004', 'SYN Flood Rate Control', 'syn_flood|tcp_syn_surge', 'RATE_LIMIT', 'ACTIVE', 1, 'DDoS Mitigation')
+) AS v(rule_code, name, pattern, action, status, priority, category)
+WHERE NOT EXISTS (
+    SELECT 1 FROM public.security_rules sr WHERE sr.rule_code = v.rule_code
+);
 
 -- ==========================================
 -- ENABLE SUPABASE REALTIME REPLICATION

@@ -174,6 +174,8 @@ Services started:
 | `npm run lint` | Runs TypeScript type-checking (`tsc --noEmit`) |
 | `npm test` | Runs Node unit & API integration tests (`src/**/__tests__/*.test.ts`) |
 | `npm run test:e2e` | Runs Playwright E2E tests (`e2e/soc-workflow.spec.ts`) |
+| `npm run test:load:smoke` | Runs k6 smoke & SLO checks (`k6/smoke.js`) |
+| `npm run test:load` | Runs k6 telemetry ingest & blast-radius load test (`k6/telemetry-ingest-load.js`) |
 | `python -m unittest discover -s backend -p "test_*.py"` | Runs Python backend, collector, and ML unit tests |
 
 ---

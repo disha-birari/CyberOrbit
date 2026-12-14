@@ -27,6 +27,7 @@
     "node_modules",
     "dist",
     "e2e",
+    "k6",
     "playwright.config.ts"
   ]
 }
