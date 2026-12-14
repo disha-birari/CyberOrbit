@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from backend.ai.gemini import GeminiSOCCopilot
+from backend.eval.label_zeek import AttackWindow
+from backend.eval.replay_dataset import RESULTS_DIR, evaluate_zeek_log
 from backend.ml.detector import MLDetector
 from backend.ml.drift import ConceptDriftDetector
 from backend.ml.train import ModelTrainer
@@ -162,11 +164,36 @@ def run_experiment_2_drift() -> Dict[str, Any]:
         }
 
 
+def run_experiment_3_eval_harness(conn_log_path: Path | None = None) -> Dict[str, Any]:
+    target_log = conn_log_path or (
+        Path(__file__).resolve().parents[2] / "security-data" / "zeek-output" / "conn.log"
+    )
+    if not target_log.exists():
+        return {"status": "skipped", "reason": f"conn.log not found at {target_log}"}
+
+    out_path = RESULTS_DIR / "latest_zeek_eval.json"
+    return evaluate_zeek_log(
+        conn_log_path=target_log,
+        attack_windows=[
+            AttackWindow(
+                name="Sample Capture Probe",
+                attacker_ips=("192.168.1.50", "172.16.0.1"),
+                start_ts=0.0,
+                end_ts=9_999_999_999.0,
+            )
+        ],
+        dataset_name="CyberOrbit Sample Zeek Replay (Harness Baseline)",
+        output_path=out_path,
+        seed=42,
+    )
+
+
 def main() -> Dict[str, Any]:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "experiment_1_debate": run_experiment_1_debate(),
         "experiment_2_drift": run_experiment_2_drift(),
+        "experiment_3_eval_harness": run_experiment_3_eval_harness(),
     }
     out_path = Path(__file__).resolve().parent / "reports" / "research_benchmark.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)

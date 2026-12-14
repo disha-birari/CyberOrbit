@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T17:32:13.980886+00:00",
+  "generated_at": "2026-12-14T21:22:58.386335+00:00",
   "experiment_1_debate": {
     "name": "Single-Pass LLM vs. 3-Agent Adversarial Debate",
     "dataset_size": 20,
@@ -15,5 +15,78 @@
     "f1_before_adaptation": 0.6667,
     "f1_after_retraining": 0.9756,
     "f1_recovery_delta": 0.3089
+  },
+  "experiment_3_eval_harness": {
+    "generated_at": "2026-12-14T21:23:01.713020+00:00",
+    "git_commit": "7a0e549",
+    "dataset": "CyberOrbit Sample Zeek Replay (Harness Baseline)",
+    "provenance": {
+      "dataset": "CyberOrbit Sample Zeek Replay (Harness Baseline)"
+    },
+    "conn_log": "D:\\PROJECTS\\final year project\\cyberorbit\\security-data\\zeek-output\\conn.log",
+    "split": {
+      "method": "chronological_time_split",
+      "train_count": 0,
+      "val_count": 0,
+      "test_count": 1,
+      "seed": 42
+    },
+    "leakage_audit": {
+      "passed": true,
+      "issues": [],
+      "train_count": 0,
+      "test_count": 1
+    },
+    "models": {
+      "isolation_forest_v1": {
+        "original": {
+          "count": 1,
+          "positives": 0,
+          "negatives": 1,
+          "prevalence": 0.0,
+          "pr_auc": 0.0,
+          "roc_auc": 0.0,
+          "precision_at_recall_90": 0.0,
+          "achieved_recall": 0.0,
+          "fpr_at_recall_90": 0.0,
+          "false_alerts_per_day": 0.0,
+          "threshold": 0.5,
+          "pr_auc_ci95": [
+            0.0,
+            0.0
+          ]
+        },
+        "1.0%": {
+          "count": 1,
+          "positives": 0,
+          "negatives": 1,
+          "prevalence": 0.0,
+          "pr_auc": 0.0,
+          "roc_auc": 0.0,
+          "precision_at_recall_90": 0.0,
+          "achieved_recall": 0.0,
+          "fpr_at_recall_90": 0.0,
+          "false_alerts_per_day": 0.0,
+          "threshold": 0.5,
+          "resampled": false,
+          "bayes_adjusted_precision_at_recall_90": 0.0
+        },
+        "0.1%": {
+          "count": 1,
+          "positives": 0,
+          "negatives": 1,
+          "prevalence": 0.0,
+          "pr_auc": 0.0,
+          "roc_auc": 0.0,
+          "precision_at_recall_90": 0.0,
+          "achieved_recall": 0.0,
+          "fpr_at_recall_90": 0.0,
+          "false_alerts_per_day": 0.0,
+          "threshold": 0.5,
+          "resampled": false,
+          "bayes_adjusted_precision_at_recall_90": 0.0
+        }
+      }
+    }
   }
 }
