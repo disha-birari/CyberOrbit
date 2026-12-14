@@ -8,7 +8,8 @@ import {
   isContainmentAction,
 } from '../../../server/lib/cidr';
 import { createPlaybooksRouter } from '../../../server/routes/playbooks';
-import { createApiApp } from '../../../server';
+
+process.env.CYBERORBIT_NO_AUTOSTART = 'true';
 
 async function withServer(app: express.Express, fn: (baseUrl: string) => Promise<void>) {
   const server = await new Promise<import('node:http').Server>((resolve) => {
@@ -96,6 +97,7 @@ test('2. Playbooks router refuses to queue BLOCK_IP for protected targets while 
 });
 
 test('3. /api/response-actions/recommend refuses protected targets and custom protected CIDRs with 403', async () => {
+  const { createApiApp } = await import('../../../server');
   const app = createApiApp();
   await withServer(app, async (baseUrl) => {
     // Default protected loopback
