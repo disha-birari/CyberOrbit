@@ -13,7 +13,7 @@
 
 | Phase / Milestone | Status | Completed Tasks | Notes |
 |---|---|---|---|
-| **Baseline & Existing Stack** | In Progress | 4 / 8 | Migrations `001`–`013`, Redis `xreadgroup`/`xack`, base UI views & tests exist; Day 0 tag/run pending |
+| **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
 | **Milestone 1: Foundation, Security & Eval Harness** | Not Started | 0 / 19 | P0: Tenant audit, dedupe/quarantine, `XAUTOCLAIM` + heartbeat, never-block list, eval harness |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
@@ -33,10 +33,10 @@
 - [x] Basic `/healthz`, `/readyz`, and `/metrics` endpoints present in `server/routes/health.ts`
 
 ### Day 0 Tasks (Run Before Milestone 1)
-- [ ] Tag current commit as baseline (`git tag baseline-pre-roadmap`)
-- [ ] Run `npm run lint` (`tsc --noEmit`) and record baseline result
-- [ ] Run `npm test` and `npm run test:e2e` and record baseline pass counts
-- [ ] Run `pytest backend/` and record baseline pass counts
+- [x] Tag current commit as baseline (`git tag baseline-pre-roadmap`) — *Commit `575cc5c` tagged on 2026-12-15*
+- [x] Run `npm run lint` (`tsc --noEmit`) and record baseline result — *Passed with 0 errors*
+- [x] Run `npm test` and `npm run test:e2e` and record baseline pass counts — *34/34 Node tests passed; 1/1 Playwright E2E test passed (9.1s)*
+- [x] Run `pytest backend/` and record baseline pass counts — *87/87 Python backend tests passed via `python -m unittest discover -s backend -p "test_*.py"` (1.51s; `pytest` not installed in Windows Python 3.12)*
 
 ---
 
