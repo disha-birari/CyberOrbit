@@ -1,0 +1,91 @@
+import unittest
+from unittest.mock import MagicMock
+
+from backend.collector.stream_bus import TelemetryStreamBus
+from backend.collector.stream_worker import StreamTelemetryWorker
+from backend.normalizer.validator import compute_event_hash, validate_telemetry_envelope
+
+
+class TestValidatorAndQuarantine(unittest.TestCase):
+    def _valid_envelope(self):
+        return {
+            "target_table": "network_events",
+            "data": {
+                "id": "ev-valid-1",
+                "owner_id": "tenant-a",
+                "source": "suricata",
+                "source_ip": "203.0.113.10",
+                "destination_ip": "10.0.0.5",
+                "source_port": 51234,
+                "destination_port": 22,
+                "protocol": "TCP",
+                "event_type": "ssh_failed_auth",
+                "payload_snippet": "Failed password for root",
+                "bytes_in": 128,
+                "bytes_out": 64,
+                "duration": 0.25,
+                "timestamp": "2026-12-15T01:00:00Z",
+            },
+        }
+
+    def test_duplicate_event_produces_single_insert_and_identical_hash(self):
+        bus = TelemetryStreamBus(redis_url="")
+        mock_sb = MagicMock()
+        worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=mock_sb)
+
+        env1 = self._valid_envelope()
+        env2 = self._valid_envelope()
+        self.assertEqual(compute_event_hash(env1["data"]), compute_event_hash(env2["data"]))
+
+        bus.publish_batch([env1, env2])
+        res = worker.process_once(count=10)
+
+        self.assertEqual(res["deduplicated"], 1)
+        self.assertEqual(worker.metrics["deduplicated_total"], 1)
+        self.assertEqual(res["quarantined"], 0)
+        # Only 1 network_event should have been upserted
+        upsert_calls = [
+            c for c in mock_sb.from_.call_args_list if c.args and c.args[0] == "network_events"
+        ]
+        self.assertEqual(len(upsert_calls), 1)
+        validated = validate_telemetry_envelope(env1)
+        self.assertEqual(len(validated["data"]["event_hash"]), 64)
+
+    def test_20_malformed_variants_quarantined_without_crash(self):
+        malformed_variants = [
+            "not-a-dict",
+            {},
+            {"target_table": "unknown_table", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z"}},
+            {"target_table": "network_events", "data": None},
+            {"target_table": "network_events", "data": {}},
+            {"target_table": "network_events", "data": {"timestamp": "2026-12-15T00:00:00Z"}},
+            {"target_table": "network_events", "data": {"source": "x" * 70, "timestamp": "2026-12-15T00:00:00Z"}},
+            {"target_table": "network_events", "data": {"source": "unknown-sensor-xyz", "timestamp": "2026-12-15T00:00:00Z"}},
+            {"target_table": "network_events", "data": {"source": "suricata"}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "t" * 70}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "source_ip": "999.999.999.999"}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "destination_ip": "not-an-ip"}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "destination_port": -1}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "destination_port": 70000}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "source_port": "22"}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "payload_snippet": "A" * 5000}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "bytes_in": -50}},
+            {"target_table": "network_events", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "duration": float("nan")}},
+            {"target_table": "alerts", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "severity": "INVALID", "event": "Test"}},
+            {"target_table": "alerts", "data": {"source": "suricata", "timestamp": "2026-12-15T00:00:00Z", "severity": "HIGH", "event": "E" * 600}},
+        ]
+        self.assertEqual(len(malformed_variants), 20)
+
+        bus = TelemetryStreamBus(redis_url="")
+        worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=None)
+        bus.publish_batch(malformed_variants)
+
+        res = worker.process_once(count=50)
+        self.assertEqual(res["quarantined"], 20)
+        self.assertEqual(res["acked"], 20)
+        self.assertEqual(worker.metrics["quarantined_total"], 20)
+        self.assertEqual(bus.quarantine_count(), 20)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,6 +5,7 @@ import os
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Dict, List, Optional
 
@@ -15,6 +16,11 @@ from backend.detection.correlation import IncidentCorrelator
 from backend.detection.rules import DetectionRules
 from backend.ml.detector import MLDetector
 from backend.normalizer.ocsf import to_ocsf_detection_finding
+from backend.normalizer.validator import (
+    TelemetryValidationError,
+    compute_event_hash,
+    validate_telemetry_envelope,
+)
 from backend.threat_intel.matcher import InternalDatabaseProvider, ThreatIntelMatcher
 
 try:
@@ -75,9 +81,12 @@ class StreamTelemetryWorker:
             "processed_total": 0,
             "alerts_generated_total": 0,
             "incidents_correlated_total": 0,
+            "quarantined_total": 0,
+            "deduplicated_total": 0,
             "errors_total": 0,
             "last_batch_timestamp": 0.0,
         }
+        self._seen_event_hashes: OrderedDict[str, float] = OrderedDict()
         self._last_rule_sync = 0.0
         if self.supabase_client is not None:
             self.rules_engine.sync_from_supabase(self.supabase_client)
@@ -314,6 +323,8 @@ class StreamTelemetryWorker:
                 generated_alerts.append(alert_rec)
 
         for alert_rec in generated_alerts:
+            if not alert_rec.get("event_hash"):
+                alert_rec["event_hash"] = compute_event_hash(alert_rec)
             if not alert_rec.get("id"):
                 det_key = f"{alert_rec.get('owner_id') or ''}:{alert_rec.get('rule_id') or ''}:{alert_rec.get('ip') or ''}:{alert_rec.get('timestamp') or ''}"
                 alert_rec["id"] = str(uuid.uuid5(uuid.NAMESPACE_DNS, det_key))
@@ -346,15 +357,58 @@ class StreamTelemetryWorker:
         events_batch: List[Dict[str, Any]] = []
         incidents_by_id: Dict[str, Dict[str, Any]] = {}
         msg_ids: List[str] = []
+        quarantined_ids: List[str] = []
+        quarantined_count = 0
+        deduped_count = 0
 
         for msg_id, envelope in entries:
+            try:
+                validated = validate_telemetry_envelope(envelope)
+            except TelemetryValidationError as err:
+                quarantined_count += 1
+                self.metrics["quarantined_total"] += 1
+                self.stream_bus.publish_quarantine({
+                    "source": str(envelope.get("data", {}).get("source", "unknown")) if isinstance(envelope, dict) and isinstance(envelope.get("data"), dict) else "unknown",
+                    "reason": err.reason_code,
+                    "message": str(err)[:256],
+                    "raw_snippet": json.dumps(envelope, default=str)[:4000],
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                })
+                quarantined_ids.append(msg_id)
+                continue
+
+            ev_data = validated["data"]
+            ev_hash = ev_data.get("event_hash") or compute_event_hash(ev_data)
+            dedupe_key = f"{ev_data.get('owner_id') or ''}:{validated['target_table']}:{ev_hash}"
+            if dedupe_key in self._seen_event_hashes:
+                deduped_count += 1
+                self.metrics["deduplicated_total"] += 1
+                msg_ids.append(msg_id)
+                continue
+            self._seen_event_hashes[dedupe_key] = time.time()
+            if len(self._seen_event_hashes) > 50_000:
+                self._seen_event_hashes.popitem(last=False)
+
             msg_ids.append(msg_id)
-            res = self.process_record(envelope)
+            res = self.process_record(validated)
             if res["target_table"] == "network_events" and res["data"]:
                 events_batch.append(res["data"])
             alerts_batch.extend(res["generated_alerts"])
             for inc in res.get("correlated_incidents", []):
                 incidents_by_id[inc["id"]] = inc
+
+        if quarantined_ids:
+            self.stream_bus.ack(self.group_name, quarantined_ids)
+
+        if not msg_ids:
+            return {
+                "processed": 0,
+                "alerts_generated": 0,
+                "incidents_correlated": 0,
+                "quarantined": quarantined_count,
+                "deduplicated": deduped_count,
+                "acked": len(quarantined_ids),
+            }
 
         incidents_batch = list(incidents_by_id.values())
 
@@ -408,10 +462,12 @@ class StreamTelemetryWorker:
         self.metrics["incidents_correlated_total"] += len(incidents_batch)
         self.metrics["last_batch_timestamp"] = time.time()
         return {
-            "processed": len(entries),
+            "processed": len(msg_ids),
             "alerts_generated": len(alerts_batch),
             "incidents_correlated": len(incidents_batch),
-            "acked": acked,
+            "quarantined": quarantined_count,
+            "deduplicated": deduped_count,
+            "acked": acked + len(quarantined_ids),
         }
 
     def get_health(self) -> Dict[str, Any]:

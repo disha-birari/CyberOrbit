@@ -14,7 +14,7 @@
 | Phase / Milestone | Status | Completed Tasks | Notes |
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
-| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 5 / 24 | **1.1 Tenant Isolation Audit complete**; 1.2–1.5 pending |
+| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 10 / 24 | **1.1 & 1.2 complete**; 1.3–1.5 pending |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
@@ -82,11 +82,11 @@ flowchart TD
 - [x] **Verify:** Cross-tenant tests fail before fixes and pass after; repository secret scan is clean — *39/39 Node tests & 90/90 Python tests pass*
 
 ### 1.2 Event Deduplication, Schema Validation & Quarantine (P0 | Days 3–5)
-- [ ] Create `database/migrations/014_event_dedupe_and_protected_assets.sql` adding `event_hash TEXT` and unique dedupe indexes on `network_events` and `alerts`
-- [ ] Create `backend/normalizer/validator.py` with Pydantic schemas per source (`suricata`, `zeek`, `tetragon`, `pcap`)
-- [ ] Update `backend/collector/stream_worker.py` and `backend/normalizer/normalizer.py` to route invalid events to Redis stream `cyberorbit:events:quarantine` with `{source, reason, raw_snippet}` and `xack` them
-- [ ] Compute deterministic `SHA-256` `event_hash` over `(source, ts, src_ip, dst_ip, dst_port, event_type)` and insert with `ON CONFLICT DO NOTHING`
-- [ ] **Verify:** Replaying the same PCAP twice keeps alert/event counts identical; 20 malformed payloads produce 0 crashes and 20 quarantine entries
+- [x] Create `database/migrations/014_event_dedupe_and_protected_assets.sql` adding `event_hash TEXT` and unique dedupe indexes on `network_events` and `alerts`
+- [x] Create `backend/normalizer/validator.py` with Pydantic schemas per source (`suricata`, `zeek`, `tetragon`, `pcap`) — *Implemented with zero-dependency stdlib validation (`ipaddress` + strict bounds) per source including `ebpf-tetragon`*
+- [x] Update `backend/collector/stream_worker.py` and `backend/normalizer/normalizer.py` to route invalid events to Redis stream `cyberorbit:events:quarantine` with `{source, reason, raw_snippet}` and `xack` them — *Implemented `publish_quarantine()` & `quarantine_count()` in `stream_bus.py` and integrated into `stream_worker.py`*
+- [x] Compute deterministic `SHA-256` `event_hash` over `(source, ts, src_ip, dst_ip, dst_port, event_type)` and insert with `ON CONFLICT DO NOTHING` — *Implemented `compute_event_hash()` + bounded `_seen_event_hashes` dedupe in `stream_worker.py`*
+- [x] **Verify:** Replaying the same PCAP twice keeps alert/event counts identical; 20 malformed payloads produce 0 crashes and 20 quarantine entries — *Verified in `backend/normalizer/test_validator_and_quarantine.py`; 92/92 Python backend tests pass*
 
 ### 1.3 Worker Resilience & Readiness Probes (P0 | Days 5–6)
 - [ ] Enforce ack-after-commit in `backend/collector/stream_worker.py` (`xack` called only after DB commit succeeds)

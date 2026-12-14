@@ -20,11 +20,14 @@ class TelemetryStreamBus:
         self,
         stream_name: str = "telemetry.normalized",
         redis_url: Optional[str] = None,
+        quarantine_stream_name: str = "cyberorbit:events:quarantine",
     ):
         self.stream_name = stream_name
+        self.quarantine_stream_name = quarantine_stream_name
         self.redis_url = (redis_url if redis_url is not None else os.getenv("REDIS_URL", "")).strip()
         self._client = None
         self._memory_queue: Deque[Tuple[str, Dict[str, Any]]] = deque()
+        self._memory_quarantine: Deque[Dict[str, Any]] = deque(maxlen=2000)
         self._memory_seq = 0
 
         if self.redis_url and HAS_REDIS:
@@ -103,3 +106,22 @@ class TelemetryStreamBus:
         if self._client is not None:
             return int(self._client.xack(self.stream_name, group_name, *message_ids))
         return len(message_ids)
+
+    def publish_quarantine(self, entry: Dict[str, Any]) -> None:
+        if self._client is not None:
+            self._client.xadd(
+                self.quarantine_stream_name,
+                {k: str(v) for k, v in entry.items()},
+                maxlen=10_000,
+                approximate=True,
+            )
+            return
+        self._memory_quarantine.append(dict(entry))
+
+    def quarantine_count(self) -> int:
+        if self._client is not None:
+            try:
+                return int(self._client.xlen(self.quarantine_stream_name))
+            except Exception:
+                return 0
+        return len(self._memory_quarantine)
