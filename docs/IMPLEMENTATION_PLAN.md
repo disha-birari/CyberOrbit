@@ -14,7 +14,7 @@
 | Phase / Milestone | Status | Completed Tasks | Notes |
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
-| **Milestone 1: Foundation, Security & Eval Harness** | Not Started | 0 / 19 | P0: Tenant audit, dedupe/quarantine, `XAUTOCLAIM` + heartbeat, never-block list, eval harness |
+| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 5 / 24 | **1.1 Tenant Isolation Audit complete**; 1.2–1.5 pending |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
@@ -75,11 +75,11 @@ flowchart TD
 **Exit Criteria:** Cross-tenant tests pass; killing a worker mid-stream loses/duplicates 0 events; protected hosts cannot be blocked; one command generates a leakage-free evaluation scorecard on a named public dataset.
 
 ### 1.1 Tenant Isolation Audit & Secret Hygiene (P0 | Days 1–3)
-- [ ] Audit every `.from(...)` query using `SUPABASE_SERVICE_ROLE_KEY` in `server.ts` and `server/routes/{ml,orgs,playbooks,sensors}.ts` to enforce explicit `org_id` / `owner_id` scoping
-- [ ] Audit Python worker/collector Supabase queries in `backend/collector/{stream_worker,suricata_collector}.py` for tenant/org scoping
-- [ ] Verify `collector_tokens` are hashed at rest (SHA-256) and never logged in plaintext
-- [ ] Create cross-tenant isolation test suites (`src/lib/__tests__/tenantIsolation.test.ts` and `backend/audit/test_tenant_isolation.py`) testing Tenant A vs. Tenant B across `alerts`, `incidents`, `security_rules`, `response_actions`, `audit_logs`, and `security_knowledge_embeddings`
-- [ ] **Verify:** Cross-tenant tests fail before fixes and pass after; repository secret scan is clean
+- [x] Audit every `.from(...)` query using `SUPABASE_SERVICE_ROLE_KEY` in `server.ts` and `server/routes/{ml,orgs,playbooks,sensors}.ts` to enforce explicit `org_id` / `owner_id` scoping — *Scoped `threat_indicators`/`alerts` in `/api/analyze-alert`, `sweepExpiredBlockIps` in `server.ts`, and `threat_indicators`/`soar_playbooks` update in `server/routes/playbooks.ts`*
+- [x] Audit Python worker/collector Supabase queries in `backend/collector/{stream_worker,suricata_collector}.py` for tenant/org scoping — *Verified `owner_id` propagation and deterministic `uuid5` scoping per tenant*
+- [x] Verify `collector_tokens` are hashed at rest (SHA-256) and never logged in plaintext — *Confirmed `hashCollectorToken` (SHA-256) in `serverSecurity.ts` & `sensors.ts`*
+- [x] Create cross-tenant isolation test suites (`src/lib/__tests__/tenantIsolation.test.ts` and `backend/audit/test_tenant_isolation.py`) testing Tenant A vs. Tenant B across `alerts`, `incidents`, `security_rules`, `response_actions`, `audit_logs`, and `security_knowledge_embeddings`
+- [x] **Verify:** Cross-tenant tests fail before fixes and pass after; repository secret scan is clean — *39/39 Node tests & 90/90 Python tests pass*
 
 ### 1.2 Event Deduplication, Schema Validation & Quarantine (P0 | Days 3–5)
 - [ ] Create `database/migrations/014_event_dedupe_and_protected_assets.sql` adding `event_hash TEXT` and unique dedupe indexes on `network_events` and `alerts`
@@ -259,7 +259,7 @@ flowchart TD
 - [ ] **3.** Alerts-per-incident before & after grouping (replay scorecard)
 - [ ] **4.** p50/p95 latency & max sustainable events/sec with laptop specs (`bench_throughput.py`)
 - [ ] **5.** 0 lost & 0 duplicate events on worker kill (`test_chaos.py`)
-- [ ] **6.** Cross-tenant isolation test suite passing (`tenantIsolation.test.ts` + Python test)
+- [x] **6.** Cross-tenant isolation test suite passing (`tenantIsolation.test.ts` + Python test) — *5 Node + 3 Python cross-tenant tests passing*
 - [ ] **7.** Prompt-injection flip rate (defenses OFF vs. ON) on held-out corpus (`bench_injection.py`)
 - [ ] **8.** Equal-cost FP & FN rates across Single-Call, Self-Consistency, Debate & Investigator (`triage_experiment.py`)
 - [ ] **9.** % verified claims & catch rate on seeded fabricated claims (`validator.ts` tests)
