@@ -83,11 +83,13 @@ class StreamTelemetryWorker:
             "incidents_correlated_total": 0,
             "quarantined_total": 0,
             "deduplicated_total": 0,
+            "reclaimed_total": 0,
             "errors_total": 0,
             "last_batch_timestamp": 0.0,
         }
         self._seen_event_hashes: OrderedDict[str, float] = OrderedDict()
         self._last_rule_sync = 0.0
+        self._last_reclaim_check = 0.0
         if self.supabase_client is not None:
             self.rules_engine.sync_from_supabase(self.supabase_client)
             self._last_rule_sync = time.time()
@@ -339,17 +341,34 @@ class StreamTelemetryWorker:
             "correlated_incidents": list(correlated_incidents.values()),
         }
 
-    def process_once(self, count: int = 50) -> Dict[str, int]:
+    def process_once(self, count: int = 50, reclaim_idle_ms: int = 30_000) -> Dict[str, int]:
+        self.stream_bus.set_heartbeat(self.consumer_name, ttl_seconds=30)
         if self.supabase_client is not None and time.time() - self._last_rule_sync >= 60.0:
             self.rules_engine.sync_from_supabase(self.supabase_client)
             self._last_rule_sync = time.time()
 
-        entries = self.stream_bus.read_batch(
-            self.group_name,
-            self.consumer_name,
-            count=count,
-            block_ms=200,
-        )
+        entries: List[Any] = []
+        if time.time() - self._last_reclaim_check >= max(1.0, reclaim_idle_ms / 1000.0):
+            reclaimed = self.stream_bus.reclaim_pending(
+                self.group_name,
+                self.consumer_name,
+                min_idle_ms=reclaim_idle_ms,
+                count=count,
+            )
+            self._last_reclaim_check = time.time()
+            if reclaimed:
+                self.metrics["reclaimed_total"] += len(reclaimed)
+                entries.extend(reclaimed)
+
+        if len(entries) < count:
+            entries.extend(
+                self.stream_bus.read_batch(
+                    self.group_name,
+                    self.consumer_name,
+                    count=count - len(entries),
+                    block_ms=200,
+                )
+            )
         if not entries:
             return {"processed": 0, "alerts_generated": 0, "incidents_correlated": 0, "acked": 0}
 
@@ -454,7 +473,15 @@ class StreamTelemetryWorker:
                     ).execute()
             except Exception as err:
                 self.metrics["errors_total"] += 1
-                logger.warning(f"Failed to upsert stream batch to Supabase: {err}")
+                logger.error(f"Supabase commit failed, leaving batch unacked: {err}")
+                return {
+                    "processed": len(msg_ids),
+                    "alerts_generated": len(alerts_batch),
+                    "incidents_correlated": len(incidents_batch),
+                    "quarantined": quarantined_count,
+                    "deduplicated": deduped_count,
+                    "acked": len(quarantined_ids),
+                }
 
         acked = self.stream_bus.ack(self.group_name, msg_ids)
         self.metrics["processed_total"] += len(entries)
@@ -475,7 +502,11 @@ class StreamTelemetryWorker:
             "status": "ok",
             "backend_mode": self.stream_bus.backend_mode,
             "stream_name": self.stream_bus.stream_name,
+            "consumer_name": self.consumer_name,
             "uptime_seconds": round(time.time() - self.metrics["started_at"], 1),
+            "stream_lag": self.stream_bus.stream_lag(),
+            "quarantine_count": self.stream_bus.quarantine_count(),
+            "reclaimed_total": self.metrics["reclaimed_total"],
             "active_incidents_cached": len(self.correlator.incidents),
             "custom_rules_loaded": len(self.rules_engine.custom_rules),
         }
@@ -495,6 +526,15 @@ class StreamTelemetryWorker:
             "# HELP cyberorbit_worker_incidents_correlated_total Total incident updates correlated.",
             "# TYPE cyberorbit_worker_incidents_correlated_total counter",
             f"cyberorbit_worker_incidents_correlated_total {self.metrics['incidents_correlated_total']}",
+            "# HELP cyberorbit_worker_quarantined_total Total malformed telemetry envelopes quarantined.",
+            "# TYPE cyberorbit_worker_quarantined_total counter",
+            f"cyberorbit_worker_quarantined_total {self.metrics['quarantined_total']}",
+            "# HELP cyberorbit_worker_reclaimed_total Total stale pending envelopes reclaimed via XAUTOCLAIM.",
+            "# TYPE cyberorbit_worker_reclaimed_total counter",
+            f"cyberorbit_worker_reclaimed_total {self.metrics['reclaimed_total']}",
+            "# HELP cyberorbit_worker_stream_lag Current stream backlog length.",
+            "# TYPE cyberorbit_worker_stream_lag gauge",
+            f"cyberorbit_worker_stream_lag {self.stream_bus.stream_lag()}",
             "# HELP cyberorbit_worker_errors_total Total worker delivery or persistence errors.",
             "# TYPE cyberorbit_worker_errors_total counter",
             f"cyberorbit_worker_errors_total {self.metrics['errors_total']}",

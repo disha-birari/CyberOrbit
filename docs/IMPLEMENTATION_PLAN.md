@@ -14,7 +14,7 @@
 | Phase / Milestone | Status | Completed Tasks | Notes |
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
-| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 10 / 24 | **1.1 & 1.2 complete**; 1.3–1.5 pending |
+| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 15 / 24 | **1.1, 1.2 & 1.3 complete**; 1.4–1.5 pending |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
@@ -89,11 +89,11 @@ flowchart TD
 - [x] **Verify:** Replaying the same PCAP twice keeps alert/event counts identical; 20 malformed payloads produce 0 crashes and 20 quarantine entries — *Verified in `backend/normalizer/test_validator_and_quarantine.py`; 92/92 Python backend tests pass*
 
 ### 1.3 Worker Resilience & Readiness Probes (P0 | Days 5–6)
-- [ ] Enforce ack-after-commit in `backend/collector/stream_worker.py` (`xack` called only after DB commit succeeds)
-- [ ] Add `reclaim_pending()` using Redis `XAUTOCLAIM` (idle > 30s) in `backend/collector/stream_bus.py` and invoke on worker startup + periodic loop
-- [ ] Publish worker heartbeat key `cyberorbit:worker:<consumer_name>:heartbeat` with 30s TTL
-- [ ] Update `/readyz` and `/metrics` in `server/routes/health.ts` to report Supabase status, Redis `PING`, `XLEN` stream lag, `quarantined_total`, and worker heartbeat age
-- [ ] **Verify:** Run 2 workers, kill 1 mid-stream, confirm 0 lost and 0 duplicate events; `/readyz` degrades when worker heartbeat expires
+- [x] Enforce ack-after-commit in `backend/collector/stream_worker.py` (`xack` called only after DB commit succeeds) — *Supabase upsert failure now returns early with `acked: 0`, leaving batch pending*
+- [x] Add `reclaim_pending()` using Redis `XAUTOCLAIM` (idle > 30s) in `backend/collector/stream_bus.py` and invoke on worker startup + periodic loop
+- [x] Publish worker heartbeat key `cyberorbit:worker:<consumer_name>:heartbeat` with 30s TTL — *Implemented `set_heartbeat()` + `stream_lag()` in `stream_bus.py` and exposed in `get_health()` / `get_prometheus_metrics()`*
+- [x] Update `/readyz` and `/metrics` in `server/routes/health.ts` to report Supabase status, Redis `PING`, `XLEN` stream lag, `quarantined_total`, and worker heartbeat age — *Backed by zero-dep RESP2 probe in `server/lib/redisProbe.ts`*
+- [x] **Verify:** Run 2 workers, kill 1 mid-stream, confirm 0 lost and 0 duplicate events; `/readyz` degrades when worker heartbeat expires — *Verified in `backend/collector/test_worker_resilience.py` (94/94 Python tests) and `src/lib/__tests__/healthReadiness.test.ts` (41/41 Node tests)*
 
 ### 1.4 Protected Assets ("Never-Block" List) (P0 | Day 7)
 - [ ] Add `protected_assets` table (`id`, `org_id`, `cidr`, `label`, `reason`, `created_at`) to `014_event_dedupe_and_protected_assets.sql` and seed default protected CIDRs/hosts

@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
@@ -27,6 +28,8 @@ class TelemetryStreamBus:
         self.redis_url = (redis_url if redis_url is not None else os.getenv("REDIS_URL", "")).strip()
         self._client = None
         self._memory_queue: Deque[Tuple[str, Dict[str, Any]]] = deque()
+        self._memory_pending: Dict[str, Tuple[str, float, Dict[str, Any]]] = {}
+        self._memory_heartbeats: Dict[str, float] = {}
         self._memory_quarantine: Deque[Dict[str, Any]] = deque(maxlen=2000)
         self._memory_seq = 0
 
@@ -96,8 +99,11 @@ class TelemetryStreamBus:
             return results
 
         batch: List[Tuple[str, Dict[str, Any]]] = []
+        now = time.time()
         while self._memory_queue and len(batch) < count:
-            batch.append(self._memory_queue.popleft())
+            msg_id, payload = self._memory_queue.popleft()
+            self._memory_pending[msg_id] = (consumer_name, now, payload)
+            batch.append((msg_id, payload))
         return batch
 
     def ack(self, group_name: str, message_ids: List[str]) -> int:
@@ -105,7 +111,71 @@ class TelemetryStreamBus:
             return 0
         if self._client is not None:
             return int(self._client.xack(self.stream_name, group_name, *message_ids))
-        return len(message_ids)
+        acked = 0
+        for mid in message_ids:
+            if mid in self._memory_pending:
+                self._memory_pending.pop(mid, None)
+                acked += 1
+        return acked
+
+    def reclaim_pending(
+        self,
+        group_name: str,
+        consumer_name: str,
+        min_idle_ms: int = 30_000,
+        count: int = 50,
+    ) -> List[Tuple[str, Dict[str, Any]]]:
+        if self._client is not None:
+            self.ensure_consumer_group(group_name)
+            try:
+                res = self._client.xautoclaim(
+                    self.stream_name,
+                    group_name,
+                    consumer_name,
+                    min_idle_time=min_idle_ms,
+                    start_id="0-0",
+                    count=count,
+                )
+                messages = res[1] if isinstance(res, (list, tuple)) and len(res) >= 2 else []
+                results: List[Tuple[str, Dict[str, Any]]] = []
+                for msg_id, fields in messages:
+                    raw = fields.get("payload") if isinstance(fields, dict) else None
+                    if raw:
+                        results.append((msg_id, json.loads(raw)))
+                return results
+            except Exception:
+                return []
+
+        now = time.time()
+        reclaimed: List[Tuple[str, Dict[str, Any]]] = []
+        for mid, (_old_consumer, read_ts, payload) in list(self._memory_pending.items()):
+            if (now - read_ts) * 1000.0 >= min_idle_ms:
+                self._memory_pending[mid] = (consumer_name, now, payload)
+                reclaimed.append((mid, payload))
+                if len(reclaimed) >= count:
+                    break
+        return reclaimed
+
+    def set_heartbeat(self, consumer_name: str, ttl_seconds: int = 30) -> None:
+        now_str = f"{time.time():.3f}"
+        if self._client is not None:
+            try:
+                pipe = self._client.pipeline()
+                pipe.set(f"cyberorbit:worker:{consumer_name}:heartbeat", now_str, ex=ttl_seconds)
+                pipe.set("cyberorbit:worker:latest:heartbeat", now_str, ex=ttl_seconds)
+                pipe.execute()
+            except Exception:
+                pass
+            return
+        self._memory_heartbeats[consumer_name] = time.time()
+
+    def stream_lag(self) -> int:
+        if self._client is not None:
+            try:
+                return int(self._client.xlen(self.stream_name))
+            except Exception:
+                return 0
+        return len(self._memory_queue) + len(self._memory_pending)
 
     def publish_quarantine(self, entry: Dict[str, Any]) -> None:
         if self._client is not None:

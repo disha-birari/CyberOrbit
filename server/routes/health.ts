@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { probeRedisHealth, type RedisHealthSnapshot } from '../lib/redisProbe';
 
 export function createHealthRouter(options: {
   supabaseServer: SupabaseClient | null;
   getMetrics: () => { totalHttpRequests: number; totalApiErrors: number };
+  probeRedis?: () => Promise<RedisHealthSnapshot>;
 }) {
-  const { supabaseServer, getMetrics } = options;
+  const { supabaseServer, getMetrics, probeRedis = () => probeRedisHealth() } = options;
   const router = Router();
 
   router.get('/healthz', (_req, res) => {
@@ -18,22 +20,47 @@ export function createHealthRouter(options: {
   });
 
   router.get('/readyz', async (_req, res) => {
+    const redis = await probeRedis();
     if (!supabaseServer) {
-      return res.status(503).json({ status: 'degraded', supabase: 'not_configured' });
+      return res.status(503).json({
+        status: 'degraded',
+        supabase: 'not_configured',
+        redis,
+      });
     }
     try {
       const { error } = await supabaseServer.from('alerts').select('id').limit(1);
       if (error) {
-        return res.status(503).json({ status: 'degraded', supabase: error.message });
+        return res.status(503).json({ status: 'degraded', supabase: error.message, redis });
       }
-      return res.json({ status: 'ready', supabase: 'connected' });
+      if (redis.configured && !redis.connected) {
+        return res.status(503).json({
+          status: 'degraded',
+          supabase: 'connected',
+          redis,
+        });
+      }
+      if (redis.configured && redis.worker_heartbeat_age_sec !== null && redis.worker_heartbeat_age_sec > 90) {
+        return res.status(503).json({
+          status: 'degraded',
+          supabase: 'connected',
+          redis,
+          worker: 'heartbeat_stale',
+        });
+      }
+      return res.json({ status: 'ready', supabase: 'connected', redis });
     } catch (err: any) {
-      return res.status(503).json({ status: 'degraded', supabase: err?.message || 'unreachable' });
+      return res.status(503).json({
+        status: 'degraded',
+        supabase: err?.message || 'unreachable',
+        redis,
+      });
     }
   });
 
-  router.get('/metrics', (_req, res) => {
+  router.get('/metrics', async (_req, res) => {
     const { totalHttpRequests, totalApiErrors } = getMetrics();
+    const redis = await probeRedis();
     const lines = [
       '# HELP cyberorbit_uptime_seconds Express server uptime in seconds.',
       '# TYPE cyberorbit_uptime_seconds gauge',
@@ -47,7 +74,31 @@ export function createHealthRouter(options: {
       '# HELP cyberorbit_memory_rss_bytes Resident set size in bytes.',
       '# TYPE cyberorbit_memory_rss_bytes gauge',
       `cyberorbit_memory_rss_bytes ${process.memoryUsage().rss}`,
+      '# HELP cyberorbit_redis_up Whether Redis Streams is reachable (1=up, 0=down).',
+      '# TYPE cyberorbit_redis_up gauge',
+      `cyberorbit_redis_up ${redis.connected ? 1 : 0}`,
     ];
+    if (redis.stream_lag !== null) {
+      lines.push(
+        '# HELP cyberorbit_stream_lag Current telemetry.normalized stream length.',
+        '# TYPE cyberorbit_stream_lag gauge',
+        `cyberorbit_stream_lag ${redis.stream_lag}`
+      );
+    }
+    if (redis.quarantine_count !== null) {
+      lines.push(
+        '# HELP cyberorbit_quarantine_total Current quarantined telemetry count.',
+        '# TYPE cyberorbit_quarantine_total gauge',
+        `cyberorbit_quarantine_total ${redis.quarantine_count}`
+      );
+    }
+    if (redis.worker_heartbeat_age_sec !== null) {
+      lines.push(
+        '# HELP cyberorbit_worker_heartbeat_age_seconds Age in seconds of latest worker heartbeat.',
+        '# TYPE cyberorbit_worker_heartbeat_age_seconds gauge',
+        `cyberorbit_worker_heartbeat_age_seconds ${redis.worker_heartbeat_age_sec}`
+      );
+    }
     res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.send(`${lines.join('\n')}\n`);
   });
