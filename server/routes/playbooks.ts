@@ -7,6 +7,11 @@ import {
   requireRole,
   resolveActiveOrgId,
 } from '../../src/lib/serverSecurity';
+import {
+  DEFAULT_PROTECTED_ASSETS,
+  checkProtectedAsset,
+  type ProtectedAssetEntry,
+} from '../lib/cidr';
 
 export function createPlaybooksRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -166,6 +171,8 @@ export function createPlaybooksRouter(options: {
       let incidentId: string | null = null;
       let queuedActionId: string | null = null;
       let webhookSent = false;
+      let blockedByProtectedList = false;
+      let protectedReason: string | null = null;
 
       if (pb.action_auto_create_incident && supabaseServer && req.actor?.userId) {
         incidentId = `inc-pb-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -190,24 +197,43 @@ export function createPlaybooksRouter(options: {
       }
 
       if (pb.action_queue_block_ip) {
-        queuedActionId = crypto.randomUUID();
-        const actionRec: Record<string, any> = {
-          id: queuedActionId,
-          ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
-          requested_by: `SOAR Playbook: ${pb.name}`,
-          approved_by: 'Pending Analyst Review',
-          action: 'BLOCK_IP',
-          target: ip,
-          reason: `Playbook "${pb.name}" matched (${severity}${threatIntelMatch ? ' + Threat Intel' : ''}) — TTL ${pb.action_block_ttl_minutes}m`,
-          timestamp: nowIso,
-          status: 'PENDING',
-          ttl_minutes: pb.action_block_ttl_minutes || 60,
-          incident_id: incidentId,
-        };
-        if (supabaseServer) {
-          await supabaseServer.from('response_actions').insert([actionRec]);
+        let protectedEntries: ProtectedAssetEntry[] = [...DEFAULT_PROTECTED_ASSETS];
+        if (supabaseServer && req.actor?.userId) {
+          try {
+            let paQ = supabaseServer.from('protected_assets').select('id, cidr, label, reason');
+            paQ = applyTenantOrOrgFilter(paQ, req.actor.userId, orgId);
+            const { data: paRows } = await paQ;
+            if (Array.isArray(paRows)) {
+              protectedEntries = [...paRows, ...DEFAULT_PROTECTED_ASSETS];
+            }
+          } catch {
+            // Fall back to default protected list if migration 014 not yet applied
+          }
+        }
+        const protCheck = checkProtectedAsset(ip, protectedEntries);
+        if (protCheck.protected) {
+          blockedByProtectedList = true;
+          protectedReason = protCheck.reason || 'Target is on the protected-assets never-block list.';
         } else {
-          memoryResponseActions.unshift(actionRec);
+          queuedActionId = crypto.randomUUID();
+          const actionRec: Record<string, any> = {
+            id: queuedActionId,
+            ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+            requested_by: `SOAR Playbook: ${pb.name}`,
+            approved_by: 'Pending Analyst Review',
+            action: 'BLOCK_IP',
+            target: ip,
+            reason: `Playbook "${pb.name}" matched (${severity}${threatIntelMatch ? ' + Threat Intel' : ''}) — TTL ${pb.action_block_ttl_minutes}m`,
+            timestamp: nowIso,
+            status: 'PENDING',
+            ttl_minutes: pb.action_block_ttl_minutes || 60,
+            incident_id: incidentId,
+          };
+          if (supabaseServer) {
+            await supabaseServer.from('response_actions').insert([actionRec]);
+          } else {
+            memoryResponseActions.unshift(actionRec);
+          }
         }
       }
 
@@ -245,6 +271,8 @@ export function createPlaybooksRouter(options: {
         playbook_name: pb.name,
         incident_id: incidentId,
         queued_action_id: queuedActionId,
+        blocked_by_protected_list: blockedByProtectedList,
+        protected_reason: protectedReason,
         webhook_sent: webhookSent,
       });
     }

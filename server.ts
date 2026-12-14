@@ -26,6 +26,12 @@ import { createOrgsRouter } from './server/routes/orgs';
 import { createSensorsRouter } from './server/routes/sensors';
 import { createMlRouter } from './server/routes/ml';
 import { createPlaybooksRouter } from './server/routes/playbooks';
+import {
+  DEFAULT_PROTECTED_ASSETS,
+  checkProtectedAsset,
+  isContainmentAction,
+  type ProtectedAssetEntry,
+} from './server/lib/cidr';
 
 dotenv.config();
 
@@ -664,8 +670,27 @@ Provide a structured analysis including:
   // --- Human-in-the-Loop Response Actions & Audit Logs (Supabase-backed with offline fallback) ---
   const memoryResponseActions: any[] = [];
   const memoryAuditLogs: any[] = [];
+  const memoryProtectedAssets: Array<ProtectedAssetEntry & { owner_id?: string | null }> = [];
   const soarWebhookUrl = (process.env.SOAR_WEBHOOK_URL || '').trim();
   const enableActiveContainment = process.env.ENABLE_ACTIVE_CONTAINMENT === 'true';
+
+  async function loadProtectedAssets(ownerId?: string | null): Promise<ProtectedAssetEntry[]> {
+    const custom: ProtectedAssetEntry[] = [];
+    if (supabaseServer && ownerId) {
+      try {
+        const orgId = await resolveActiveOrgId(supabaseServer, ownerId);
+        let q = supabaseServer.from('protected_assets').select('id, cidr, label, reason');
+        q = applyTenantOrOrgFilter(q, ownerId, orgId);
+        const { data } = await q;
+        if (Array.isArray(data)) custom.push(...data);
+      } catch {
+        // Non-fatal if migration 014 not yet applied
+      }
+    } else {
+      custom.push(...memoryProtectedAssets.filter((p) => !ownerId || p.owner_id === ownerId));
+    }
+    return [...custom, ...DEFAULT_PROTECTED_ASSETS];
+  }
 
   function normalizeDbResponseAction(rawAction: unknown): string {
     const upper = String(rawAction || 'BLOCK_IP').toUpperCase().trim().replace(/\s+/g, '_');
@@ -908,9 +933,67 @@ Provide a structured analysis including:
     return res.json(result);
   });
 
+  app.get('/api/protected-assets', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const assets = await loadProtectedAssets(req.actor?.userId ?? null);
+    return res.json({ protected_assets: assets });
+  });
+
+  app.post('/api/protected-assets', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const cidr = String(req.body?.cidr || '').trim();
+    const label = String(req.body?.label || '').trim();
+    const reason = String(req.body?.reason || 'Protected infrastructure asset').trim();
+    if (!cidr || !label) {
+      return res.status(400).json({ error: 'cidr and label are required.' });
+    }
+    const entry: Record<string, any> = {
+      id: crypto.randomUUID(),
+      cidr,
+      label,
+      reason,
+      ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+    };
+    if (supabaseServer && req.actor?.userId) {
+      const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
+      if (orgId) entry.org_id = orgId;
+      const { data, error } = await supabaseServer.from('protected_assets').insert([entry]).select().single();
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, asset: data });
+    }
+    memoryProtectedAssets.unshift(entry as any);
+    return res.json({ ok: true, asset: entry });
+  });
+
+  app.delete('/api/protected-assets/:id', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const { id } = req.params;
+    if (supabaseServer && req.actor?.userId) {
+      const { error } = await supabaseServer
+        .from('protected_assets')
+        .delete()
+        .eq('id', id)
+        .eq('owner_id', req.actor.userId);
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ ok: true, id });
+    }
+    const idx = memoryProtectedAssets.findIndex((p) => p.id === id);
+    if (idx >= 0) memoryProtectedAssets.splice(idx, 1);
+    return res.json({ ok: true, id });
+  });
+
   app.post('/api/response-actions/recommend', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const { action, target, reason, incident_id, alert_id } = req.body || {};
     const dbAction = normalizeDbResponseAction(action);
+    const targetStr = String(target || 'Unknown Target').trim();
+    if (isContainmentAction(dbAction)) {
+      const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+      const prot = checkProtectedAsset(targetStr, protectedList);
+      if (prot.protected) {
+        return res.status(403).json({
+          error: prot.reason || 'Target is on the protected-assets never-block list.',
+          protected_asset: prot.match,
+          refused_reason: prot.reason,
+        });
+      }
+    }
     const blastRadius = await computeBlastRadius({
       target: String(target || 'Unknown Target'),
       action: dbAction,
@@ -999,6 +1082,17 @@ Provide a structured analysis including:
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
+      if (isContainmentAction(act)) {
+        const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+        const prot = checkProtectedAsset(String(record.target || ''), protectedList);
+        if (prot.protected) {
+          return res.status(403).json({
+            error: prot.reason || 'Target is on the protected-assets never-block list.',
+            protected_asset: prot.match,
+            refused_reason: prot.reason,
+          });
+        }
+      }
       const prefix = enableActiveContainment && !dry_run ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[DRY-RUN / SIMULATED]';
       cmd = `${prefix} nft add element inet filter cyberorbit_blocklist { ${record.target} timeout ${ttlMin}m }`;
       if (act === 'UNBLOCK_IP') cmd = `${prefix} nft delete element inet filter cyberorbit_blocklist { ${record.target} }`;
@@ -1071,6 +1165,17 @@ Provide a structured analysis including:
     let soarDispatched = false;
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
+      if (isContainmentAction(act)) {
+        const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+        const prot = checkProtectedAsset(String(record.target || ''), protectedList);
+        if (prot.protected) {
+          return res.status(403).json({
+            error: prot.reason || 'Target is on the protected-assets never-block list.',
+            protected_asset: prot.match,
+            refused_reason: prot.reason,
+          });
+        }
+      }
       const incNext =
         act === 'UNBLOCK_IP'
           ? 'ACKNOWLEDGED'

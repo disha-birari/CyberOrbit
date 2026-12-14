@@ -55,6 +55,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
   const [ttlByAction, setTtlByAction] = useState<Record<string, number>>({});
   const [dryRunPreview, setDryRunPreview] = useState<string | null>(null);
   const [highRiskConfirmedIds, setHighRiskConfirmedIds] = useState<Record<string, boolean>>({});
+  const [protectedAssets, setProtectedAssets] = useState<Array<{ id?: string; cidr: string; label: string; reason: string }>>([]);
 
   const fetchActions = async () => {
     setLoading(true);
@@ -76,6 +77,14 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
 
   useEffect(() => {
     fetchActions();
+    authorizedFetch('/api/protected-assets')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (Array.isArray(body?.protected_assets)) {
+          setProtectedAssets(body.protected_assets);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleDecide = async (
@@ -267,6 +276,15 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                         <Bot className="w-3 h-3" />
                         {rec.requested_by}
                       </span>
+                      {protectedAssets.some((pa) => {
+                        const t = String(rec.target || '').toLowerCase();
+                        const c = String(pa.cidr || '').toLowerCase();
+                        return c && (t === c || (!c.includes('/') && t.includes(c)));
+                      }) && (
+                        <span className="text-[10px] font-extrabold bg-[#fde8e8] text-[#a61b1b] border border-[#f8b4b4] px-2 py-0.5 rounded-full">
+                          Never-Block Protected
+                        </span>
+                      )}
                     </div>
 
                     <p className="text-xs text-[#334d4a] font-medium m-0">
