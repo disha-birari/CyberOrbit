@@ -14,7 +14,7 @@
 | Phase / Milestone | Status | Completed Tasks | Notes |
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
-| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 15 / 24 | **1.1, 1.2 & 1.3 complete**; 1.4–1.5 pending |
+| **Milestone 1: Foundation, Security & Eval Harness** | In Progress | 19 / 24 | **1.1–1.4 complete**; 1.5 (Eval Harness) pending |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
@@ -96,10 +96,10 @@ flowchart TD
 - [x] **Verify:** Run 2 workers, kill 1 mid-stream, confirm 0 lost and 0 duplicate events; `/readyz` degrades when worker heartbeat expires — *Verified in `backend/collector/test_worker_resilience.py` (94/94 Python tests) and `src/lib/__tests__/healthReadiness.test.ts` (41/41 Node tests)*
 
 ### 1.4 Protected Assets ("Never-Block" List) (P0 | Day 7)
-- [ ] Add `protected_assets` table (`id`, `org_id`, `cidr`, `label`, `reason`, `created_at`) to `014_event_dedupe_and_protected_assets.sql` and seed default protected CIDRs/hosts
-- [ ] Create `server/lib/cidr.ts` CIDR/IP matching helper
-- [ ] Enforce `protected_assets` check in `server.ts` (`/api/response-actions/*`), `server/routes/playbooks.ts`, and `src/components/HumanInTheLoopResponsePanel.tsx` before recommending, queueing, or executing `BLOCK_IP` / `ISOLATE_HOST`
-- [ ] **Verify:** API, playbooks, and UI all refuse to block protected addresses with an explicit reason
+- [x] Add `protected_assets` table (`id`, `org_id`, `cidr`, `label`, `reason`, `created_at`) to `014_event_dedupe_and_protected_assets.sql` and seed default protected CIDRs/hosts — *Table + RLS in `014`, defaults in `server/lib/cidr.ts`*
+- [x] Create `server/lib/cidr.ts` CIDR/IP matching helper — *Supports IPv4/IPv6 CIDR matching and protected infrastructure hostnames*
+- [x] Enforce `protected_assets` check in `server.ts` (`/api/response-actions/*`), `server/routes/playbooks.ts`, and `src/components/HumanInTheLoopResponsePanel.tsx` before recommending, queueing, or executing `BLOCK_IP` / `ISOLATE_HOST` — *Added `/api/protected-assets` CRUD, `403` refusals in `/recommend` & `/decide`, playbook skip flags, and UI "Never-Block Protected" badge*
+- [x] **Verify:** API, playbooks, and UI all refuse to block protected addresses with an explicit reason — *Verified in `src/lib/__tests__/protectedAssets.test.ts` (44/44 Node tests pass)*
 
 ### 1.5 Leakage-Safe Evaluation Harness (P0 | Days 8–12)
 - [ ] Create `backend/eval/replay_dataset.py` to run `zeek -r` and `suricata -r` via Docker/WSL2 on 1–2 days of **CIC-IDS2017** (corrected labels per Engelen et al. 2021 / Lanvin et al. 2022) and **UNSW-NB15** PCAPs
