@@ -13,6 +13,7 @@ from backend.collector.stream_bus import TelemetryStreamBus
 from backend.collector.zeek_collector import ZeekCollector
 from backend.config.settings import settings
 from backend.detection.correlation import IncidentCorrelator
+from backend.detection.detectors import BehavioralDetectorSuite
 from backend.detection.rules import DetectionRules
 from backend.ml.detector import MLDetector
 from backend.normalizer.ocsf import to_ocsf_detection_finding
@@ -54,6 +55,9 @@ class StreamTelemetryWorker:
         self.group_name = group_name
         self.consumer_name = consumer_name
         self.rules_engine = DetectionRules()
+        self.behavioral_detectors = BehavioralDetectorSuite(
+            redis_client=getattr(self.stream_bus, "_client", None)
+        )
         self.ml_detector = MLDetector()
         self.threat_intel = threat_intel or ThreatIntelMatcher(
             providers=[InternalDatabaseProvider()]
@@ -232,7 +236,9 @@ class StreamTelemetryWorker:
         elif target_table == "network_events" and data:
             ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
-            for match in rule_matches:
+            behav_matches = self.behavioral_detectors.evaluate_event(data)
+            for match in rule_matches + behav_matches:
+                is_behav = str(match.get("rule_id") or "").startswith("BEHAV-")
                 alert_rec = {
                     "severity": match.get("severity", "HIGH"),
                     "event": match.get("title") or match.get("rule_name") or "Rule Match",
@@ -247,11 +253,16 @@ class StreamTelemetryWorker:
                     "status": "UNREVIEWED",
                     "confidence": int(match.get("confidence", 85)),
                     "payload_snippet": match.get("evidence") or data.get("application") or "Rule triggered",
-                    "attack_vector": match.get("category") or "Signature Match",
+                    "attack_vector": match.get("category") or match.get("rule_name") or "Signature Match",
                     "rule_id": match.get("rule_id"),
                     "rule_name": match.get("rule_name"),
-                    "source": "stream-worker",
-                    "raw_event": {"event": data},
+                    "source": "stream-worker-behavioral" if is_behav else "stream-worker",
+                    "raw_event": {
+                        "event": data,
+                        "mitre_technique_id": match.get("mitre_technique_id"),
+                        "evidence_event_ids": match.get("evidence_event_ids", []),
+                        "threshold_crossed": match.get("threshold_crossed"),
+                    },
                 }
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]

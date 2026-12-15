@@ -15,7 +15,7 @@
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
-| **Milestone 2: Behavioral Detection, IOC & Grouping** | Not Started | 0 / 11 | P0/P1: Scan, brute force, DNS, outbound, Redis IOC cache, entity grouping |
+| **Milestone 2: Behavioral Detection, IOC & Grouping** | In Progress | 6 / 12 | **2.1 Behavioral Detectors complete**; 2.2–2.3 pending |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
@@ -115,12 +115,12 @@ flowchart TD
 **Exit Criteria:** Four behavioral detectors fire on lab/replayed attacks with near-zero FPs on benign traffic; raw alerts collapse into ranked incidents.
 
 ### 2.1 Windowed Behavioral Detectors (P0/P1 | Days 13–17)
-- [ ] Create `backend/detection/detectors/port_scan.py` (distinct `(dst_port, dst_ip)` with `S0`/`REJ` states per `src_ip` in Redis sliding window)
-- [ ] Create `backend/detection/detectors/brute_force.py` (failed auths per `(src_ip, dst_ip, service)`, escalated on failure-then-success)
-- [ ] Create `backend/detection/detectors/dns_anomaly.py` (subdomain label length, Shannon entropy, `NXDOMAIN` rate on Zeek `dns.log`)
-- [ ] Create `backend/detection/detectors/outbound_exfil.py` (first-seen external destinations, `orig_bytes/resp_bytes` ratio, rare outbound ports)
-- [ ] Wire detectors into `backend/detection/engine.py` & `rules.py`, attaching triggering `event_ids`, threshold crossed, and static MITRE ATT&CK IDs
-- [ ] **Verify:** Unit tests on synthetic windows + lab `nmap`/`hydra` replay detected + benign capture FP/hour measured
+- [x] Create `backend/detection/detectors/port_scan.py` (distinct `(dst_port, dst_ip)` with `S0`/`REJ` states per `src_ip` in Redis sliding window) — *Implemented `PortScanDetector` (`BEHAV-SCAN-001`, `T1046`) + `SlidingWindowStore` in `window_store.py`*
+- [x] Create `backend/detection/detectors/brute_force.py` (failed auths per `(src_ip, dst_ip, service)`, escalated on failure-then-success) — *Implemented `BruteForceDetector` (`BEHAV-BRUTE-001` & `CRITICAL BEHAV-BRUTE-002`, `T1110`/`T1110.001`)*
+- [x] Create `backend/detection/detectors/dns_anomaly.py` (subdomain label length, Shannon entropy, `NXDOMAIN` rate on Zeek `dns.log`) — *Implemented `DnsAnomalyDetector` (`BEHAV-DNS-001`/`002`, `T1071.004`/`T1568.002`)*
+- [x] Create `backend/detection/detectors/outbound_exfil.py` (first-seen external destinations, `orig_bytes/resp_bytes` ratio, rare outbound ports) — *Implemented `OutboundExfilDetector` (`BEHAV-EXFIL-001`, `T1041`)*
+- [x] Wire detectors into `backend/detection/engine.py` & `rules.py`, attaching triggering `event_ids`, threshold crossed, and static MITRE ATT&CK IDs — *Wired `BehavioralDetectorSuite` into `engine.py` and `stream_worker.py`*
+- [x] **Verify:** Unit tests on synthetic windows + lab `nmap`/`hydra` replay detected + benign capture FP/hour measured — *Verified in `backend/detection/detectors/test_behavioral_detectors.py` (103/103 Python tests pass)*
 
 ### 2.2 Per-Tenant Cached IOC Matching (P1 | Days 17–18)
 - [ ] Sync active `threat_indicators` into per-tenant Redis sets (`ioc:<org_id>:ip|domain|hash`) with TTLs

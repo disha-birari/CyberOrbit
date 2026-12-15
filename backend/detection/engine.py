@@ -6,6 +6,7 @@ from backend.normalizer.normalizer import (
     normalize_zeek_event,
     EventNormalizer,
 )
+from backend.detection.detectors import BehavioralDetectorSuite
 from backend.detection.rules import DetectionRules
 from backend.detection.scoring import RiskScorer
 from backend.detection.correlation import EventCorrelator
@@ -37,6 +38,7 @@ class DetectionEngine:
         self.collector = SuricataCollector()
         self.normalizer_legacy = EventNormalizer()
         self.rules_engine = DetectionRules(config_override=rules_config)
+        self.behavioral_detectors = BehavioralDetectorSuite()
         self.scorer = RiskScorer()
         self.correlator = EventCorrelator()
         self.supabase_client: Optional[Client] = None
@@ -67,8 +69,10 @@ class DetectionEngine:
         if not canonical_events:
             return []
 
-        # Evaluate against the 7 detection rules
+        # Evaluate against the 7 detection rules + 4 behavioral windowed detectors
         detection_alerts = self.rules_engine.evaluate_batch_events(canonical_events)
+        for ev in canonical_events:
+            detection_alerts.extend(self.behavioral_detectors.evaluate_event(ev))
 
         # Apply risk scoring to each detection alert
         scored_alerts: List[Dict[str, Any]] = []
