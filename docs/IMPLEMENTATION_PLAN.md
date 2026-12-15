@@ -15,7 +15,7 @@
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
-| **Milestone 2: Behavioral Detection, IOC & Grouping** | In Progress | 6 / 12 | **2.1 Behavioral Detectors complete**; 2.2–2.3 pending |
+| **Milestone 2: Behavioral Detection, IOC & Grouping** | In Progress | 9 / 12 | **2.1 & 2.2 complete**; 2.3 (Entity Grouping) pending |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
@@ -123,9 +123,9 @@ flowchart TD
 - [x] **Verify:** Unit tests on synthetic windows + lab `nmap`/`hydra` replay detected + benign capture FP/hour measured — *Verified in `backend/detection/detectors/test_behavioral_detectors.py` (103/103 Python tests pass)*
 
 ### 2.2 Per-Tenant Cached IOC Matching (P1 | Days 17–18)
-- [ ] Sync active `threat_indicators` into per-tenant Redis sets (`ioc:<org_id>:ip|domain|hash`) with TTLs
-- [ ] Match every normalized event at ingest in `stream_worker.py` / `backend/threat_intel/matcher.py` with zero external API calls on hot path and boost priority score on match
-- [ ] **Verify:** Test IOC matches within tenant scope and expires cleanly on TTL
+- [x] Sync active `threat_indicators` into per-tenant Redis sets (`ioc:<org_id>:ip|domain|hash`) with TTLs — *Implemented `TenantIOCCache` in `backend/threat_intel/ioc_cache.py` with Redis sets/hashes + in-memory TTL fallback*
+- [x] Match every normalized event at ingest in `stream_worker.py` / `backend/threat_intel/matcher.py` with zero external API calls on hot path and boost priority score on match — *Wired into `StreamTelemetryWorker.process_record()`, attaching `ioc_matches` and +15 confidence boost*
+- [x] **Verify:** Test IOC matches within tenant scope and expires cleanly on TTL — *Verified in `backend/threat_intel/test_ioc_cache.py` (105/105 Python tests pass)*
 
 ### 2.3 Entity Grouping & Transparent Priority Score (P0 | Days 19–21)
 - [ ] Create `database/migrations/015_entities_and_incident_grouping.sql` (`entities`, `incident_alerts` join table, `priority_breakdown JSONB` on `incidents`)

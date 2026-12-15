@@ -22,6 +22,7 @@ from backend.normalizer.validator import (
     compute_event_hash,
     validate_telemetry_envelope,
 )
+from backend.threat_intel.ioc_cache import TenantIOCCache
 from backend.threat_intel.matcher import InternalDatabaseProvider, ThreatIntelMatcher
 
 try:
@@ -61,6 +62,9 @@ class StreamTelemetryWorker:
         self.ml_detector = MLDetector()
         self.threat_intel = threat_intel or ThreatIntelMatcher(
             providers=[InternalDatabaseProvider()]
+        )
+        self.ioc_cache = TenantIOCCache(
+            redis_client=getattr(self.stream_bus, "_client", None)
         )
         self.correlator = correlator or IncidentCorrelator()
         self.supabase_client = supabase_client
@@ -234,11 +238,20 @@ class StreamTelemetryWorker:
             enriched_alert = self._enrich_with_threat_intel(dict(data))
             generated_alerts.append(enriched_alert)
         elif target_table == "network_events" and data:
+            cached_ioc_matches = self.ioc_cache.match_event(data, tenant_id=data.get("owner_id"))
+            if cached_ioc_matches:
+                data = dict(data)
+                raw_ev = dict(data.get("raw_event") or {})
+                raw_ev["ioc_matches"] = cached_ioc_matches
+                data["raw_event"] = raw_ev
+
             ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
             behav_matches = self.behavioral_detectors.evaluate_event(data)
             for match in rule_matches + behav_matches:
                 is_behav = str(match.get("rule_id") or "").startswith("BEHAV-")
+                base_conf = int(match.get("confidence", 85))
+                boosted_conf = min(100, base_conf + (15 if cached_ioc_matches else 0))
                 alert_rec = {
                     "severity": match.get("severity", "HIGH"),
                     "event": match.get("title") or match.get("rule_name") or "Rule Match",
@@ -251,7 +264,7 @@ class StreamTelemetryWorker:
                     "timestamp": data.get("timestamp"),
                     "detected_at": data.get("timestamp"),
                     "status": "UNREVIEWED",
-                    "confidence": int(match.get("confidence", 85)),
+                    "confidence": boosted_conf,
                     "payload_snippet": match.get("evidence") or data.get("application") or "Rule triggered",
                     "attack_vector": match.get("category") or match.get("rule_name") or "Signature Match",
                     "rule_id": match.get("rule_id"),
@@ -259,6 +272,7 @@ class StreamTelemetryWorker:
                     "source": "stream-worker-behavioral" if is_behav else "stream-worker",
                     "raw_event": {
                         "event": data,
+                        "ioc_matches": cached_ioc_matches,
                         "mitre_technique_id": match.get("mitre_technique_id"),
                         "evidence_event_ids": match.get("evidence_event_ids", []),
                         "threshold_crossed": match.get("threshold_crossed"),
