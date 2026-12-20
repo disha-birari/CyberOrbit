@@ -102,7 +102,12 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
     return 'text-[#2d9d78] bg-[#e8f5e9] border-[#a5d6a7]';
   };
 
-  const selectedIncident = incidents.find((inc) => inc.id === selectedIncidentId) ?? null;
+  const sortedIncidents = [...incidents].sort(
+    (a, b) =>
+      Number((b as any).priority_score ?? b.risk_score ?? 0) -
+      Number((a as any).priority_score ?? a.risk_score ?? 0)
+  );
+  const selectedIncident = sortedIncidents.find((inc) => inc.id === selectedIncidentId) ?? null;
 
   // Calculate Metrics
   const totalCount = incidents.length;
@@ -361,7 +366,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {incidents.map((inc) => (
+                {sortedIncidents.map((inc) => (
                   <tr
                     key={inc.id}
                     onClick={() => setSelectedIncidentId(inc.id)}

@@ -175,6 +175,59 @@ class RiskScorer:
         scored_alert["severity"] = mapped_sev
         return scored_alert
 
+    @staticmethod
+    def compute_incident_priority(
+        incident: Dict[str, Any],
+        asset_criticality: float = 1.0,
+        age_minutes: float = 0.0,
+    ) -> Dict[str, Any]:
+        """
+        Computes a transparent 0..100 incident priority score from:
+        - severity (0..40)
+        - asset_criticality (0..20)
+        - model/rule confidence (0..20)
+        - IOC match (0..15)
+        - incident age urgency (0..5)
+        """
+        sev = str(incident.get("severity") or "MEDIUM").upper()
+        sev_map = {"CRITICAL": 40.0, "HIGH": 30.0, "MEDIUM": 18.0, "LOW": 8.0}
+        severity_pts = sev_map.get(sev, 18.0)
+
+        target_asset = str(incident.get("destination_ip") or incident.get("target_asset") or "").lower()
+        crit_bonus = 10.0 if any(k in target_asset for k in ("db-cluster", "auth-gateway", "core-router", "dc-")) else 0.0
+        criticality_pts = min(20.0, max(0.0, (float(asset_criticality) - 1.0) * 20.0 + crit_bonus))
+
+        alerts = incident.get("alerts") or []
+        confs = [float(a.get("confidence") or 75.0) for a in alerts if isinstance(a, dict)]
+        avg_conf = sum(confs) / len(confs) if confs else float(incident.get("confidence") or 75.0)
+        if avg_conf <= 1.0:
+            avg_conf *= 100.0
+        confidence_pts = round(min(20.0, max(0.0, (avg_conf / 100.0) * 20.0)), 2)
+
+        has_ioc = False
+        for a in alerts:
+            if not isinstance(a, dict):
+                continue
+            raw_ev = a.get("raw_event") if isinstance(a.get("raw_event"), dict) else {}
+            if a.get("ioc_matches") or raw_ev.get("ioc_matches") or raw_ev.get("threat_intel_matches"):
+                has_ioc = True
+                break
+        ioc_pts = 15.0 if has_ioc else 0.0
+
+        age_pts = round(min(5.0, max(0.0, float(age_minutes) / 12.0)), 2)
+        total = round(min(100.0, severity_pts + criticality_pts + confidence_pts + ioc_pts + age_pts), 2)
+
+        return {
+            "priority_score": total,
+            "priority_breakdown": {
+                "severity_pts": severity_pts,
+                "criticality_pts": round(criticality_pts, 2),
+                "confidence_pts": confidence_pts,
+                "ioc_pts": ioc_pts,
+                "age_pts": age_pts,
+            },
+        }
+
     @classmethod
     def calculate(
         cls,

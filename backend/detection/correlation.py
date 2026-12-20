@@ -27,12 +27,25 @@ CLOSED_INCIDENT_STATUSES: Set[str] = {
     IncidentStatus.FALSE_POSITIVE.value,
 }
 
+from backend.detection.scoring import RiskScorer
+
 DEFAULT_RELATED_RULE_GROUPS: List[Set[str]] = [
     {"RL-2001", "RL-2002"},  # High Packet Rate & SYN Flood (DDoS)
     {"RL-2003", "RL-2005"},  # Port Scanning & Suspicious Port (Reconnaissance)
     {"RL-2004", "RL-2006"},  # Failed Connections & Repeated Attempts (Brute Force)
     {"RL-2007", "RL-2005"},  # Abnormal Outbound Traffic & Suspicious Port (Exfiltration/C2)
+    {"BEHAV-SCAN-001", "BEHAV-BRUTE-001", "BEHAV-BRUTE-002", "BEHAV-EXFIL-001"},
 ]
+
+KILL_CHAIN_STAGE_ORDER: Dict[str, int] = {
+    "T1046": 1,      # Reconnaissance / Network Service Discovery
+    "T1110": 2,      # Credential Access / Brute Force
+    "T1110.001": 2,
+    "T1190": 3,      # Initial Access / Exploit Public-Facing App
+    "T1071.004": 4,  # C2 / DNS Tunneling
+    "T1568.002": 4,
+    "T1041": 5,      # Exfiltration Over C2 Channel
+}
 
 
 class IncidentCorrelator:
@@ -189,6 +202,24 @@ class IncidentCorrelator:
                 if ev_snippet and ev_snippet not in incident["evidence_summary"]:
                     incident["evidence_summary"] += f" | {ev_snippet}"
 
+                # Order alerts by kill-chain stage then timestamp
+                incident["alerts"].sort(
+                    key=lambda a: (
+                        KILL_CHAIN_STAGE_ORDER.get(
+                            str(
+                                a.get("mitre_technique_id")
+                                or (a.get("raw_event") or {}).get("mitre_technique_id")
+                                or ""
+                            ),
+                            99,
+                        ),
+                        str(a.get("timestamp") or ""),
+                    )
+                )
+                prio = RiskScorer.compute_incident_priority(incident)
+                incident["priority_score"] = prio["priority_score"]
+                incident["priority_breakdown"] = prio["priority_breakdown"]
+
                 # NOTE: Preserve current status (e.g. OPEN, ACKNOWLEDGED, INVESTIGATING, CONTAINED)
                 # DO NOT automatically mark incident as RESOLVED or FALSE_POSITIVE
                 return incident
@@ -226,17 +257,25 @@ class IncidentCorrelator:
             "evidence_summary": str(evidence),
         }
 
+        prio = RiskScorer.compute_incident_priority(new_incident)
+        new_incident["priority_score"] = prio["priority_score"]
+        new_incident["priority_breakdown"] = prio["priority_breakdown"]
+
         self.incidents[new_inc_id] = new_incident
         return new_incident
 
     def process_alerts(self, alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
         Processes a list/stream of alerts, updating existing incidents or creating new ones.
-        Returns list of all active correlated incidents.
+        Returns active correlated incidents ranked descending by priority_score.
         """
         for alert in alerts:
             self.correlate_alert(alert)
-        return list(self.incidents.values())
+        return sorted(
+            self.incidents.values(),
+            key=lambda inc: float(inc.get("priority_score", inc.get("risk_score", 0))),
+            reverse=True,
+        )
 
     def update_incident_status(
         self, incident_id: str, new_status: Union[str, IncidentStatus]

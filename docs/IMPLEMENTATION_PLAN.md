@@ -15,7 +15,7 @@
 |---|---|---|---|
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
-| **Milestone 2: Behavioral Detection, IOC & Grouping** | In Progress | 9 / 12 | **2.1 & 2.2 complete**; 2.3 (Entity Grouping) pending |
+| **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
@@ -128,9 +128,9 @@ flowchart TD
 - [x] **Verify:** Test IOC matches within tenant scope and expires cleanly on TTL — *Verified in `backend/threat_intel/test_ioc_cache.py` (105/105 Python tests pass)*
 
 ### 2.3 Entity Grouping & Transparent Priority Score (P0 | Days 19–21)
-- [ ] Create `database/migrations/015_entities_and_incident_grouping.sql` (`entities`, `incident_alerts` join table, `priority_breakdown JSONB` on `incidents`)
-- [ ] Update `backend/detection/correlation.py`, `backend/detection/scoring.py`, and `src/views/IncidentsView.tsx` to group alerts by entity within a time window, order by kill-chain stage, and rank by transparent `(severity, asset_criticality, confidence, ioc_match, age)` score
-- [ ] **Verify:** Scan + brute-force replay collapses into 1 ranked incident; record alerts-per-incident before vs. after
+- [x] Create `database/migrations/015_entities_and_incident_grouping.sql` (`entities`, `incident_alerts` join table, `priority_breakdown JSONB` on `incidents`)
+- [x] Update `backend/detection/correlation.py`, `backend/detection/scoring.py`, and `src/views/IncidentsView.tsx` to group alerts by entity within a time window, order by kill-chain stage, and rank by transparent `(severity, asset_criticality, confidence, ioc_match, age)` score — *Added `RiskScorer.compute_incident_priority()`, `KILL_CHAIN_STAGE_ORDER` sorting, and priority sorting in `IncidentsView.tsx`*
+- [x] **Verify:** Scan + brute-force replay collapses into 1 ranked incident; record alerts-per-incident before vs. after — *Verified in `backend/detection/test_incident_grouping.py` (107/107 Python tests & `npm run lint` pass)*
 
 *(Optional P2 stretch: `beaconing.py`, `lateral_movement.py`, `ddos_rate.py` in `backend/detection/detectors/` only after 2.1–2.3 are verified.)*
 
