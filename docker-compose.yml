@@ -18,7 +18,8 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       - NODE_ENV=production
       - REQUIRE_API_AUTH=true
@@ -34,7 +35,8 @@ services:
       dockerfile: Dockerfile.collector
     container_name: cyberorbit-collector
     env_file:
-      - backend/.env
+      - path: backend/.env
+        required: false
     environment:
       - REDIS_URL=redis://redis:6379/0
     volumes:
@@ -51,7 +53,8 @@ services:
     container_name: cyberorbit-worker
     command: ["python", "-m", "backend.collector.stream_worker"]
     env_file:
-      - backend/.env
+      - path: backend/.env
+        required: false
     environment:
       - REDIS_URL=redis://redis:6379/0
     depends_on:
