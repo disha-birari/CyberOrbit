@@ -64,7 +64,15 @@ class MLDetector:
 
                 print(f"[MLDetector] Loaded IsolationForest model {self.model_version} from {self.model_path}")
             except Exception as err:
-                print(f"[MLDetector Warning] Failed to load ML artifacts: {err}")
+                print(f"[MLDetector Warning] Failed to load ML artifacts ({err}); retraining for current environment...")
+                try:
+                    trainer = ModelTrainer(model_dir=self.model_dir)
+                    trainer.train_and_save()
+                    self.model = joblib.load(self.model_path)
+                    self.scaler = joblib.load(self.scaler_path)
+                    print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version}")
+                except Exception as retrain_err:
+                    print(f"[MLDetector Warning] Retrain fallback failed: {retrain_err}")
 
     def detect_anomaly(
         self,
@@ -133,11 +141,22 @@ class MLDetector:
         anomaly_score = min(1.0, heuristic_score)
         is_anomaly = anomaly_score >= 0.5
 
+        fallback_contribs = [
+            {
+                "feature": FEATURE_NAMES[i],
+                "value": round(float(features[i]), 4),
+                "z_score": 0.0,
+                "shap_value": round(anomaly_score / max(1, len(FEATURE_NAMES)), 4),
+            }
+            for i in range(len(FEATURE_NAMES))
+        ]
         return {
             "anomaly_score": float(round(anomaly_score, 4)),
             "is_anomaly": is_anomaly,
             "model_version": f"{self.model_version}-fallback",
             "description": "Anomalous network behavior detected" if is_anomaly else "Normal network behavior",
+            "top_contributing_features": fallback_contribs[:3],
+            "shap_attributions": fallback_contribs,
         }
 
     def predict_batch(
