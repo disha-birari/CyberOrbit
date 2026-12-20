@@ -51,10 +51,19 @@ def _write_synthetic_zeek_conn(path: Path, n_benign: int = 80, n_attack: int = 2
 class TestEvalHarness(unittest.TestCase):
     def test_parses_real_security_data_zeek_conn_log(self):
         sample_log = Path(__file__).resolve().parents[2] / "security-data" / "zeek-output" / "conn.log"
-        self.assertTrue(sample_log.exists())
-        flows = parse_zeek_conn_log(sample_log)
-        self.assertGreater(len(flows), 0)
-        self.assertIn("flow_hash", flows[0])
+        if sample_log.exists():
+            flows = parse_zeek_conn_log(sample_log)
+            self.assertGreater(len(flows), 0)
+            self.assertIn("flow_hash", flows[0])
+            return
+
+        # Fallback for clean CI checkouts where gitignored security-data/zeek-output/ is absent
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ci_log = Path(tmpdir) / "conn.log"
+            _write_synthetic_zeek_conn(ci_log, n_benign=10, n_attack=2)
+            flows = parse_zeek_conn_log(ci_log)
+            self.assertEqual(len(flows), 12)
+            self.assertIn("flow_hash", flows[0])
 
     def test_leakage_checks_catch_temporal_duplicate_and_attacker_overlap(self):
         train = [
