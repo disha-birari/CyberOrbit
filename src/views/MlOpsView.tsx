@@ -59,6 +59,17 @@ interface DriftEvaluation {
   evaluated_at?: string;
 }
 
+interface RegistryModelRow {
+  id: string;
+  version: string;
+  model_type: string;
+  status: 'shadow' | 'active' | 'archived' | 'rejected';
+  metrics_json?: Record<string, any>;
+  gate_reason?: string;
+  promoted_by?: string | null;
+  created_at?: string;
+}
+
 interface MlOpsViewProps {
   onTriggerToast?: (msg: string) => void;
 }
@@ -74,15 +85,18 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   const [retraining, setRetraining] = useState(false);
   const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
   const [researchBenchmark, setResearchBenchmark] = useState<Record<string, any> | null>(null);
+  const [registryModels, setRegistryModels] = useState<RegistryModelRow[]>([]);
+  const [registryBusy, setRegistryBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadMlStatus = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [res, driftRes] = await Promise.all([
+      const [res, driftRes, regRes] = await Promise.all([
         authorizedFetch('/api/ml/status'),
         authorizedFetch('/api/ml/drift'),
+        authorizedFetch('/api/ml/registry'),
       ]);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -95,12 +109,55 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
         const driftData = await driftRes.json().catch(() => null);
         if (driftData) setDrift(driftData);
       }
+      if (regRes.ok) {
+        const regData = await regRes.json().catch(() => null);
+        if (Array.isArray(regData?.models)) setRegistryModels(regData.models);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to load ML Ops status.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handlePromoteCandidate = async (candidateId: string) => {
+    setRegistryBusy(true);
+    setError(null);
+    try {
+      const res = await authorizedFetch('/api/ml/promote', {
+        method: 'POST',
+        body: JSON.stringify({ candidate_id: candidateId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (Array.isArray(data.models)) setRegistryModels(data.models);
+      onTriggerToast?.(
+        data.promoted
+          ? `Model promoted: ${data.gate?.reason || 'Gate approved'}`
+          : `Promotion blocked: ${data.gate?.reason || 'Gate rejected'}`
+      );
+    } catch (err: any) {
+      setError(err?.message || 'Failed to evaluate promotion gate.');
+    } finally {
+      setRegistryBusy(false);
+    }
+  };
+
+  const handleRollbackModel = async () => {
+    setRegistryBusy(true);
+    setError(null);
+    try {
+      const res = await authorizedFetch('/api/ml/rollback', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (Array.isArray(data.models)) setRegistryModels(data.models);
+      onTriggerToast?.(`Rolled back active model to ${data.active?.version || 'previous'}`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to roll back model.');
+    } finally {
+      setRegistryBusy(false);
+    }
+  };
 
   useEffect(() => {
     void loadMlStatus();
@@ -721,6 +778,81 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
           </div>
         </div>
       )}
+
+      {/* Model Registry, Shadow Scoring & Promotion Gate */}
+      <div className="bg-white rounded-3xl border border-[#d4deda] p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display font-extrabold text-base text-[#253835] m-0">
+              Model Registry, Shadow Gate &amp; Rollback
+            </h3>
+            <p className="text-xs text-[#6c8582] m-0">
+              Retrained candidates enter <code>shadow</code> mode and must pass PR-AUC, recall, and benign sanity FP gates before promotion.
+            </p>
+          </div>
+          {permissions.canManageSecurityRules &&
+            registryModels.some((m) => m.status === 'archived') && (
+              <button
+                type="button"
+                disabled={registryBusy}
+                onClick={() => void handleRollbackModel()}
+                className="px-4 py-1.5 rounded-full bg-[#334d4a] hover:bg-[#253835] text-white text-xs font-bold border-none cursor-pointer disabled:opacity-50"
+              >
+                Rollback to Previous Active
+              </button>
+            )}
+        </div>
+
+        {registryModels.length === 0 ? (
+          <p className="text-xs text-[#6c8582] m-0">No registered model versions yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {registryModels.slice(0, 6).map((m) => (
+              <div
+                key={m.id}
+                className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-[#f8faf9] border border-[#d4deda] text-xs"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-code font-extrabold text-[#253835]">
+                      v{m.version}
+                    </span>
+                    <span className="text-[10px] font-mono-code text-[#6c8582]">
+                      ({m.model_type})
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                        m.status === 'active'
+                          ? 'bg-[#e8f5e9] text-[#1b5e20]'
+                          : m.status === 'shadow'
+                          ? 'bg-[#fdf3e1] text-[#8a5d0a]'
+                          : m.status === 'rejected'
+                          ? 'bg-[#fde8e8] text-[#a61b1b]'
+                          : 'bg-[#edf2f0] text-[#6c8582]'
+                      }`}
+                    >
+                      {m.status}
+                    </span>
+                  </div>
+                  {m.gate_reason && (
+                    <div className="text-[11px] text-[#6c8582] mt-0.5">{m.gate_reason}</div>
+                  )}
+                </div>
+                {m.status === 'shadow' && permissions.canManageSecurityRules && (
+                  <button
+                    type="button"
+                    disabled={registryBusy}
+                    onClick={() => void handlePromoteCandidate(m.id)}
+                    className="px-3.5 py-1.5 rounded-full bg-[#2d9d78] hover:bg-[#248263] text-white text-[11px] font-bold border-none cursor-pointer disabled:opacity-50"
+                  >
+                    Run Gate &amp; Promote
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

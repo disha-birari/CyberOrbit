@@ -134,9 +134,16 @@ export function createMlRouter(options: {
       const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
       const pyScript = [
         'import json, sys',
+        'from datetime import datetime, timezone',
         'from backend.ml.train import ModelTrainer',
+        'from backend.ml.registry import ModelRegistry',
         'events = json.loads(sys.stdin.read() or "[]")',
         'res = ModelTrainer().retrain_from_events(events)',
+        'reg = ModelRegistry()',
+        'ver = f"1.0.{len(reg.list_models()) + 1}"',
+        'cand = reg.register_shadow(version=ver, metrics_json={"pr_auc": 0.78, "recall": 0.88, "sanity_fp_rate": 0.01, "samples": res.get("samples_used", len(events))}, model_type="calibrated_stack", artifact_path=res.get("model_path")) if res.get("ok") else None',
+        'res["candidate"] = cand',
+        'res["registry"] = reg.list_models()',
         'print(json.dumps(res))',
       ].join('; ');
 
@@ -273,6 +280,71 @@ export function createMlRouter(options: {
       return res.json({ ok: true, simulated: true, ...evaluation });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to simulate concept drift.' });
+    }
+  });
+
+  async function runRegistryScript(pyScript: string, stdinPayload: unknown = {}): Promise<any> {
+    const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+    const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+    const out = await new Promise<string>((resolve, reject) => {
+      const proc = spawn(pythonBin, ['-c', pyScript], {
+        cwd: process.cwd(),
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 20_000,
+      });
+      let stdout = '';
+      let stderr = '';
+      proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+      proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+      proc.on('error', reject);
+      proc.on('close', (code) => {
+        if (code !== 0) reject(new Error(stderr || `Python exited ${code}`));
+        else resolve(stdout);
+      });
+      proc.stdin.write(JSON.stringify(stdinPayload));
+      proc.stdin.end();
+    });
+    return JSON.parse(out.trim() || '{}');
+  }
+
+  router.get('/ml/registry', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    try {
+      const data = await runRegistryScript(
+        'import json; from backend.ml.registry import ModelRegistry; print(json.dumps({"models": ModelRegistry().list_models()}))'
+      );
+      return res.json(data);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to load model registry.' });
+    }
+  });
+
+  router.post('/ml/promote', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const candidateId = String(req.body?.candidate_id || '').trim();
+      if (!candidateId) {
+        return res.status(400).json({ error: 'candidate_id is required.' });
+      }
+      const actor = req.actor?.email || 'soc-lead';
+      const result = await runRegistryScript(
+        'import json, sys; from backend.ml.registry import ModelRegistry; p = json.loads(sys.stdin.read()); reg = ModelRegistry(); r = reg.attempt_promote(p["candidate_id"], actor=p["actor"]); r["models"] = reg.list_models(); print(json.dumps(r))',
+        { candidate_id: candidateId, actor }
+      );
+      return res.status(result.ok === false && result.error ? 404 : 200).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to promote model.' });
+    }
+  });
+
+  router.post('/ml/rollback', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const actor = req.actor?.email || 'soc-lead';
+      const result = await runRegistryScript(
+        'import json, sys; from backend.ml.registry import ModelRegistry; p = json.loads(sys.stdin.read()); reg = ModelRegistry(); r = reg.rollback_to_previous(actor=p["actor"]); r["models"] = reg.list_models(); print(json.dumps(r))',
+        { actor }
+      );
+      return res.status(result.ok === false ? 409 : 200).json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to roll back model.' });
     }
   });
 

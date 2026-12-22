@@ -62,6 +62,7 @@ class RiskScorer:
         rule_severity: str = "MEDIUM",
         rule_confidence: float = 80.0,
         ml_anomaly_score: Optional[float] = None,
+        lgbm_prob: Optional[float] = None,
         repeated_occurrence_count: int = 1,
         threat_intelligence_match: Union[bool, float] = False,
         asset_criticality: Union[str, float] = "MEDIUM",
@@ -91,11 +92,18 @@ class RiskScorer:
         # Core weighted base
         weighted_base = base_score * conf_factor
 
-        # 3. ML Anomaly Score Boost (when available)
+        # 3. ML Anomaly Score Boost (blends IsolationForest + calibrated LightGBM probability when provided)
         ml_boost = 0.0
-        if ml_anomaly_score is not None and ml_anomaly_score > 0:
-            norm_ml = min(1.0, max(0.0, float(ml_anomaly_score)))
-            ml_boost = norm_ml * self.config.ml_anomaly_max_weight
+        effective_ml = 0.0
+        if ml_anomaly_score is not None and lgbm_prob is not None:
+            effective_ml = 0.65 * min(1.0, max(0.0, float(lgbm_prob))) + 0.35 * min(1.0, max(0.0, float(ml_anomaly_score)))
+        elif lgbm_prob is not None:
+            effective_ml = min(1.0, max(0.0, float(lgbm_prob)))
+        elif ml_anomaly_score is not None:
+            effective_ml = min(1.0, max(0.0, float(ml_anomaly_score)))
+
+        if effective_ml > 0:
+            ml_boost = effective_ml * self.config.ml_anomaly_max_weight
 
         # 4. Repeated Occurrence Count Boost
         occurrence_boost = 0.0

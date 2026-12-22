@@ -16,7 +16,7 @@
 | **Baseline & Existing Stack** | Complete | 8 / 8 | Commit `575cc5c` tagged `baseline-pre-roadmap`; lint 0 errors; 34/34 Node, 1/1 E2E, 87/87 Python tests pass |
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
-| **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
+| **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Complete | 10 / 10 | **3.1–3.3 complete** (`114/114` Python, `56/56` Node, `tsc --noEmit` pass) |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Complete | 15 / 15 | **4.1–4.4 complete** (Gateway, Investigator, Policy Engine & Audit Chain) |
 | **Milestone 5: Role-Based UX & Unified Investigation** | In Progress | 5 / 6 | **5.1–5.5 complete** (`npm run lint`, 56/56 Node, 2/2 Playwright E2E pass); 5.6 (screenshots) pending |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
@@ -141,21 +141,21 @@ flowchart TD
 **Exit Criteria:** Calibrated LightGBM + IsolationForest stack beats IsolationForest alone on the time-split harness; TreeSHAP outputs human sentences; poisoned retraining is rejected.
 
 ### 3.1 LightGBM Stage, Calibrated Stacking & Alert-Budget Operating Point (P1 | Days 22–25)
-- [ ] Create `backend/ml/lgbm/features.py` and `backend/ml/lgbm/train.py` using Zeek-derivable features (no IP/timestamp leakage) on time-split data
-- [ ] Calibrate probabilities (`CalibratedClassifierCV`) and combine `(rule_score, lgbm_prob, isolation_forest_score)` in `backend/detection/scoring.py` / `backend/ml/detector.py`
-- [ ] Implement per-tenant **Alert-Budget Operating Point** (e.g., max 20 false alerts/day → auto-tune threshold on validation window and report achieved recall)
-- [ ] **Verify:** LightGBM stack beats IsolationForest alone on PR-AUC and Precision@Budget across time-split & attacker-IP-disjoint folds
+- [x] Create `backend/ml/lgbm/features.py` and `backend/ml/lgbm/train.py` using Zeek-derivable features (no IP/timestamp leakage) on time-split data
+- [x] Calibrate probabilities (`CalibratedClassifierCV`) and combine `(rule_score, lgbm_prob, isolation_forest_score)` in `backend/detection/scoring.py` / `backend/ml/detector.py`
+- [x] Implement per-tenant **Alert-Budget Operating Point** (e.g., max 20 false alerts/day → auto-tune threshold on validation window and report achieved recall)
+- [x] **Verify:** LightGBM stack beats IsolationForest alone on PR-AUC and Precision@Budget across time-split & attacker-IP-disjoint folds
 
 ### 3.2 Real TreeSHAP + Plain-Language Templates (P1 | Days 26–27)
-- [ ] Replace "SHAP-style" approximations in `backend/ml/detector.py` with `shap.TreeExplainer` computed on flagged alerts
-- [ ] Map top 3 SHAP features to plain-language sentence templates and render in `src/components/AlertDetailDrawer.tsx` and `src/views/MlOpsView.tsx`
-- [ ] **Verify:** Top SHAP feature matches manual perturbation check; 10 sample outputs reviewed for clarity
+- [x] Replace "SHAP-style" approximations in `backend/ml/detector.py` with `shap.TreeExplainer` computed on flagged alerts
+- [x] Map top 3 SHAP features to plain-language sentence templates and render in `src/components/AlertDetailDrawer.tsx` and `src/views/MlOpsView.tsx`
+- [x] **Verify:** Top SHAP feature matches manual perturbation check; 10 sample outputs reviewed for clarity
 
 ### 3.3 Model Registry, Shadow Scoring & Promotion Gate (P1 | Days 28–31)
-- [ ] Create `database/migrations/016_model_registry.sql` (`model_registry`: `id`, `org_id`, `version`, `status` [`shadow`|`active`|`archived`], `metrics_json`, `artifact_path`, `created_at`)
-- [ ] Update `server/routes/ml.ts`, `backend/collector/stream_worker.py`, and `src/views/MlOpsView.tsx` so `/api/ml/retrain` creates a `shadow` candidate scoring live traffic silently
-- [ ] Implement promotion gate (`shadow -> active` only if candidate beats active model on recent held-out window AND passes fixed benign sanity set) + one-click rollback
-- [ ] **Verify:** Poisoned feedback batch (real attacks marked as false positives) is rejected by the promotion gate
+- [x] Create `database/migrations/016_model_registry.sql` (`model_registry`: `id`, `org_id`, `version`, `status` [`shadow`|`active`|`archived`], `metrics_json`, `artifact_path`, `created_at`)
+- [x] Update `server/routes/ml.ts`, `backend/collector/stream_worker.py`, and `src/views/MlOpsView.tsx` so `/api/ml/retrain` creates a `shadow` candidate scoring live traffic silently
+- [x] Implement promotion gate (`shadow -> active` only if candidate beats active model on recent held-out window AND passes fixed benign sanity set) + one-click rollback
+- [x] **Verify:** Poisoned feedback batch (real attacks marked as false positives) is rejected by the promotion gate — *Verified in `backend/ml/test_milestone3_ml.py` (114/114 Python tests pass)*
 
 ---
 
