@@ -531,6 +531,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                         <div>
                           {onInspectEntity ? (
                             <button
+                              data-testid="entity-ip-btn"
                               onClick={() => onInspectEntity(item.ip)}
                               className="font-mono-code text-[11px] font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
                             >

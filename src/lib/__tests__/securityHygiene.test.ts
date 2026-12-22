@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
-import { createApiApp, isSafeRegexPattern, MAX_PCAP_UPLOAD_BYTES } from '../../../server';
 
-test('1. isSafeRegexPattern rejects ReDoS nested quantifiers and invalid regexes', () => {
+process.env.CYBERORBIT_NO_AUTOSTART = 'true';
+
+test('1. isSafeRegexPattern rejects ReDoS nested quantifiers and invalid regexes', async () => {
+  const { isSafeRegexPattern } = await import('../../../server');
   assert.equal(isSafeRegexPattern('(a+)+').safe, false);
   assert.equal(isSafeRegexPattern('([a-z]+)*').safe, false);
   assert.equal(isSafeRegexPattern('.*foo.*bar').safe, false);
@@ -13,6 +15,7 @@ test('1. isSafeRegexPattern rejects ReDoS nested quantifiers and invalid regexes
 });
 
 test('2. /api/ingest/pcap enforces 5 MiB upload limit and rejects malformed PCAP', async () => {
+  const { createApiApp, MAX_PCAP_UPLOAD_BYTES } = await import('../../../server');
   const prevAuth = process.env.ALLOW_UNAUTH_LOCAL_DEV;
   process.env.ALLOW_UNAUTH_LOCAL_DEV = 'true';
   const app = createApiApp();
@@ -40,6 +43,7 @@ test('2. /api/ingest/pcap enforces 5 MiB upload limit and rejects malformed PCAP
     });
     assert.equal(resMalformed.status, 400);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (prevAuth === undefined) delete process.env.ALLOW_UNAUTH_LOCAL_DEV;
     else process.env.ALLOW_UNAUTH_LOCAL_DEV = prevAuth;

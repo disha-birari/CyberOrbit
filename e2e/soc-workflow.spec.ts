@@ -85,7 +85,7 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
     await page.getByRole('button', { name: /Alerts Console/i }).click();
     await expect(page.getByText(/Alerts Management Console/i)).toBeVisible();
 
-    const firstIpButton = page.locator('table tbody tr td button').first();
+    const firstIpButton = page.getByTestId('entity-ip-btn').first();
     if (await firstIpButton.isVisible()) {
       await firstIpButton.click();
       await expect(page.getByTestId('entity-timeline')).toBeVisible({ timeout: 10_000 });
