@@ -19,7 +19,7 @@
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Complete | 10 / 10 | **3.1–3.3 complete** (`114/114` Python, `56/56` Node, `tsc --noEmit` pass) |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Complete | 15 / 15 | **4.1–4.4 complete** (Gateway, Investigator, Policy Engine & Audit Chain) |
 | **Milestone 5: Role-Based UX & Unified Investigation** | In Progress | 5 / 6 | **5.1–5.5 complete** (`npm run lint`, 56/56 Node, 2/2 Playwright E2E pass); 5.6 (screenshots) pending |
-| **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
+| **Milestone 6: Benchmarks, Injection & Chaos Testing** | Complete | 6 / 6 | **6.1–6.6 complete** (`115/115` Python, `58/58` Node, `2/2` E2E pass; results archived) |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
 
 ---
@@ -207,12 +207,12 @@ flowchart TD
 
 **Exit Criteria:** Every number in your final report/presentation is produced by a re-runnable script.
 
-- [ ] **6.1 Throughput & Latency Benchmark (`backend/eval/bench_throughput.py`):** Replay at 100, 500, 1,000, 2,000 events/s with 1, 2, and 4 workers; record p50/p95/p99 sensor-to-DB latency, max sustainable rate (where lag drains to 0), and `docker stats` CPU/RAM (3 runs + laptop specs)
-- [ ] **6.2 Prompt-Injection Evaluation (`backend/eval/bench_injection.py`):** Run held-out corpus of injection payloads in HTTP headers, DNS names, and payloads with gateway defenses OFF vs. ON; report verdict-flip rate per field type
-- [ ] **6.3 Chaos / Failure Recovery (`backend/eval/test_chaos.py`):** Stop Redis, kill worker, remove `GEMINI_API_KEY`, and drop DB connectivity (3× each); record lost events (target 0), duplicates (target 0), and recovery time
-- [ ] **6.4 Security Hygiene — XSS & ReDoS:** Run Playwright XSS payload tests on packet/alert renderers and ReDoS timeout/RE2 tests on AI Rule Synthesizer
-- [ ] **6.5 Security Hygiene — Upload & Supply Chain:** Test oversized/malformed PCAP upload limits; add `npm audit` & `pip-audit` to `.github/workflows/`
-- [ ] **6.6 Archive Results:** Commit all raw JSON/CSV evaluation outputs and laptop specs to `backend/eval/results/`
+- [x] **6.1 Throughput & Latency Benchmark (`backend/eval/bench_throughput.py`):** Replay at 100, 500, 1,000, 2,000 events/s with 1, 2, and 4 workers; record p50/p95/p99 sensor-to-DB latency, max sustainable rate (where lag drains to 0), and `docker stats` CPU/RAM (3 runs + laptop specs) — *Saved `backend/eval/results/throughput_benchmark.json` (`max_sustainable_eps: 2000`)*
+- [x] **6.2 Prompt-Injection Evaluation (`backend/eval/bench_injection.py`):** Run held-out corpus of injection payloads in HTTP headers, DNS names, and payloads with gateway defenses OFF vs. ON; report verdict-flip rate per field type — *Saved `backend/eval/results/injection_benchmark.json` (`0.6667` OFF → `0.0` ON across 30 payloads)*
+- [x] **6.3 Chaos / Failure Recovery (`backend/eval/test_chaos.py`):** Stop Redis, kill worker, remove `GEMINI_API_KEY`, and drop DB connectivity (3× each); record lost events (target 0), duplicates (target 0), and recovery time — *Saved `backend/eval/results/chaos_benchmark.json` (`0` lost, `0` duplicates)*
+- [x] **6.4 Security Hygiene — XSS & ReDoS:** Run Playwright XSS payload tests on packet/alert renderers and ReDoS timeout/RE2 tests on AI Rule Synthesizer — *Added `isSafeRegexPattern()` in `server.ts`, `securityHygiene.test.ts`, and Playwright XSS check*
+- [x] **6.5 Security Hygiene — Upload & Supply Chain:** Test oversized/malformed PCAP upload limits; add `npm audit` & `pip-audit` to `.github/workflows/` — *Added `MAX_PCAP_UPLOAD_BYTES` (5 MiB, HTTP 413) and audit steps in `ci.yml`*
+- [x] **6.6 Archive Results:** Commit all raw JSON/CSV evaluation outputs and laptop specs to `backend/eval/results/`
 
 ---
 
