@@ -17,7 +17,7 @@
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
-| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 4 / 15 | **4.1 LLM Gateway complete**; 4.2–4.4 pending |
+| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 8 / 15 | **4.1 & 4.2 complete**; 4.3–4.4 pending |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
@@ -170,10 +170,10 @@ flowchart TD
 - [x] **Verify:** Unit tests pass for redaction, token caps, schema rejection, and key-removed degraded fallback — *Verified in `src/lib/__tests__/llmGateway.test.ts` (49/49 Node tests & `npm run lint` pass)*
 
 ### 4.2 Evidence-Grounded Investigator & Claim Validator (P1 | Days 35–38)
-- [ ] Create `server/llm/investigator.ts` with read-only Gemini function-calling tools (tenant-scoped event query, IOC lookup, asset criticality, `pgvector` similar incidents) and step/token caps
-- [ ] Create `server/llm/validator.ts` verifying every cited `eventId` exists for that tenant **and** supports the claim's referenced field values; flag unverified claims separately
-- [ ] Update `/api/analyze-alert` in `server.ts` and `src/components/AlertDetailDrawer.tsx` to store and display verified vs. unverified claims
-- [ ] **Verify:** Seeded alert tempting IP fabrication is caught by `validator.ts`; measure % of fully verified verdicts
+- [x] Create `server/llm/investigator.ts` with read-only Gemini function-calling tools (tenant-scoped event query, IOC lookup, asset criticality, `pgvector` similar incidents) and step/token caps — *Implemented `gatherTenantEvidence()` + `runGroundedInvestigation()`*
+- [x] Create `server/llm/validator.ts` verifying every cited `eventId` exists for that tenant **and** supports the claim's referenced field values; flag unverified claims separately — *Implemented `validateClaims()` checking tenant `owner_id`, `eventIds[]`, IP, port, and protocol*
+- [x] Update `/api/analyze-alert` in `server.ts` and `src/components/AlertDetailDrawer.tsx` to store and display verified vs. unverified claims
+- [x] **Verify:** Seeded alert tempting IP fabrication is caught by `validator.ts`; measure % of fully verified verdicts — *Verified in `src/lib/__tests__/investigatorAndValidator.test.ts` (`npm run lint` & 8/8 tests pass)*
 
 ### 4.3 Equal-Cost Debate vs. Baselines Experiment (P1 | Days 39–41)
 - [ ] Build 150–300 labeled triage cases from the harness (benign scanners, real attacks, tricky benign traffic)
@@ -262,5 +262,5 @@ flowchart TD
 - [x] **6.** Cross-tenant isolation test suite passing (`tenantIsolation.test.ts` + Python test) — *5 Node + 3 Python cross-tenant tests passing*
 - [ ] **7.** Prompt-injection flip rate (defenses OFF vs. ON) on held-out corpus (`bench_injection.py`)
 - [ ] **8.** Equal-cost FP & FN rates across Single-Call, Self-Consistency, Debate & Investigator (`triage_experiment.py`)
-- [ ] **9.** % verified claims & catch rate on seeded fabricated claims (`validator.ts` tests)
+- [x] **9.** % verified claims & catch rate on seeded fabricated claims (`validator.ts` tests) — *Verified in `investigatorAndValidator.test.ts`*
 - [ ] **10.** Wrong actions with/without drift-gated policy + poisoned retrain rejection (policy & registry tests)
