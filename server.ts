@@ -51,6 +51,25 @@ import {
 
 dotenv.config();
 
+export function isSafeRegexPattern(pattern: string): { safe: boolean; reason?: string } {
+  const raw = String(pattern || '').trim();
+  if (!raw || raw.length > 500) {
+    return { safe: false, reason: 'Pattern must be between 1 and 500 characters.' };
+  }
+  // Reject classic nested quantifiers / catastrophic backtracking constructs
+  if (/(\([^)]*[+*][^)]*\)[+*?{])|(\.\*.*\.\*)/.test(raw)) {
+    return { safe: false, reason: 'Nested quantifiers or multiple greedy wildcards risk ReDoS.' };
+  }
+  try {
+    new RegExp(raw);
+    return { safe: true };
+  } catch (err: any) {
+    return { safe: false, reason: err?.message || 'Invalid regular expression syntax.' };
+  }
+}
+
+export const MAX_PCAP_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MiB
+
 export function createApiApp() {
   const app = express();
   const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
@@ -2054,7 +2073,13 @@ Return a JSON object with:
       if (!contentBase64 || typeof contentBase64 !== 'string') {
         return res.status(400).json({ error: 'contentBase64 string is required.' });
       }
+      if (contentBase64.length > Math.ceil((MAX_PCAP_UPLOAD_BYTES * 4) / 3) + 16) {
+        return res.status(413).json({ error: `PCAP exceeds maximum upload size of ${MAX_PCAP_UPLOAD_BYTES} bytes.` });
+      }
       const buffer = Buffer.from(contentBase64, 'base64');
+      if (buffer.length > MAX_PCAP_UPLOAD_BYTES) {
+        return res.status(413).json({ error: `PCAP exceeds maximum upload size of ${MAX_PCAP_UPLOAD_BYTES} bytes.` });
+      }
       const parsedEvents = parsePcapBuffer(buffer, String(filename), 200);
       if (parsedEvents.length === 0) {
         return res.status(400).json({ error: 'No IPv4 packets found in PCAP capture.' });
@@ -2211,8 +2236,12 @@ Return a JSON object with:
       sendRawIdentifiers: Boolean(req.body?.send_raw_identifiers),
       jsonMode: true,
     });
+    const regexCheck = isSafeRegexPattern(gwRes.data.pattern);
+    const safeRuleData = regexCheck.safe ? gwRes.data : buildDeterministicRule();
     return res.json({
-      ...gwRes.data,
+      ...safeRuleData,
+      safe_regex_checked: true,
+      regex_fallback_applied: !regexCheck.safe,
       degraded: gwRes.degraded,
       cached: gwRes.cached,
     });

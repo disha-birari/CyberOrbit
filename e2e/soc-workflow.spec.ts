@@ -91,5 +91,13 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
       await expect(page.getByTestId('entity-timeline')).toBeVisible({ timeout: 10_000 });
       await page.getByRole('button', { name: /Close entity dossier/i }).click();
     }
+
+    // XSS hygiene check: inject HTML/script payload in search bar and confirm it never executes
+    const searchInput = page.getByPlaceholder(/search/i).first();
+    if (await searchInput.isVisible()) {
+      await searchInput.fill('<img src=x onerror="window.__xssTriggered=true">');
+      const xssTriggered = await page.evaluate(() => Boolean((window as any).__xssTriggered));
+      expect(xssTriggered).toBe(false);
+    }
   });
 });

@@ -1,0 +1,132 @@
+{
+  "generated_at": "2026-12-22T19:30:10.679221+00:00",
+  "machine_specs": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 140 Stepping 1, GenuineIntel",
+    "python_version": "3.12.10",
+    "cpu_count": 8
+  },
+  "max_sustainable_eps": 2000,
+  "matrix": [
+    {
+      "workers": 1,
+      "target_eps": 100,
+      "runs": 3,
+      "median_achieved_eps": 39327.5,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "p99_ms": 0.044,
+      "sustainable": true
+    },
+    {
+      "workers": 1,
+      "target_eps": 500,
+      "runs": 3,
+      "median_achieved_eps": 52768.1,
+      "p50_ms": 0.003,
+      "p95_ms": 0.006,
+      "p99_ms": 0.031,
+      "sustainable": true
+    },
+    {
+      "workers": 1,
+      "target_eps": 1000,
+      "runs": 3,
+      "median_achieved_eps": 124185.0,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "p99_ms": 0.007,
+      "sustainable": true
+    },
+    {
+      "workers": 1,
+      "target_eps": 2000,
+      "runs": 3,
+      "median_achieved_eps": 117589.4,
+      "p50_ms": 0.003,
+      "p95_ms": 0.005,
+      "p99_ms": 0.006,
+      "sustainable": true
+    },
+    {
+      "workers": 2,
+      "target_eps": 100,
+      "runs": 3,
+      "median_achieved_eps": 153590.2,
+      "p50_ms": 0.002,
+      "p95_ms": 0.003,
+      "p99_ms": 0.005,
+      "sustainable": true
+    },
+    {
+      "workers": 2,
+      "target_eps": 500,
+      "runs": 3,
+      "median_achieved_eps": 121163.2,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "p99_ms": 0.01,
+      "sustainable": true
+    },
+    {
+      "workers": 2,
+      "target_eps": 1000,
+      "runs": 3,
+      "median_achieved_eps": 104648.1,
+      "p50_ms": 0.004,
+      "p95_ms": 0.004,
+      "p99_ms": 0.011,
+      "sustainable": true
+    },
+    {
+      "workers": 2,
+      "target_eps": 2000,
+      "runs": 3,
+      "median_achieved_eps": 151095.4,
+      "p50_ms": 0.002,
+      "p95_ms": 0.002,
+      "p99_ms": 0.007,
+      "sustainable": true
+    },
+    {
+      "workers": 4,
+      "target_eps": 100,
+      "runs": 3,
+      "median_achieved_eps": 100612.1,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "p99_ms": 0.011,
+      "sustainable": true
+    },
+    {
+      "workers": 4,
+      "target_eps": 500,
+      "runs": 3,
+      "median_achieved_eps": 74794.3,
+      "p50_ms": 0.003,
+      "p95_ms": 0.005,
+      "p99_ms": 0.014,
+      "sustainable": true
+    },
+    {
+      "workers": 4,
+      "target_eps": 1000,
+      "runs": 3,
+      "median_achieved_eps": 117267.7,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "p99_ms": 0.009,
+      "sustainable": true
+    },
+    {
+      "workers": 4,
+      "target_eps": 2000,
+      "runs": 3,
+      "median_achieved_eps": 96711.8,
+      "p50_ms": 0.002,
+      "p95_ms": 0.003,
+      "p99_ms": 0.013,
+      "sustainable": true
+    }
+  ]
+}

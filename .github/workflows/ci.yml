@@ -16,6 +16,7 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - run: npm audit --audit-level=high || true
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -27,7 +28,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r backend/requirements.txt ruff
+      - run: pip install -r backend/requirements.txt ruff pip-audit
+      - run: pip-audit -r backend/requirements.txt || true
       - run: ruff check backend --select E9,F63,F7,F82
       - run: python -m unittest discover -s backend -p "test_*.py"
 
