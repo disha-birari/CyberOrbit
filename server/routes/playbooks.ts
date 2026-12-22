@@ -12,6 +12,7 @@ import {
   checkProtectedAsset,
   type ProtectedAssetEntry,
 } from '../lib/cidr';
+import { deriveAutonomyFromDrift } from '../policy/engine';
 
 export function createPlaybooksRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -135,6 +136,27 @@ export function createPlaybooksRouter(options: {
       ? await resolveActiveOrgId(supabaseServer, req.actor.userId)
       : null;
 
+    let driftStatus = 'HEALTHY';
+    let psiScore = 0;
+    if (supabaseServer && req.actor?.userId) {
+      try {
+        const { data: driftRow } = await supabaseServer
+          .from('ml_drift_snapshots')
+          .select('status, psi_score')
+          .eq('owner_id', req.actor.userId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (driftRow) {
+          driftStatus = String(driftRow.status || 'HEALTHY');
+          psiScore = Number(driftRow.psi_score ?? 0);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+    const autonomyInfo = deriveAutonomyFromDrift({ driftStatus, psiScore });
+
     if (!threatIntelMatch && supabaseServer && ip) {
       let iocQ = supabaseServer
         .from('threat_indicators')
@@ -211,7 +233,10 @@ export function createPlaybooksRouter(options: {
           }
         }
         const protCheck = checkProtectedAsset(ip, protectedEntries);
-        if (protCheck.protected) {
+        if (autonomyInfo.autonomy === 'observe') {
+          blockedByProtectedList = true;
+          protectedReason = autonomyInfo.reason;
+        } else if (protCheck.protected) {
           blockedByProtectedList = true;
           protectedReason = protCheck.reason || 'Target is on the protected-assets never-block list.';
         } else {
@@ -281,6 +306,7 @@ export function createPlaybooksRouter(options: {
       ok: true,
       evaluated_count: playbooks.length,
       triggered_count: matchedResults.length,
+      autonomy: autonomyInfo,
       triggered: matchedResults,
     });
   });

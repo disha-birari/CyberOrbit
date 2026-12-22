@@ -17,7 +17,7 @@
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
-| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 11 / 15 | **4.1–4.3 complete**; 4.4 (Policy Engine & Audit Chain) pending |
+| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Complete | 15 / 15 | **4.1–4.4 complete** (Gateway, Investigator, Policy Engine & Audit Chain) |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
@@ -181,12 +181,12 @@ flowchart TD
 - [x] **Verify:** Save versioned results table reporting **both FP and FN rates** with 95% CIs — *Saved `backend/eval/results/triage_experiment.json`; verified in `backend/eval/test_triage_experiment.py` (109/109 Python tests pass)*
 
 ### 4.4 Deterministic Policy Engine, Two-Person Approval & Drift-Gated Autonomy (P0/P1 | Days 42–45)
-- [ ] Create `database/migrations/017_policy_and_audit_chain.sql` adding `row_hash`/`prev_hash` to `audit_logs`, Postgres trigger blocking `UPDATE`/`DELETE`, and `autonomy_policies` table
-- [ ] Create `server/policy/engine.ts` enforcing typed actions (`BLOCK_IP`, `RATE_LIMIT`, `ISOLATE_HOST`), tiers `T0`–`T3`, `protected_assets` check, blast radius, hourly rate cap, and mandatory TTL for `T2+`
-- [ ] Enforce 2 distinct `SOC_LEAD`/`ADMIN` approvers for `T3` actions in `server.ts` (`/api/response-actions/decide`) and `src/components/HumanInTheLoopResponsePanel.tsx`
-- [ ] Wire `ml_drift_snapshots` PSI/KS into `decide()` (low drift → `auto` for low-impact T2, moderate drift → `approve`, high drift → `observe`-only) and update `server/routes/playbooks.ts`
-- [ ] Add `/api/audit/verify` and "Verify Hash Chain" button in `src/views/AuditLogsView.tsx`
-- [ ] **Verify:** Policy rejects malformed/protected/no-TTL/over-cap actions; direct DB edit to `audit_logs` fails `/api/audit/verify`; Simulate Drift visibly lowers autonomy
+- [x] Create `database/migrations/017_policy_and_audit_chain.sql` adding `row_hash`/`prev_hash` to `audit_logs`, Postgres trigger blocking `UPDATE`/`DELETE`, and `autonomy_policies` table
+- [x] Create `server/policy/engine.ts` enforcing typed actions (`BLOCK_IP`, `RATE_LIMIT`, `ISOLATE_HOST`), tiers `T0`–`T3`, `protected_assets` check, blast radius, hourly rate cap, and mandatory TTL for `T2+`
+- [x] Enforce 2 distinct `SOC_LEAD`/`ADMIN` approvers for `T3` actions in `server.ts` (`/api/response-actions/decide`) and `src/components/HumanInTheLoopResponsePanel.tsx`
+- [x] Wire `ml_drift_snapshots` PSI/KS into `decide()` (low drift → `auto` for low-impact T2, moderate drift → `approve`, high drift → `observe`-only) and update `server/routes/playbooks.ts`
+- [x] Add `/api/audit/verify` and "Verify Hash Chain" button in `src/views/AuditLogsView.tsx`
+- [x] **Verify:** Policy rejects malformed/protected/no-TTL/over-cap actions; direct DB edit to `audit_logs` fails `/api/audit/verify`; Simulate Drift visibly lowers autonomy
 
 ---
 

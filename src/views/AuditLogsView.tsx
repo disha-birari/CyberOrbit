@@ -1,11 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardList, Download, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { ClipboardList, Download, RefreshCw, Search, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { authorizedFetch } from '../lib/apiClient';
 import { AuditLogRecord, VALID_AUDIT_ACTIONS, fetchAuditLogs } from '../lib/auditLogger';
 
 export const AuditLogsView: React.FC = () => {
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [verifyResult, setVerifyResult] = useState<{
+    intact: boolean;
+    checked: number;
+    broken_id?: string | null;
+    reason?: string;
+  } | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const [actionFilter, setActionFilter] = useState<string>('ALL');
   const [actorFilter, setActorFilter] = useState<string>('ALL');
   const [timeWindow, setTimeWindow] = useState<'ALL' | '24H' | '7D'>('ALL');
@@ -102,6 +110,21 @@ export const AuditLogsView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleVerifyChain = async () => {
+    setVerifying(true);
+    try {
+      const resp = await authorizedFetch('/api/audit/verify');
+      if (resp.ok) {
+        const data = await resp.json();
+        setVerifyResult(data);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* Header & Controls */}
@@ -112,11 +135,19 @@ export const AuditLogsView: React.FC = () => {
             <span>SOC Audit Trail & Compliance Ledger</span>
           </h2>
           <p className="text-xs text-[#6c8582] mt-0.5 m-0">
-            Immutable tenant-scoped record of analyst triage, rule edits, logins, and containment approvals.
+            Append-only hash-chained record of analyst triage, rule edits, logins, and containment approvals.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void handleVerifyChain()}
+            disabled={verifying}
+            className="bg-[#e8f5e9] hover:bg-[#d2ebd5] text-[#1b5e20] px-4 py-2 rounded-full font-bold text-xs border border-[#a5d6a7] cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{verifying ? 'Verifying...' : 'Verify Hash Chain'}</span>
+          </button>
           <button
             onClick={() => void loadLogs()}
             disabled={loading}
@@ -143,6 +174,27 @@ export const AuditLogsView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {verifyResult && (
+        <div
+          className={`rounded-2xl px-4 py-3 border text-xs font-bold flex items-center gap-2 ${
+            verifyResult.intact
+              ? 'bg-[#e8f5e9] border-[#a5d6a7] text-[#1b5e20]'
+              : 'bg-[#fde8e8] border-[#f8b4b4] text-[#a61b1b]'
+          }`}
+        >
+          {verifyResult.intact ? (
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
+          <span>
+            {verifyResult.intact
+              ? `Hash Chain Intact (${verifyResult.checked} chained audit record(s) verified)`
+              : `Hash Chain Tamper Detected at row ${verifyResult.broken_id || 'unknown'}: ${verifyResult.reason || 'hash mismatch'}`}
+          </span>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="bg-white rounded-[24px] p-4 border border-[#d4deda] shadow-xs flex flex-wrap items-center gap-3">

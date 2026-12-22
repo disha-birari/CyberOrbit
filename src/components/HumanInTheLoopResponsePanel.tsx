@@ -200,8 +200,12 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
     }
   };
 
-  const pendingActions = actions.filter((a) => a.status === 'PENDING');
-  const historyActions = actions.filter((a) => a.status !== 'PENDING');
+  const pendingActions = actions.filter(
+    (a) => a.status === 'PENDING' || a.status === 'PENDING_SECOND_APPROVAL'
+  );
+  const historyActions = actions.filter(
+    (a) => a.status !== 'PENDING' && a.status !== 'PENDING_SECOND_APPROVAL'
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -269,6 +273,16 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                         {badge.icon}
                         {badge.label}
                       </span>
+                      {(rec as any).policy_tier && (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#253835] text-white">
+                          {(rec as any).policy_tier}
+                        </span>
+                      )}
+                      {rec.status === 'PENDING_SECOND_APPROVAL' && (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#fdf3e1] text-[#8a5d0a] border border-[#d49b28]">
+                          Needs 2nd Approver
+                        </span>
+                      )}
                       <span className="font-mono-code font-bold text-xs text-[#253835]">
                         Target: <span className="text-[#d49b28]">{rec.target}</span>
                       </span>

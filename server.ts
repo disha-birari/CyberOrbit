@@ -41,6 +41,13 @@ import {
   ProsecutorSchema,
 } from './server/llm/gateway';
 import { runGroundedInvestigation } from './server/llm/investigator';
+import {
+  computeAuditRowHash,
+  decidePolicy,
+  deriveAutonomyFromDrift,
+  inferActionTier,
+  verifyAuditHashChain,
+} from './server/policy/engine';
 
 dotenv.config();
 
@@ -780,16 +787,101 @@ Return a JSON object with:
   ];
 
   async function persistAuditEntry(entry: Record<string, any>) {
+    let prevHash: string | null = null;
     if (supabaseServer) {
       try {
+        let prevQ = supabaseServer
+          .from('audit_logs')
+          .select('row_hash')
+          .not('row_hash', 'is', null)
+          .order('timestamp', { ascending: false })
+          .limit(1);
+        if (entry.owner_id) prevQ = prevQ.eq('owner_id', entry.owner_id);
+        const { data: prevRows } = await prevQ;
+        if (Array.isArray(prevRows) && prevRows[0]?.row_hash) {
+          prevHash = String(prevRows[0].row_hash);
+        }
+      } catch {
+        // Non-fatal if migration 017 not yet applied
+      }
+    } else {
+      const prevMem = memoryAuditLogs.find(
+        (m) => (!entry.owner_id || m.owner_id === entry.owner_id) && m.row_hash
+      );
+      prevHash = prevMem?.row_hash ? String(prevMem.row_hash) : null;
+    }
+
+    const rowHash = computeAuditRowHash(entry, prevHash);
+    const chainedEntry = { ...entry, prev_hash: prevHash, row_hash: rowHash };
+
+    if (supabaseServer) {
+      try {
+        const { error } = await supabaseServer.from('audit_logs').insert([chainedEntry]);
+        if (!error) return;
         await supabaseServer.from('audit_logs').insert([entry]);
         return;
       } catch {
         // Fallback to memory buffer if offline
       }
     }
-    memoryAuditLogs.unshift(entry);
+    memoryAuditLogs.unshift(chainedEntry);
   }
+
+  app.get('/api/audit/verify', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    let rows: any[] = [];
+    if (supabaseServer) {
+      try {
+        const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
+        let q = supabaseServer
+          .from('audit_logs')
+          .select('*')
+          .order('timestamp', { ascending: true })
+          .limit(500);
+        q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
+        const { data } = await q;
+        if (Array.isArray(data)) rows = data;
+      } catch {
+        rows = [];
+      }
+    } else {
+      rows = [...memoryAuditLogs]
+        .filter((l) => !req.actor?.userId || l.owner_id === req.actor?.userId)
+        .reverse();
+    }
+    return res.json(verifyAuditHashChain(rows));
+  });
+
+  async function resolveTenantAutonomy(
+    ownerId?: string | null,
+    collateralRisk: 'LOW' | 'MEDIUM' | 'HIGH' = 'LOW'
+  ) {
+    let driftStatus = 'HEALTHY';
+    let psiScore = 0;
+    if (supabaseServer && ownerId) {
+      try {
+        const { data } = await supabaseServer
+          .from('ml_drift_snapshots')
+          .select('status, psi_score')
+          .eq('owner_id', ownerId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (data) {
+          driftStatus = String(data.status || 'HEALTHY');
+          psiScore = Number(data.psi_score ?? 0);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+    const derived = deriveAutonomyFromDrift({ driftStatus, psiScore, collateralRisk });
+    return { ...derived, drift_status: driftStatus, psi_score: psiScore };
+  }
+
+  app.get('/api/policy/autonomy', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const info = await resolveTenantAutonomy(req.actor?.userId ?? null);
+    return res.json(info);
+  });
 
   app.get('/api/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (supabaseServer) {
@@ -1005,22 +1097,47 @@ Return a JSON object with:
     const { action, target, reason, incident_id, alert_id } = req.body || {};
     const dbAction = normalizeDbResponseAction(action);
     const targetStr = String(target || 'Unknown Target').trim();
-    if (isContainmentAction(dbAction)) {
-      const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
-      const prot = checkProtectedAsset(targetStr, protectedList);
-      if (prot.protected) {
-        return res.status(403).json({
-          error: prot.reason || 'Target is on the protected-assets never-block list.',
-          protected_asset: prot.match,
-          refused_reason: prot.reason,
-        });
-      }
-    }
     const blastRadius = await computeBlastRadius({
       target: String(target || 'Unknown Target'),
       action: dbAction,
       ownerId: req.actor?.userId ?? null,
     });
+    const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+    const autonomyInfo = await resolveTenantAutonomy(
+      req.actor?.userId ?? null,
+      blastRadius.collateral_risk
+    );
+    const policyKind = (
+      ['BLOCK_IP', 'RATE_LIMIT', 'ISOLATE_HOST', 'MONITOR_HOST', 'UNBLOCK_IP'].includes(dbAction)
+        ? dbAction
+        : 'MONITOR_HOST'
+    ) as any;
+    const ttlReq = typeof req.body?.ttl_minutes === 'number' ? req.body.ttl_minutes : 60;
+    const policyDecision = decidePolicy(
+      {
+        kind: policyKind,
+        target: targetStr,
+        ttlMinutes: ttlReq,
+        collateralRisk: blastRadius.collateral_risk,
+      },
+      {
+        protectedTargets: protectedList,
+        autonomy: autonomyInfo.autonomy,
+        actionsLastHour: memoryResponseActions.filter(
+          (a) => !req.actor?.userId || a.owner_id === req.actor.userId
+        ).length,
+        rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
+      }
+    );
+
+    if (!policyDecision.allowed) {
+      return res.status(403).json({
+        error: policyDecision.reasons[0] || 'Blocked by deterministic policy engine.',
+        policy_decision: policyDecision,
+        refused_reason: policyDecision.reasons[0],
+      });
+    }
+
     const newRecord: Record<string, any> = {
       id: crypto.randomUUID(),
       requested_by: req.actor?.email || 'Gemini SOC Copilot',
@@ -1033,6 +1150,9 @@ Return a JSON object with:
       command_executed: null,
       incident_id: incident_id || null,
       alert_id: alert_id || null,
+      ttl_minutes: ttlReq,
+      policy_tier: `T${policyDecision.tier}`,
+      policy_decision: policyDecision,
       blast_radius: blastRadius,
     };
     if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
@@ -1104,16 +1224,89 @@ Return a JSON object with:
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      if (isContainmentAction(act)) {
-        const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
-        const prot = checkProtectedAsset(String(record.target || ''), protectedList);
-        if (prot.protected) {
-          return res.status(403).json({
-            error: prot.reason || 'Target is on the protected-assets never-block list.',
-            protected_asset: prot.match,
-            refused_reason: prot.reason,
+      const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+      const autonomyInfo = await resolveTenantAutonomy(
+        req.actor?.userId ?? null,
+        (record.blast_radius?.collateral_risk as any) || 'LOW'
+      );
+      const policyKind = (
+        ['BLOCK_IP', 'RATE_LIMIT', 'ISOLATE_HOST', 'MONITOR_HOST', 'UNBLOCK_IP'].includes(act)
+          ? act
+          : 'MONITOR_HOST'
+      ) as any;
+      const tier = inferActionTier(
+        policyKind,
+        (record.blast_radius?.collateral_risk as any) || 'LOW'
+      );
+      const policyDecision = decidePolicy(
+        {
+          kind: policyKind,
+          target: String(record.target || ''),
+          ttlMinutes: ttlMin,
+          tier,
+          collateralRisk: (record.blast_radius?.collateral_risk as any) || 'LOW',
+        },
+        {
+          protectedTargets: protectedList,
+          autonomy: autonomyInfo.autonomy,
+          actionsLastHour: 0,
+          rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
+        }
+      );
+
+      if (!policyDecision.allowed) {
+        return res.status(403).json({
+          error: policyDecision.reasons[0] || 'Blocked by deterministic policy engine.',
+          policy_decision: policyDecision,
+          refused_reason: policyDecision.reasons[0],
+        });
+      }
+
+      if (policyDecision.requiredApprovals === 2 && !dry_run) {
+        if (oldStatus !== 'PENDING_SECOND_APPROVAL') {
+          const firstApprover = actorName;
+          if (supabaseServer) {
+            await supabaseServer
+              .from('response_actions')
+              .update({
+                approved_by: firstApprover,
+                status: 'PENDING_SECOND_APPROVAL',
+                policy_tier: 'T3',
+                policy_decision: policyDecision,
+                timestamp: nowIso,
+              })
+              .eq('id', action_id);
+          } else {
+            record.approved_by = firstApprover;
+            record.status = 'PENDING_SECOND_APPROVAL';
+            record.policy_tier = 'T3';
+            record.policy_decision = policyDecision;
+            record.timestamp = nowIso;
+          }
+          await persistAuditEntry({
+            id: crypto.randomUUID(),
+            ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+            user: firstApprover,
+            action: 'RESPONSE_APPROVED',
+            entity: record.id,
+            old_value: { status: oldStatus },
+            new_value: { status: 'PENDING_SECOND_APPROVAL', tier: 'T3', first_approver: firstApprover },
+            timestamp: nowIso,
+          });
+          return res.json({
+            ...record,
+            status: 'PENDING_SECOND_APPROVAL',
+            policy_tier: 'T3',
+            awaiting_second_approver: true,
           });
         }
+
+        if (String(record.approved_by || '').toLowerCase() === actorName.toLowerCase()) {
+          return res.status(403).json({
+            error: 'Two-person approval required: second approver must be a different SOC_LEAD or ADMIN.',
+          });
+        }
+        record.second_approved_by = actorName;
       }
       const prefix = enableActiveContainment && !dry_run ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[DRY-RUN / SIMULATED]';
       cmd = `${prefix} nft add element inet filter cyberorbit_blocklist { ${record.target} timeout ${ttlMin}m }`;
@@ -1187,16 +1380,89 @@ Return a JSON object with:
     let soarDispatched = false;
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      if (isContainmentAction(act)) {
-        const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
-        const prot = checkProtectedAsset(String(record.target || ''), protectedList);
-        if (prot.protected) {
-          return res.status(403).json({
-            error: prot.reason || 'Target is on the protected-assets never-block list.',
-            protected_asset: prot.match,
-            refused_reason: prot.reason,
+      const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
+      const autonomyInfo = await resolveTenantAutonomy(
+        req.actor?.userId ?? null,
+        (record.blast_radius?.collateral_risk as any) || 'LOW'
+      );
+      const policyKind = (
+        ['BLOCK_IP', 'RATE_LIMIT', 'ISOLATE_HOST', 'MONITOR_HOST', 'UNBLOCK_IP'].includes(act)
+          ? act
+          : 'MONITOR_HOST'
+      ) as any;
+      const tier = inferActionTier(
+        policyKind,
+        (record.blast_radius?.collateral_risk as any) || 'LOW'
+      );
+      const policyDecision = decidePolicy(
+        {
+          kind: policyKind,
+          target: String(record.target || ''),
+          ttlMinutes: ttlMin,
+          tier,
+          collateralRisk: (record.blast_radius?.collateral_risk as any) || 'LOW',
+        },
+        {
+          protectedTargets: protectedList,
+          autonomy: autonomyInfo.autonomy,
+          actionsLastHour: 0,
+          rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
+        }
+      );
+
+      if (!policyDecision.allowed) {
+        return res.status(403).json({
+          error: policyDecision.reasons[0] || 'Blocked by deterministic policy engine.',
+          policy_decision: policyDecision,
+          refused_reason: policyDecision.reasons[0],
+        });
+      }
+
+      if (policyDecision.requiredApprovals === 2 && !dry_run) {
+        if (oldStatus !== 'PENDING_SECOND_APPROVAL') {
+          const firstApprover = actorName;
+          if (supabaseServer) {
+            await supabaseServer
+              .from('response_actions')
+              .update({
+                approved_by: firstApprover,
+                status: 'PENDING_SECOND_APPROVAL',
+                policy_tier: 'T3',
+                policy_decision: policyDecision,
+                timestamp: nowIso,
+              })
+              .eq('id', action_id);
+          } else {
+            record.approved_by = firstApprover;
+            record.status = 'PENDING_SECOND_APPROVAL';
+            record.policy_tier = 'T3';
+            record.policy_decision = policyDecision;
+            record.timestamp = nowIso;
+          }
+          await persistAuditEntry({
+            id: crypto.randomUUID(),
+            ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
+            user: firstApprover,
+            action: 'RESPONSE_APPROVED',
+            entity: record.id,
+            old_value: { status: oldStatus },
+            new_value: { status: 'PENDING_SECOND_APPROVAL', tier: 'T3', first_approver: firstApprover },
+            timestamp: nowIso,
+          });
+          return res.json({
+            ...record,
+            status: 'PENDING_SECOND_APPROVAL',
+            policy_tier: 'T3',
+            awaiting_second_approver: true,
           });
         }
+
+        if (String(record.approved_by || '').toLowerCase() === actorName.toLowerCase()) {
+          return res.status(403).json({
+            error: 'Two-person approval required: second approver must be a different SOC_LEAD or ADMIN.',
+          });
+        }
+        record.second_approved_by = actorName;
       }
       const incNext =
         act === 'UNBLOCK_IP'
