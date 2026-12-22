@@ -29,6 +29,15 @@ export interface EntityResponseActionSummary {
   reason?: string;
 }
 
+export interface EntityTimelineItem {
+  id: string;
+  timestamp: string;
+  kind: 'EVENT' | 'ALERT' | 'ACTION' | 'INTEL';
+  title: string;
+  detail: string;
+  severity?: SeverityLevel;
+}
+
 export interface EntityDossierData {
   target: string;
   flowCount: number;
@@ -43,6 +52,7 @@ export interface EntityDossierData {
   recentEvents: NetworkEvent[];
   threatIndicators: EntityThreatIndicatorSummary[];
   responseActions: EntityResponseActionSummary[];
+  timeline: EntityTimelineItem[];
   highestThreatScore: number | null;
   errors: string[];
 }
@@ -110,6 +120,31 @@ export function aggregateEntityDossier(params: {
       ? Math.max(...threatIndicators.map((t) => Number(t.risk_score || 0)))
       : null;
 
+  const timeline: EntityTimelineItem[] = [
+    ...alerts.map((al) => ({
+      id: `alert-${al.id}`,
+      timestamp: al.detectedAt || al.timestamp || new Date(0).toISOString(),
+      kind: 'ALERT' as const,
+      title: `${al.ruleName || al.event} (${al.status})`,
+      detail: `${al.ip}${al.destIp ? ` → ${al.destIp}` : ''} · ${al.asset}`,
+      severity: al.severity,
+    })),
+    ...responseActions.map((act) => ({
+      id: `action-${act.id}`,
+      timestamp: act.timestamp || new Date(0).toISOString(),
+      kind: 'ACTION' as const,
+      title: `${act.action} · ${act.status}`,
+      detail: act.reason || `Target: ${act.target}`,
+    })),
+    ...events.slice(0, 20).map((ev) => ({
+      id: `event-${ev.id}`,
+      timestamp: ev.timestamp || new Date(0).toISOString(),
+      kind: 'EVENT' as const,
+      title: `${ev.protocol || 'FLOW'} ${ev.event_type || ev.application || 'connection'}`,
+      detail: `${ev.source_ip || 'N/A'} → ${ev.destination_ip || 'N/A'}${ev.destination_port ? `:${ev.destination_port}` : ''}`,
+    })),
+  ].sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+
   return {
     target,
     flowCount: events.length,
@@ -124,6 +159,7 @@ export function aggregateEntityDossier(params: {
     recentEvents: events,
     threatIndicators,
     responseActions,
+    timeline,
     highestThreatScore,
     errors,
   };
@@ -136,14 +172,51 @@ export async function fetchEntityDossier(params: {
   const { client, target } = params;
   const cleanTarget = target.trim().replace(/[,%()]/g, '');
 
-  if (!client || !cleanTarget) {
+  if (!cleanTarget) {
     return aggregateEntityDossier({
       target,
       events: [],
       alerts: [],
       threatIndicators: [],
       responseActions: [],
-      errors: !client ? ['Supabase client is offline.'] : ['Invalid target entity.'],
+      errors: ['Invalid target entity.'],
+    });
+  }
+
+  // Prefer unified backend endpoint /api/entities/:ipOrHost
+  try {
+    const apiRes = await authorizedFetch(`/api/entities/${encodeURIComponent(cleanTarget)}`);
+    if (apiRes.ok) {
+      const payload = await apiRes.json();
+      const events = Array.isArray(payload.events) ? (payload.events as NetworkEvent[]) : [];
+      const alerts = Array.isArray(payload.alerts) ? payload.alerts.map(normalizeAlertRow) : [];
+      const threatIndicators = Array.isArray(payload.threatIndicators)
+        ? (payload.threatIndicators as EntityThreatIndicatorSummary[])
+        : [];
+      const responseActions = Array.isArray(payload.responseActions)
+        ? (payload.responseActions as EntityResponseActionSummary[])
+        : [];
+      return aggregateEntityDossier({
+        target: cleanTarget,
+        events,
+        alerts,
+        threatIndicators,
+        responseActions,
+        errors: [],
+      });
+    }
+  } catch {
+    // Fall back to direct Supabase queries below when backend is unavailable
+  }
+
+  if (!client) {
+    return aggregateEntityDossier({
+      target,
+      events: [],
+      alerts: [],
+      threatIndicators: [],
+      responseActions: [],
+      errors: ['Supabase client is offline.'],
     });
   }
 

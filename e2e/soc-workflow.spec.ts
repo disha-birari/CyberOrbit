@@ -65,4 +65,31 @@ test.describe('CyberOrbit SOC Core E2E Workflows', () => {
       }
     }
   });
+
+  test('verifies role-based home layout and entity timeline drawer navigation', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    // Switch to ANALYST role via login modal if Sign In button is present
+    const signInBtn = page.getByRole('button', { name: /sign in/i });
+    if (await signInBtn.isVisible()) {
+      await signInBtn.click();
+      await expect(page.getByText(/CyberOrbit SOC Authentication/i)).toBeVisible();
+      await page.getByRole('button', { name: 'ANALYST', exact: true }).click();
+    }
+
+    // Analyst lands queue-first on role-home-analyst
+    await expect(page.getByTestId('role-home-analyst')).toBeVisible({ timeout: 10_000 });
+
+    // Navigate to Alerts Console and click an entity IP if any alert rows exist
+    await page.getByRole('button', { name: /Alerts Console/i }).click();
+    await expect(page.getByText(/Alerts Management Console/i)).toBeVisible();
+
+    const firstIpButton = page.locator('table tbody tr td button').first();
+    if (await firstIpButton.isVisible()) {
+      await firstIpButton.click();
+      await expect(page.getByTestId('entity-timeline')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('button', { name: /Close entity dossier/i }).click();
+    }
+  });
 });

@@ -210,6 +210,7 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
         }
         onReloadAlerts={onReloadAlerts}
         onTriggerToast={onTriggerToast ?? (() => {})}
+        onInspectEntity={onInspectEntity}
       />
     </div>
   );

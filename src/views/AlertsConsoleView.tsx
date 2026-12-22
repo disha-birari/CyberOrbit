@@ -624,6 +624,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
         onAlertUpdated={(updated) => setSelectedAlertFallback(updated)}
         onReloadAlerts={() => void reload()}
         onTriggerToast={onTriggerToast}
+        onInspectEntity={onInspectEntity}
         client={client}
       />
     </div>

@@ -49,6 +49,7 @@ interface AlertDetailDrawerProps {
   onAlertUpdated?: (updated: AnomalyEvent) => void;
   onReloadAlerts?: () => void;
   onTriggerToast: (msg: string) => void;
+  onInspectEntity?: (target: string) => void;
   client?: SupabaseClientLike | null;
 }
 
@@ -112,6 +113,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
   onAlertUpdated,
   onReloadAlerts,
   onTriggerToast,
+  onInspectEntity,
   client = supabase,
 }) => {
   const { profile, permissions, role } = useAuth();
@@ -131,6 +133,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
   const [analysis, setAnalysis] = useState<AISecurityAnalysis | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [autonomyMode, setAutonomyMode] = useState<'auto' | 'approve' | 'observe'>('approve');
 
   useEffect(() => {
     if (!alert) return;
@@ -169,6 +172,18 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
     setAnalysis(null);
     setAnalysisError(null);
     void loadContext();
+    let cancelled = false;
+    authorizedFetch('/api/policy/autonomy')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && (data?.autonomy === 'auto' || data?.autonomy === 'approve' || data?.autonomy === 'observe')) {
+          setAutonomyMode(data.autonomy);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [alert?.id, alert?.version, alert?.status, loadContext]);
 
   if (!alert) return null;
@@ -359,18 +374,34 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
             </h2>
             <p className="text-xs text-white/75 mt-1 m-0">
               Target Asset: <span className="text-[#d49b28] font-semibold">{alert.asset}</span> · Source:{' '}
-              <span className="font-mono-code text-white">
-                {alert.ip}
-                {alert.sourcePort != null ? `:${alert.sourcePort}` : ''}
-              </span>
+              {onInspectEntity ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectEntity(alert.ip)}
+                  className="font-mono-code text-white underline decoration-dotted hover:text-[#d49b28] bg-transparent border-none p-0 cursor-pointer"
+                >
+                  {alert.ip}
+                </button>
+              ) : (
+                <span className="font-mono-code text-white">{alert.ip}</span>
+              )}
+              {alert.sourcePort != null ? `:${alert.sourcePort}` : ''}
               {alert.destIp && (
                 <>
                   {' '}
                   →{' '}
-                  <span className="font-mono-code text-white">
-                    {alert.destIp}
-                    {alert.destinationPort != null ? `:${alert.destinationPort}` : ''}
-                  </span>
+                  {onInspectEntity ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectEntity(alert.destIp!)}
+                      className="font-mono-code text-white underline decoration-dotted hover:text-[#d49b28] bg-transparent border-none p-0 cursor-pointer"
+                    >
+                      {alert.destIp}
+                    </button>
+                  ) : (
+                    <span className="font-mono-code text-white">{alert.destIp}</span>
+                  )}
+                  {alert.destinationPort != null ? `:${alert.destinationPort}` : ''}
                 </>
               )}
             </p>
@@ -392,6 +423,99 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
               {detailContext.warnings.join(' ')}
             </div>
           )}
+
+          {/* 0. Plain-Language Verdict Card */}
+          {(() => {
+            const debate = analysis?.triage_debate || alert.triage_debate;
+            const claims: ValidatedClaimUI[] =
+              analysis?.investigation?.claims || (debate as any)?.claims || [];
+            const verdictText =
+              analysis?.investigation?.verdict ||
+              debate?.arbiter?.final_verdict ||
+              (alert.severity === 'CRITICAL' || alert.severity === 'HIGH'
+                ? 'LIKELY THREAT — REVIEW'
+                : 'LOW-RISK ANOMALY');
+            const confidencePct = Math.round(
+              analysis?.investigation?.confidence ??
+                (debate?.arbiter?.calibrated_confidence != null
+                  ? debate.arbiter.calibrated_confidence * 100
+                  : alert.confidence)
+            );
+            const rawAttrs = Array.isArray((alert.rawEvent as any)?.top_contributing_features)
+              ? ((alert.rawEvent as any).top_contributing_features as Array<Record<string, any>>)
+              : Array.isArray((alert.rawEvent as any)?.shap_attributions)
+              ? ((alert.rawEvent as any).shap_attributions as Array<Record<string, any>>)
+              : [];
+
+            const reasons: Array<{ text: string; verified?: boolean }> =
+              claims.length > 0
+                ? claims.slice(0, 3).map((c) => ({ text: c.text, verified: c.verified }))
+                : rawAttrs.length > 0
+                ? rawAttrs.slice(0, 3).map((a) => ({
+                    text:
+                      a.plain_language ||
+                      a.sentence ||
+                      `${String(a.feature || 'Feature')} shifted score (${Number(a.contribution ?? a.shap_value ?? 0).toFixed(2)})`,
+                  }))
+                : [
+                    { text: `Triggered ${alert.ruleName || alert.event} on ${alert.asset}` },
+                    { text: `Source ${alert.ip} (${alert.attackVector || alert.protocol || 'network flow'})` },
+                    { text: alert.payloadSnippet ? `Evidence: ${alert.payloadSnippet.slice(0, 90)}` : `Confidence ${alert.confidence}% (${alert.severity})` },
+                  ];
+
+            const autonomyBadge =
+              autonomyMode === 'auto'
+                ? 'bg-[#e8f5e9] text-[#1b5e20] border-[#a5d6a7]'
+                : autonomyMode === 'observe'
+                ? 'bg-[#fde8e8] text-[#a61b1b] border-[#f8b4b4]'
+                : 'bg-[#fdf3e1] text-[#8a5d0a] border-[#f0cf8e]';
+
+            return (
+              <div
+                data-testid="verdict-card"
+                className="bg-white p-5 rounded-2xl border-2 border-[#334d4a]/20 shadow-xs space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-extrabold text-[#6c8582] uppercase tracking-wider block">
+                      Plain-Language Verdict
+                    </span>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className="text-base font-extrabold text-[#253835]">
+                        {verdictText}
+                      </span>
+                      <span className="text-xs font-mono-code font-bold text-[#d49b28]">
+                        {confidencePct}% confidence
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full border ${autonomyBadge}`}
+                  >
+                    Autonomy: {autonomyMode === 'observe' ? 'OBSERVE-ONLY' : autonomyMode.toUpperCase()}
+                  </span>
+                </div>
+
+                <ul className="space-y-1.5 m-0 pl-0 list-none">
+                  {reasons.map((r, i) => (
+                    <li
+                      key={i}
+                      className="flex items-start gap-2 text-xs text-[#253835] bg-[#f8faf9] px-3 py-2 rounded-xl border border-[#edf2f0]"
+                    >
+                      {r.verified === true ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#2d9d78] shrink-0 mt-0.5" />
+                      ) : r.verified === false ? (
+                        <AlertTriangle className="w-4 h-4 text-[#d94b4b] shrink-0 mt-0.5" />
+                      ) : (
+                        <Activity className="w-4 h-4 text-[#334d4a] shrink-0 mt-0.5" />
+                      )}
+                      <span>{r.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
 
           {/* 1. Stored Network Endpoints, Rule & Attribution */}
           <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs">
@@ -904,7 +1028,11 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                         );
                       })()}
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <details className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3">
+                        <summary className="text-xs font-bold text-[#334d4a] cursor-pointer">
+                          View 3-Agent Debate Transcript (Prosecutor, Defender, Arbiter)
+                        </summary>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
                         {/* Column 1: Threat Hunter (Prosecutor) */}
                         <div className="bg-[#fde8e8]/70 border border-[#f8b4b4] rounded-xl p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-1">
@@ -981,6 +1109,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                           </p>
                         </div>
                       </div>
+                      </details>
                     </div>
                   );
                 })()}

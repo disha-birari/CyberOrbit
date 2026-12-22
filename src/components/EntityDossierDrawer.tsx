@@ -301,6 +301,48 @@ export const EntityDossierDrawer: React.FC<EntityDossierDrawerProps> = ({
                 )}
               </div>
 
+              {/* Unified Chronological Entity Timeline */}
+              <div
+                data-testid="entity-timeline"
+                className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs"
+              >
+                <h3 className="text-xs font-extrabold text-[#334d4a] uppercase tracking-wider mb-3 flex items-center gap-1.5 m-0">
+                  <Activity className="w-4 h-4 text-[#d49b28]" />
+                  <span>Unified Entity Timeline ({dossier?.timeline.length ?? 0})</span>
+                </h3>
+                {!dossier || dossier.timeline.length === 0 ? (
+                  <p className="text-xs text-[#6c8582] m-0">
+                    No chronological events recorded for {target}.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {dossier.timeline.slice(0, 25).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-[#f8faf9] border border-[#edf2f0] text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-[#334d4a] text-white">
+                              {item.kind}
+                            </span>
+                            <span className="font-bold text-[#253835] truncate">
+                              {item.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono-code text-[#6c8582] mt-0.5 mb-0 truncate">
+                            {item.detail}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-mono-code text-[#6c8582] shrink-0">
+                          {item.timestamp}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Threat Intel & Response History */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-white p-4 rounded-2xl border border-[#d4deda]">

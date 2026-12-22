@@ -2494,6 +2494,89 @@ Return a JSON object with:
     return res.json(saved);
   });
 
+  // Unified Entity Dossier & Chronological Timeline (/api/entities/:ipOrHost)
+  app.get('/api/entities/:ipOrHost', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rawTarget = String(req.params.ipOrHost || '').trim();
+    const cleanTarget = rawTarget.replace(/[,%()]/g, '');
+    if (!cleanTarget) {
+      return res.status(400).json({ error: 'Invalid entity target.' });
+    }
+
+    const orgId = typeof req.query.org_id === 'string' && req.query.org_id.trim()
+      ? req.query.org_id.trim()
+      : null;
+
+    if (!supabaseServer) {
+      return res.json({
+        target: cleanTarget,
+        events: [],
+        alerts: [],
+        incidents: [],
+        threatIndicators: [],
+        responseActions: memoryResponseActions.filter((a) => a.target === cleanTarget),
+      });
+    }
+
+    try {
+      const scopeOrg = <T extends { eq: (col: string, val: string) => T }>(q: T): T =>
+        orgId ? q.eq('org_id', orgId) : q;
+
+      const [evRes, alRes, incRes, intelRes, actRes] = await Promise.all([
+        scopeOrg(
+          supabaseServer
+            .from('network_events')
+            .select('*')
+            .or(`source_ip.eq.${cleanTarget},destination_ip.eq.${cleanTarget}`)
+        )
+          .order('timestamp', { ascending: false })
+          .limit(50),
+        scopeOrg(
+          supabaseServer
+            .from('alerts')
+            .select('*')
+            .or(`ip.eq.${cleanTarget},dest_ip.eq.${cleanTarget},asset.eq.${cleanTarget}`)
+        )
+          .order('detected_at', { ascending: false })
+          .limit(30),
+        scopeOrg(
+          supabaseServer
+            .from('incidents')
+            .select('*')
+            .or(`source_ip.eq.${cleanTarget},target_asset.eq.${cleanTarget}`)
+        )
+          .order('last_seen_at', { ascending: false })
+          .limit(20),
+        scopeOrg(
+          supabaseServer
+            .from('threat_indicators')
+            .select('*')
+            .or(`origin.ilike.%${cleanTarget}%,target.ilike.%${cleanTarget}%`)
+        )
+          .order('risk_score', { ascending: false })
+          .limit(10),
+        scopeOrg(
+          supabaseServer
+            .from('response_actions')
+            .select('*')
+            .eq('target', cleanTarget)
+        )
+          .order('timestamp', { ascending: false })
+          .limit(20),
+      ]);
+
+      return res.json({
+        target: cleanTarget,
+        events: Array.isArray(evRes.data) ? evRes.data : [],
+        alerts: Array.isArray(alRes.data) ? alRes.data : [],
+        incidents: Array.isArray(incRes.data) ? incRes.data : [],
+        threatIndicators: Array.isArray(intelRes.data) ? intelRes.data : [],
+        responseActions: Array.isArray(actRes.data) ? actRes.data : [],
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to load entity dossier.' });
+    }
+  });
+
   // Modular Routers: ML Ops, Organizations, Sensors, SOAR Playbooks
   app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
