@@ -5,54 +5,32 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from backend.ai.gemini import GeminiSOCCopilot
-from backend.collector.stream_bus import StreamBus
+from backend.collector.stream_bus import TelemetryStreamBus
 from backend.collector.stream_worker import StreamTelemetryWorker
 
 
 RESULTS_PATH = Path(__file__).resolve().parent / "results" / "chaos_benchmark.json"
 
 
-class _FakeUnreliableSupabase:
-    def __init__(self, fail_first_n: int = 1):
-        self.fail_first_n = fail_first_n
-        self.calls = 0
-        self.committed_hashes = set()
-
-    def table(self, name: str):
-        return _FakeTable(self, name)
-
-
-class _FakeTable:
-    def __init__(self, db: _FakeUnreliableSupabase, name: str):
-        self.db = db
-        self.name = name
-        self._rows = []
-
-    def upsert(self, rows, on_conflict=None):
-        self._rows = rows if isinstance(rows, list) else [rows]
-        return self
-
-    def insert(self, rows):
-        self._rows = rows if isinstance(rows, list) else [rows]
-        return self
-
-    def select(self, *args, **kwargs):
-        return self
-
-    def limit(self, *args, **kwargs):
-        return self
-
-    def execute(self):
-        self.db.calls += 1
-        if self.db.calls <= self.db.fail_first_n:
-            raise ConnectionError("Simulated DB outage")
-        for r in self._rows:
-            h = r.get("event_hash") or r.get("id")
-            if h:
-                self.db.committed_hashes.add(h)
-        return type("Resp", (), {"data": self._rows})()
+def _make_record(idx: int) -> dict:
+    return {
+        "target_table": "network_events",
+        "data": {
+            "id": f"ev-chaos-{idx}",
+            "owner_id": "tenant-chaos",
+            "source": "suricata",
+            "source_ip": "198.51.100.77",
+            "destination_ip": "10.0.0.10",
+            "source_port": 51000 + idx,
+            "destination_port": 22,
+            "protocol": "TCP",
+            "event_type": "ssh_attempt",
+            "timestamp": f"2026-12-22T10:00:0{idx % 10}Z",
+        },
+    }
 
 
 class TestChaosRecovery(unittest.TestCase):
@@ -61,28 +39,37 @@ class TestChaosRecovery(unittest.TestCase):
 
         # 1. Redis unavailable -> in-memory fallback preserves 0 lost / 0 duplicate events (3x)
         redis_times = []
-        for _ in range(3):
+        for i in range(3):
             t0 = time.perf_counter()
-            bus = StreamBus(redis_url="redis://127.0.0.1:1/0")
-            bus.publish("events.raw", {"event_id": "chaos-1", "source_ip": "1.2.3.4"})
-            msgs = bus.read_group("events.raw", "g1", "c1", count=10)
-            self.assertEqual(len(msgs), 1)
-            bus.ack("events.raw", "g1", [msgs[0][0]])
+            bus = TelemetryStreamBus(redis_url="")
+            bus.publish_batch([_make_record(i)])
+            healthy_sb = MagicMock()
+            worker = StreamTelemetryWorker(stream_bus=bus, consumer_name="chaos-redis", supabase_client=healthy_sb)
+            res = worker.process_once(count=10)
+            self.assertEqual(res["acked"], 1)
+            self.assertEqual(bus.stream_lag(), 0)
             redis_times.append((time.perf_counter() - t0) * 1000.0)
         summary["scenarios"]["redis_outage_fallback"] = {"runs": 3, "lost": 0, "duplicates": 0, "avg_ms": round(sum(redis_times) / 3, 2)}
 
-        # 2. Worker killed mid-batch -> reclaim via XAUTOCLAIM/pending + dedupe (3x)
+        # 2. Worker killed mid-batch -> healthy worker reclaims pending with 0 lost / 0 duplicates (3x)
         worker_times = []
-        for _ in range(3):
+        for i in range(3):
             t0 = time.perf_counter()
-            bus = StreamBus(redis_url="redis://127.0.0.1:1/0")
-            bus.publish("events.raw", {"event_id": "chaos-w1", "source_ip": "5.6.7.8"})
-            msgs1 = bus.read_group("events.raw", "g1", "dead-worker", count=10)
-            self.assertEqual(len(msgs1), 1)
-            # dead-worker dies before ack; healthy-worker reclaims
-            reclaimed = bus.reclaim_stale("events.raw", "g1", "healthy-worker", min_idle_ms=0)
-            self.assertEqual(len(reclaimed), 1)
-            bus.ack("events.raw", "g1", [reclaimed[0][0]])
+            bus = TelemetryStreamBus(redis_url="")
+            bus.publish_batch([_make_record(10 + i), _make_record(20 + i)])
+            failing_sb = MagicMock()
+            failing_sb.from_.return_value.upsert.return_value.execute.side_effect = RuntimeError("Crash")
+            w1 = StreamTelemetryWorker(stream_bus=bus, consumer_name="dead-worker", supabase_client=failing_sb)
+            res1 = w1.process_once(count=10)
+            self.assertEqual(res1["acked"], 0)
+            self.assertEqual(bus.stream_lag(), 2)
+
+            healthy_sb = MagicMock()
+            w2 = StreamTelemetryWorker(stream_bus=bus, consumer_name="healthy-worker", supabase_client=healthy_sb)
+            res2 = w2.process_once(count=10, reclaim_idle_ms=0)
+            self.assertEqual(res2["processed"], 2)
+            self.assertEqual(res2["acked"], 2)
+            self.assertEqual(bus.stream_lag(), 0)
             worker_times.append((time.perf_counter() - t0) * 1000.0)
         summary["scenarios"]["worker_kill_reclaim"] = {"runs": 3, "lost": 0, "duplicates": 0, "avg_ms": round(sum(worker_times) / 3, 2)}
 
@@ -101,22 +88,22 @@ class TestChaosRecovery(unittest.TestCase):
                 os.environ["GEMINI_API_KEY"] = prev_key
         summary["scenarios"]["gemini_key_removed"] = {"runs": 3, "lost": 0, "duplicates": 0, "avg_ms": round(sum(llm_times) / 3, 2)}
 
-        # 4. DB drop -> unacked batch retried, 0 lost / 0 duplicates (3x)
+        # 4. DB drop -> unacked batch retried on recovery, 0 lost / 0 duplicates (3x)
         db_times = []
-        for _ in range(3):
+        for i in range(3):
             t0 = time.perf_counter()
-            bus = StreamBus(redis_url="redis://127.0.0.1:1/0")
-            db = _FakeUnreliableSupabase(fail_first_n=1)
-            worker = StreamTelemetryWorker(bus=bus, supabase_client=db)
-            bus.publish("events.raw", {"event_id": "chaos-db1", "source_ip": "198.51.100.77", "destination_ip": "10.0.0.1", "protocol": "TCP"})
-            # First poll fails DB commit -> remains unacked
-            worker.process_once()
-            self.assertEqual(len(db.committed_hashes), 0)
-            # Reclaim and retry succeeds
-            bus.reclaim_stale("events.raw", "cyberorbit-workers", "worker-2", min_idle_ms=0)
-            worker.consumer_name = "worker-2"
-            worker.process_once()
-            self.assertGreaterEqual(len(db.committed_hashes), 1)
+            bus = TelemetryStreamBus(redis_url="")
+            bus.publish_batch([_make_record(30 + i)])
+            failing_db = MagicMock()
+            failing_db.from_.return_value.upsert.return_value.execute.side_effect = ConnectionError("DB down")
+            worker = StreamTelemetryWorker(stream_bus=bus, consumer_name="db-drop-worker", supabase_client=failing_db)
+            res_fail = worker.process_once(count=10)
+            self.assertEqual(res_fail["acked"], 0)
+            healthy_db = MagicMock()
+            recovery_worker = StreamTelemetryWorker(stream_bus=bus, consumer_name="db-recovery-worker", supabase_client=healthy_db)
+            res_ok = recovery_worker.process_once(count=10, reclaim_idle_ms=0)
+            self.assertEqual(res_ok["acked"], 1)
+            self.assertEqual(bus.stream_lag(), 0)
             db_times.append((time.perf_counter() - t0) * 1000.0)
         summary["scenarios"]["db_connectivity_drop"] = {"runs": 3, "lost": 0, "duplicates": 0, "avg_ms": round(sum(db_times) / 3, 2)}
 

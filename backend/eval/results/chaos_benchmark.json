@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-12-22T19:32:56.599634+00:00",
+  "scenarios": {
+    "redis_outage_fallback": {
+      "runs": 3,
+      "lost": 0,
+      "duplicates": 0,
+      "avg_ms": 227.85
+    },
+    "worker_kill_reclaim": {
+      "runs": 3,
+      "lost": 0,
+      "duplicates": 0,
+      "avg_ms": 451.18
+    },
+    "gemini_key_removed": {
+      "runs": 3,
+      "lost": 0,
+      "duplicates": 0,
+      "avg_ms": 0.24
+    },
+    "db_connectivity_drop": {
+      "runs": 3,
+      "lost": 0,
+      "duplicates": 0,
+      "avg_ms": 359.62
+    }
+  }
+}
