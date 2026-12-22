@@ -52,6 +52,14 @@ interface AlertDetailDrawerProps {
   client?: SupabaseClientLike | null;
 }
 
+export interface ValidatedClaimUI {
+  text: string;
+  eventIds: string[];
+  verified: boolean;
+  reason: string;
+  resolvedEventIds?: string[];
+}
+
 export interface AISecurityAnalysis {
   summary: string;
   possible_attack_type: string;
@@ -59,7 +67,20 @@ export interface AISecurityAnalysis {
   recommended_investigation_steps: string[];
   recommended_containment_options: string[];
   confidence: number;
-  triage_debate?: TriageDebateResult | null;
+  triage_debate?: (TriageDebateResult & {
+    claims?: ValidatedClaimUI[];
+    verification_rate?: number;
+  }) | null;
+  investigation?: {
+    verdict: string;
+    confidence: number;
+    summary: string;
+    claims: ValidatedClaimUI[];
+    verified_claims: ValidatedClaimUI[];
+    unverified_claims: ValidatedClaimUI[];
+    verification_rate: number;
+    asset_criticality?: string;
+  } | null;
   similar_cases?: Array<{
     id: string;
     source_type: string;
@@ -834,6 +855,54 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                           <span>Agents disagree — human analyst verification required</span>
                         </div>
                       )}
+
+                      {(() => {
+                        const claims: ValidatedClaimUI[] =
+                          analysis.investigation?.claims ||
+                          (debate as any).claims ||
+                          [];
+                        if (claims.length === 0) return null;
+                        const rate =
+                          analysis.investigation?.verification_rate ??
+                          (debate as any).verification_rate ??
+                          1;
+                        return (
+                          <div className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-extrabold text-[#253835] uppercase tracking-wider">
+                                Machine-Checked Evidence Claims
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#e8f5e9] text-[#1b5e20] border border-[#a5d6a7]">
+                                {Math.round(rate * 100)}% Verified
+                              </span>
+                            </div>
+                            <ul className="space-y-1.5 m-0 pl-0 list-none">
+                              {claims.map((c, idx) => (
+                                <li
+                                  key={idx}
+                                  className={`p-2 rounded-lg border text-[11px] flex items-start gap-2 ${
+                                    c.verified
+                                      ? 'bg-[#e8f5e9]/60 border-[#a5d6a7] text-[#1b5e20]'
+                                      : 'bg-[#fde8e8]/60 border-[#f8b4b4] text-[#a61b1b]'
+                                  }`}
+                                >
+                                  {c.verified ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#2d9d78]" />
+                                  ) : (
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#d94b4b]" />
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-semibold text-[#253835]">{c.text}</div>
+                                    <div className="text-[10px] opacity-80 font-mono-code mt-0.5">
+                                      {c.verified ? 'Verified' : 'Unverified'}: {c.reason} · IDs: {c.eventIds.join(', ')}
+                                    </div>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        );
+                      })()}
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         {/* Column 1: Threat Hunter (Prosecutor) */}

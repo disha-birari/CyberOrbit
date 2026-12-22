@@ -40,6 +40,7 @@ import {
   PacketAnalysisSchema,
   ProsecutorSchema,
 } from './server/llm/gateway';
+import { runGroundedInvestigation } from './server/llm/investigator';
 
 dotenv.config();
 
@@ -625,6 +626,15 @@ Return a JSON object with:
       const disagreement = diff <= 25 || (pConf >= 55 && dConf >= 55);
       const degraded = pGw.degraded || dGw.degraded || jGw.degraded;
 
+      const investigation = await runGroundedInvestigation({
+        alert,
+        tenantId: req.actor?.userId ?? null,
+        supabaseClient: supabaseServer,
+        gateway: llmGateway,
+        similarCases,
+        sendRawIdentifiers: sendRaw,
+      });
+
       const triageDebate = {
         prosecutor: pGw.data,
         defender: dGw.data,
@@ -635,6 +645,10 @@ Return a JSON object with:
           disagreement,
           auditable_rationale: jGw.data.auditable_rationale,
         },
+        claims: investigation.claims,
+        verified_claims: investigation.verified_claims,
+        unverified_claims: investigation.unverified_claims,
+        verification_rate: investigation.verification_rate,
         degraded,
       };
       const summaryPayload = {
@@ -666,6 +680,7 @@ Return a JSON object with:
       return res.json({
         ...summaryPayload,
         triage_debate: triageDebate,
+        investigation,
         similar_cases: similarCases,
       });
     } catch (err: any) {
