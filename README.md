@@ -171,8 +171,10 @@ Services started:
 | `npm run dev` | Starts Express (`server.ts`) with Vite middleware in development mode |
 | `npm run build` | Builds frontend (`vite build`) and bundles server (`dist/server.cjs`) |
 | `npm start` | Runs the compiled production server (`dist/server.cjs`) |
+| `npm run clean` | Removes build output (`dist/`) cross-platform |
 | `npm run lint` | Runs TypeScript type-checking (`tsc --noEmit`) |
 | `npm test` | Runs Node unit & API integration tests (`src/**/__tests__/*.test.ts`) |
+| `npm run test:realtime` | Runs realtime hook tests (`src/hooks/__tests__/realtimeHooks.test.ts`) |
 | `npm run test:e2e` | Runs Playwright E2E tests (`e2e/soc-workflow.spec.ts`) |
 | `npm run test:load:smoke` | Runs k6 smoke & SLO checks (`k6/smoke.js`) |
 | `npm run test:load` | Runs k6 telemetry ingest & blast-radius load test (`k6/telemetry-ingest-load.js`) |
