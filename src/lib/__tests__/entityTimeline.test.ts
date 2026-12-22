@@ -22,7 +22,7 @@ test('aggregateEntityDossier builds reverse-chronological unified timeline', () 
         application: 'ssh',
         event_type: 'ssh_attempt',
         source: 'zeek',
-        raw_data: {},
+        raw_event: {},
         created_at: '2026-12-22T10:00:00Z',
       },
     ],

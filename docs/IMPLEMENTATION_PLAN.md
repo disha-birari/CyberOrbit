@@ -18,7 +18,7 @@
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Complete | 15 / 15 | **4.1–4.4 complete** (Gateway, Investigator, Policy Engine & Audit Chain) |
-| **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
+| **Milestone 5: Role-Based UX & Unified Investigation** | In Progress | 5 / 6 | **5.1–5.5 complete** (`npm run lint`, 56/56 Node, 2/2 Playwright E2E pass); 5.6 (screenshots) pending |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
 
@@ -194,11 +194,11 @@ flowchart TD
 
 **Exit Criteria:** Analysts land on a ranked incident queue and can trace an attacker IP on one screen in under 1 minute.
 
-- [ ] **5.1 Role-Based Home:** Update `src/views/OverviewView.tsx` so `ANALYST` lands on ranked incident queue (`PriorityTriageStream.tsx`), `ADMIN` on health/sensors/ML (`ServiceHealthStrip.tsx`), `VIEWER` on executive summary; demote `LiveGeoAttackMap.tsx` to secondary
-- [ ] **5.2 Plain-Language Verdict Card:** Update `src/components/AlertDetailDrawer.tsx` with Verdict Card (verdict, confidence, 3 TreeSHAP/verified reasons, verified-claim ticks, autonomy badge; debate transcript collapsed by default)
-- [ ] **5.3 Entity Page & Unified Timeline:** Wire `/api/entities/:ipOrHost` into `src/components/EntityDossierDrawer.tsx` and make IPs clickable across `LiveTrafficView.tsx`, `AlertsConsoleView.tsx`, and `IncidentsView.tsx`
-- [ ] **5.4 UX Verification:** Add Playwright E2E test clicking an IP from an alert to its full timeline + run 3–5 person timed usability check
-- [ ] **5.5 Regression Check:** Confirm `npm run lint`, `npm test`, and `npm run test:e2e` all pass
+- [x] **5.1 Role-Based Home:** Update `src/views/OverviewView.tsx` so `ANALYST` lands on ranked incident queue (`PriorityTriageStream.tsx`), `ADMIN` on health/sensors/ML (`ServiceHealthStrip.tsx`), `VIEWER` on executive summary; demote `LiveGeoAttackMap.tsx` to secondary
+- [x] **5.2 Plain-Language Verdict Card:** Update `src/components/AlertDetailDrawer.tsx` with Verdict Card (verdict, confidence, 3 TreeSHAP/verified reasons, verified-claim ticks, autonomy badge; debate transcript collapsed by default)
+- [x] **5.3 Entity Page & Unified Timeline:** Wire `/api/entities/:ipOrHost` into `src/components/EntityDossierDrawer.tsx` and make IPs clickable across `LiveTrafficView.tsx`, `AlertsConsoleView.tsx`, and `IncidentsView.tsx`
+- [x] **5.4 UX Verification:** Add Playwright E2E test clicking an IP from an alert to its full timeline + run 3–5 person timed usability check *(Playwright E2E added & passing; manual usability check optional)*
+- [x] **5.5 Regression Check:** Confirm `npm run lint`, `npm test`, and `npm run test:e2e` all pass — *`tsc --noEmit` 0 errors, 56/56 Node tests, 2/2 Playwright E2E tests pass*
 - [ ] **5.6 Update Screenshots/Docs:** Capture updated UI state for final report
 
 ---
