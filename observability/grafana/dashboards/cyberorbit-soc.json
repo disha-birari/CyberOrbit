@@ -1,0 +1,59 @@
+{
+  "id": null,
+  "uid": "cyberorbit-soc-ops",
+  "title": "CyberOrbit SOC Pipeline & LLM Observability",
+  "tags": ["cyberorbit", "soc", "mlops"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Events Ingested Rate (events/sec)",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "targets": [{ "expr": "rate(cyberorbit_events_processed_total[1m])", "legendFormat": "events/s" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Redis Stream Lag (pending)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "targets": [{ "expr": "cyberorbit_redis_stream_lag", "legendFormat": "stream_lag" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Quarantined Malformed Events",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "targets": [{ "expr": "cyberorbit_quarantined_events_total", "legendFormat": "quarantined" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Worker Heartbeat Age (sec)",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "targets": [{ "expr": "cyberorbit_worker_heartbeat_age_seconds", "legendFormat": "heartbeat_age_s" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "LLM Gateway Requests & Degraded Fallbacks",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        { "expr": "rate(cyberorbit_llm_requests_total[5m])", "legendFormat": "llm_requests/s" },
+        { "expr": "rate(cyberorbit_llm_errors_total[5m])", "legendFormat": "llm_errors/s" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Sensor-to-DB Processing Latency (p95 ms)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) * 1000", "legendFormat": "p95_ms" }
+      ]
+    }
+  ]
+}

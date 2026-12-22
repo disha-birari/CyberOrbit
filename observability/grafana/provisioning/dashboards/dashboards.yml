@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: CyberOrbit SOC Dashboards
+    orgId: 1
+    folder: CyberOrbit
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

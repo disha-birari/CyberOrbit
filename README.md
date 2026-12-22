@@ -137,11 +137,24 @@ Open `http://localhost:3000`.
 ```bash
 docker compose up -d --build
 ```
-Services started:
+Services started (`--profile core`):
 - `cyberorbit-web` (`http://localhost:3000` — `/healthz`, `/readyz`, `/metrics`)
 - `redis` (`redis:7-alpine`)
 - `cyberorbit-collector` (`backend.collector.suricata_collector`)
 - `cyberorbit-worker` (`backend.collector.stream_worker`)
+
+### Compose Profiles & One-Command Scorecard
+```bash
+# Core SOC stack + Prometheus/Grafana observability
+docker compose --profile core --profile observability up -d --build
+node scripts/wait-for-health.mjs http://127.0.0.1:3000 60
+
+# Run the one-command evaluation scorecard
+python -m demo.run_scorecard
+```
+- **Prometheus:** `http://localhost:9090` (scrapes `/metrics`)
+- **Grafana:** `http://localhost:3001` (`admin` / `cyberorbit`, pre-provisioned `CyberOrbit SOC Pipeline & LLM Observability` dashboard)
+- **5-Minute Demo & Fallbacks:** See [demo/DEMO_SCRIPT.md](demo/DEMO_SCRIPT.md) and [demo/demo_cached_responses.json](demo/demo_cached_responses.json).
 
 ---
 

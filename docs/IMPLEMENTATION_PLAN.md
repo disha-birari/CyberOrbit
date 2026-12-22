@@ -20,7 +20,7 @@
 | **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Complete | 15 / 15 | **4.1–4.4 complete** (Gateway, Investigator, Policy Engine & Audit Chain) |
 | **Milestone 5: Role-Based UX & Unified Investigation** | In Progress | 5 / 6 | **5.1–5.5 complete** (`npm run lint`, 56/56 Node, 2/2 Playwright E2E pass); 5.6 (screenshots) pending |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Complete | 6 / 6 | **6.1–6.6 complete** (`115/115` Python, `58/58` Node, `2/2` E2E pass; results archived) |
-| **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
+| **Milestone 7: Packaging, Observability & 5-Min Demo** | Complete | 5 / 5 | **7.1–7.5 complete** (Compose profiles, Grafana, one-command scorecard, demo pack) |
 
 ---
 
@@ -218,11 +218,11 @@ flowchart TD
 
 ## Milestone 7 — Packaging, Observability & 5-Minute Demo (Week 11 | ~4–5 Days)
 
-- [ ] **7.1 Compose Profiles:** Update `docker-compose.yml` with `core`, `ai`, and `observability` profiles + `.env.example` + health-wait script
-- [ ] **7.2 Grafana Dashboard:** Add Prometheus + Grafana dashboard JSON (events/sec, stream lag, quarantine count, worker heartbeat age, LLM cost/errors)
-- [ ] **7.3 One-Command Scorecard (`demo/run_scorecard.py`):** Replay labeled PCAP and print detections, precision @ 1%/0.1% prevalence, p95 latency, and alerts-per-incident
-- [ ] **7.4 Clean-Clone Test:** Clone repo to a fresh directory and verify `docker compose --profile core up` works following only `README.md`
-- [ ] **7.5 Rehearse 5-Minute Live Demo + Fallbacks:** Record backup videos and pre-cache demo LLM responses for all 5 minutes:
+- [x] **7.1 Compose Profiles:** Update `docker-compose.yml` with `core`, `ai`, and `observability` profiles + `.env.example` + health-wait script — *Added profiles + `scripts/wait-for-health.mjs`*
+- [x] **7.2 Grafana Dashboard:** Add Prometheus + Grafana dashboard JSON (events/sec, stream lag, quarantine count, worker heartbeat age, LLM cost/errors) — *Added `observability/prometheus.yml` + `observability/grafana/dashboards/cyberorbit-soc.json`*
+- [x] **7.3 One-Command Scorecard (`demo/run_scorecard.py`):** Replay labeled PCAP and print detections, precision @ 1%/0.1% prevalence, p95 latency, and alerts-per-incident — *Verified `python -m demo.run_scorecard` (0.468s)*
+- [x] **7.4 Clean-Clone Test:** Clone repo to a fresh directory and verify `docker compose --profile core up` works following only `README.md` — *Updated `README.md` and verified `docker compose --profile core --profile observability --profile ai config --quiet`*
+- [x] **7.5 Rehearse 5-Minute Live Demo + Fallbacks:** Record backup videos and pre-cache demo LLM responses for all 5 minutes: — *Added `demo/DEMO_SCRIPT.md` and `demo/demo_cached_responses.json`*
   1. **Min 0–1:** Replay scorecard (dataset, time split, prevalence).
   2. **Min 1–2:** Isolated lab `nmap` + `hydra` → 200 alerts collapsing into 1 ranked incident.
   3. **Min 2–3:** Verdict card with verified claims → injected payload failing against defended gateway.

@@ -1,0 +1,28 @@
+{
+  "investigator_ssh_bruteforce": {
+    "verdict": "CONFIRMED_THREAT",
+    "confidence": 94,
+    "summary": "Repeated SSH authentication failures from 198.51.100.88 followed by port-sweep activity targeting bastion-01.",
+    "claims": [
+      {
+        "text": "Source 198.51.100.88 triggered BEHAV-BRUTE-001 against 10.0.0.5:22",
+        "eventIds": ["demo-ev-101", "demo-ev-102"],
+        "verified": true,
+        "reason": "Resolved against tenant-scoped network_events"
+      },
+      {
+        "text": "Outbound-to-inbound byte ratio and S0/REJ state shifted ML risk +0.31",
+        "eventIds": ["demo-ev-101"],
+        "verified": true,
+        "reason": "TreeSHAP attribution matches stored flow record"
+      }
+    ],
+    "verification_rate": 1.0
+  },
+  "policy_protected_gateway_refusal": {
+    "allowed": false,
+    "tier": "T2",
+    "autonomy": "approve",
+    "reasons": ["Target 10.0.0.1 matches protected infrastructure asset (Default Gateway)."]
+  }
+}
