@@ -2548,4 +2548,5 @@ async function startServer() {
 }
 
 if (process.env.CYBERORBIT_NO_AUTOSTART !== 'true') {
-  startSe
+  startServer();
+}
