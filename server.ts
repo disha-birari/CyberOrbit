@@ -32,6 +32,15 @@ import {
   isContainmentAction,
   type ProtectedAssetEntry,
 } from './server/lib/cidr';
+import {
+  ArbiterSchema,
+  CopilotReplySchema,
+  DefenderSchema,
+  GeneratedRuleSchema,
+  LlmGateway,
+  PacketAnalysisSchema,
+  ProsecutorSchema,
+} from './server/llm/gateway';
 
 dotenv.config();
 
@@ -64,6 +73,13 @@ export function createApiApp() {
       },
     });
   }
+  const llmGateway = new LlmGateway({
+    aiClient: ai,
+    model: geminiModel,
+    maxInputChars: Number(process.env.LLM_MAX_INPUT_CHARS || 6000),
+    maxOutputTokens: Number(process.env.LLM_MAX_OUTPUT_TOKENS || 800),
+    maxCallsPerHour: Number(process.env.LLM_MAX_CALLS_PER_HOUR || 120),
+  });
 
   // Initialize Supabase server client for JWT verification & pgvector RAG
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
@@ -107,9 +123,9 @@ export function createApiApp() {
   // --- API Routes ---
 
   // Orbit AI Copilot Chat Endpoint
-  app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
+  app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
-      const { message, context, history } = req.body || {};
+      const { message, context, history, send_raw_identifiers } = req.body || {};
       if (!message || typeof message !== 'string' || !message.trim()) {
         return res.status(400).json({ error: 'message string is required.' });
       }
@@ -133,42 +149,29 @@ export function createApiApp() {
         };
       };
 
-      if (!ai) {
-        const reply = `[Demo Mode - No API Key Set] Processed inquiry: "${message}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`;
-        return res.json({
-          reply,
-          recommendedAction: extractCopilotAction(`${message} ${reply}`),
-        });
-      }
-
-      const systemInstruction = `You are Orbit AI, an expert Senior SOC (Security Operations Center) Security Copilot embedded in CyberOrbit Command Center.
-Your duty is to provide clear, actionable, precise security intelligence, threat analysis, incident response steps, and firewall rule recommendations.
-Be professional, concise, authoritative yet helpful. Use technical security terminology (CVEs, TCP flags, WAF, BGP Flowspec, Rate Limiting, GeoIP isolation) naturally.
-Context about current dashboard state: ${JSON.stringify(context || {})}`;
-
-      const contents = [
-        ...safeHistory.map((h: { sender: string; text: string }) => ({
-          role: h.sender === 'user' ? 'user' : 'model',
-          parts: [{ text: String(h.text || '') }],
-        })),
-        {
-          role: 'user',
-          parts: [{ text: message }],
+      const fallbackReply = `[Degraded Mode - Rules/ML Only] Processed inquiry: "${message.slice(0, 200)}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`;
+      const gwRes = await llmGateway.generateStructured({
+        task: 'copilot',
+        instruction:
+          'You are Orbit AI, an expert Senior SOC Security Copilot embedded in CyberOrbit Command Center. Provide clear, actionable, concise threat analysis and response guidance.',
+        untrustedData: {
+          message,
+          context: context || {},
+          history: safeHistory.slice(-6).map((h: any) => ({ sender: h?.sender, text: String(h?.text || '').slice(0, 400) })),
         },
-      ];
-
-      const response = await ai.models.generateContent({
-        model: geminiModel,
-        contents,
-        config: {
-          systemInstruction,
-          temperature: 0.7,
-        },
+        schema: CopilotReplySchema,
+        fallback: () => ({ reply: fallbackReply }),
+        tenantId: req.actor?.userId ?? null,
+        sendRawIdentifiers: Boolean(send_raw_identifiers),
+        temperature: 0.5,
       });
 
-      const reply = response.text || 'No response generated from Orbit AI.';
+      const reply = gwRes.data.reply || fallbackReply;
       res.json({
         reply,
+        degraded: gwRes.degraded,
+        cached: gwRes.cached,
+        redacted: gwRes.redacted,
         recommendedAction: extractCopilotAction(`${message} ${reply}`),
       });
     } catch (err: any) {
@@ -176,6 +179,7 @@ Context about current dashboard state: ${JSON.stringify(context || {})}`;
       res.status(500).json({
         error: err.message || 'Failed to query Orbit AI Copilot.',
         reply: 'Apologies, an anomaly occurred while correlating telemetry logs with Orbit AI. Proceeding with local heuristics.',
+        degraded: true,
       });
     }
   });
@@ -330,38 +334,38 @@ Return a JSON object with:
   });
 
   // Deep Anomaly Payload Analyzer Endpoint
-  app.post('/api/analyze-packet', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
+  app.post('/api/analyze-packet', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
-      const { anomaly } = req.body || {};
+      const { anomaly, send_raw_identifiers } = req.body || {};
       if (!anomaly || typeof anomaly !== 'object') {
         return res.status(400).json({ error: 'anomaly payload object is required.' });
       }
-      if (!ai) {
-        return res.json({
-          analysis: `Analysis for ${anomaly?.event || 'Event'}: Suspected botnet probe originating from ${anomaly?.ip || 'IP'}. Request payload matches automated vulnerability scanning signatures.`,
-          recommendedActions: [
-            'Apply automatic IP ban to firewall ACL',
-            'Enforce Cloudflare Turnstile CAPTCHA on endpoint',
-            'Update signature rule in WAF Engine',
-          ],
-        });
-      }
-
-      const prompt = `Perform a SOC Incident Triage Analysis for this detected threat anomaly:
-${JSON.stringify(anomaly, null, 2)}
-
-Provide a structured analysis including:
-1. Threat summary & intent
-2. Risk assessment & potential business impact
-3. 3-4 clear step-by-step containment & mitigation instructions.`;
-
-      const response = await ai.models.generateContent({
-        model: geminiModel,
-        contents: prompt,
+      const fallbackAnalysis = `Analysis for ${anomaly?.event || 'Event'}: Suspected probe originating from ${anomaly?.ip || 'IP'}. Rule/ML heuristics recommend rate-limiting and WAF inspection.`;
+      const gwRes = await llmGateway.generateStructured({
+        task: 'analyze-packet',
+        instruction:
+          'Perform a SOC Incident Triage Analysis for the detected threat anomaly in the data block. Provide: 1. Threat summary & intent, 2. Risk assessment, 3. 3-4 containment & mitigation steps.',
+        untrustedData: anomaly,
+        schema: PacketAnalysisSchema,
+        fallback: () => ({ analysis: fallbackAnalysis }),
+        tenantId: req.actor?.userId ?? null,
+        sendRawIdentifiers: Boolean(send_raw_identifiers),
       });
 
       res.json({
-        analysis: response.text,
+        analysis: gwRes.data.analysis,
+        degraded: gwRes.degraded,
+        cached: gwRes.cached,
+        redacted: gwRes.redacted,
+        ...(gwRes.degraded
+          ? {
+              recommendedActions: [
+                'Apply automatic IP ban to firewall ACL',
+                'Enforce rate limiting on endpoint',
+                'Update signature rule in WAF Engine',
+              ],
+            }
+          : {}),
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -540,107 +544,111 @@ Provide a structured analysis including:
         };
       };
 
-      let triageDebate: any = null;
-      let summaryPayload: any = null;
+      const deterministicDebate = buildDeterministicDebate();
+      const deterministicSummary = {
+        summary: `${deterministicDebate.arbiter.final_verdict}: ${alert.event || 'Anomaly'} from ${alertIp || 'Unknown IP'} targeting ${alert.asset || 'Internal Asset'}.`,
+        possible_attack_type: alert.attackVector || alert.event || 'Network Telemetry Anomaly',
+        evidence_explanation: deterministicDebate.arbiter.auditable_rationale,
+        recommended_investigation_steps: [
+          `Verify active network socket connections on ${alert.asset || 'target asset'}.`,
+          `Inspect authentication and application logs around timestamp ${alert.timestamp || 'event time'}.`,
+          `Cross-reference source IP ${alertIp || 'origin'} against threat intelligence feeds.`,
+          `Audit ingress firewall and WAF ACL rules.`,
+        ],
+        recommended_containment_options: [
+          `Apply rate-limiting or ACL drop rule to source IP ${alertIp || 'origin'}.`,
+          `Quarantine target asset ${alert.asset || 'host'} if lateral movement is observed.`,
+          `Deploy WAF signature update to block payload pattern.`,
+        ],
+        confidence: deterministicDebate.arbiter.calibrated_confidence,
+        is_advisory_only: true,
+      };
 
-      if (!ai) {
-        triageDebate = buildDeterministicDebate();
-        summaryPayload = {
-          summary: `${triageDebate.arbiter.final_verdict}: ${alert.event || 'Anomaly'} from ${alertIp || 'Unknown IP'} targeting ${alert.asset || 'Internal Asset'}.`,
-          possible_attack_type: alert.attackVector || alert.event || 'Network Telemetry Anomaly',
-          evidence_explanation: triageDebate.arbiter.auditable_rationale,
-          recommended_investigation_steps: [
-            `Verify active network socket connections on ${alert.asset || 'target asset'}.`,
-            `Inspect authentication and application logs around timestamp ${alert.timestamp || 'event time'}.`,
-            `Cross-reference source IP ${alertIp || 'origin'} against threat intelligence feeds.`,
-            `Audit ingress firewall and WAF ACL rules.`,
-          ],
-          recommended_containment_options: [
-            `Apply rate-limiting or ACL drop rule to source IP ${alertIp || 'origin'}.`,
-            `Quarantine target asset ${alert.asset || 'host'} if lateral movement is observed.`,
-            `Deploy WAF signature update to block payload pattern.`,
-          ],
-          confidence: triageDebate.arbiter.calibrated_confidence,
-          is_advisory_only: true,
-        };
-      } else {
-        const ctxBlock = JSON.stringify(
-          {
-            alert,
-            threat_intel_matches: threatIntelMatches,
-            similar_cases: similarCases,
-            historical_fp_rate: historicalFpRate,
-          },
-          null,
-          2
-        );
-        const [pResp, dResp] = await Promise.all([
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: `You are Agent 1 — Threat Hunter (Prosecutor). Build the malicious case for this alert:\n${ctxBlock}\nReturn strict JSON: {"malicious_case":"...","mitre_ttps":["T1046"],"prosecutor_confidence":0-100}`,
-            config: { responseMimeType: 'application/json', temperature: 0.2 },
-          }),
-          ai.models.generateContent({
-            model: geminiModel,
-            contents: `You are Agent 2 — Baseline Skeptic (Defender). Evaluate benign explanations (internal IP, low repetition, historical FP rate):\n${ctxBlock}\nReturn strict JSON: {"benign_case":"...","false_positive_signals":["..."],"defender_confidence":0-100}`,
-            config: { responseMimeType: 'application/json', temperature: 0.2 },
-          }),
-        ]);
-        const pParsed = parseGeminiJson(pResp.text || '{}');
-        const dParsed = parseGeminiJson(dResp.text || '{}');
-        const pConf = Math.max(0, Math.min(100, Math.round(Number(pParsed.prosecutor_confidence ?? 70))));
-        const dConf = Math.max(0, Math.min(100, Math.round(Number(dParsed.defender_confidence ?? 30))));
+      const sendRaw = Boolean(req.body?.send_raw_identifiers);
+      const untrustedCtx = {
+        alert,
+        threat_intel_matches: threatIntelMatches,
+        similar_cases: similarCases,
+        historical_fp_rate: historicalFpRate,
+      };
 
-        const jResp = await ai.models.generateContent({
-          model: geminiModel,
-          contents: `You are Agent 3 — Arbiter (Judge). Weigh Prosecutor vs Defender and produce the final SOC triage brief:\nProsecutor: ${JSON.stringify(pParsed)}\nDefender: ${JSON.stringify(dParsed)}\nAlert: ${JSON.stringify(alert)}\nReturn strict JSON: {"final_verdict":"ESCALATE|NEEDS_HUMAN_REVIEW|LIKELY_BENIGN","calibrated_confidence":0.0-1.0,"auditable_rationale":"...","summary":"...","possible_attack_type":"...","evidence_explanation":"...","recommended_investigation_steps":["..."],"recommended_containment_options":["..."]}`,
-          config: { responseMimeType: 'application/json', temperature: 0.2 },
-        });
-        const jParsed = parseGeminiJson(jResp.text || '{}');
-        const diff = Math.abs(pConf - dConf);
-        const uncertaintyScore = Number((diff / 100).toFixed(2));
-        const disagreement = diff <= 25 || (pConf >= 55 && dConf >= 55);
-        const verdict = ['ESCALATE', 'NEEDS_HUMAN_REVIEW', 'LIKELY_BENIGN'].includes(
-          String(jParsed.final_verdict || '').toUpperCase()
-        )
-          ? String(jParsed.final_verdict).toUpperCase()
-          : 'NEEDS_HUMAN_REVIEW';
+      const [pGw, dGw] = await Promise.all([
+        llmGateway.generateStructured({
+          task: 'analyze-alert-prosecutor',
+          instruction:
+            'You are Agent 1 — Threat Hunter (Prosecutor). Build the malicious case for this alert. Return strict JSON: {"malicious_case":"...","mitre_ttps":["T1046"],"prosecutor_confidence":0-100}',
+          untrustedData: untrustedCtx,
+          schema: ProsecutorSchema,
+          fallback: () => deterministicDebate.prosecutor,
+          tenantId: req.actor?.userId ?? null,
+          sendRawIdentifiers: sendRaw,
+          jsonMode: true,
+        }),
+        llmGateway.generateStructured({
+          task: 'analyze-alert-defender',
+          instruction:
+            'You are Agent 2 — Baseline Skeptic (Defender). Evaluate benign explanations. Return strict JSON: {"benign_case":"...","false_positive_signals":["..."],"defender_confidence":0-100}',
+          untrustedData: untrustedCtx,
+          schema: DefenderSchema,
+          fallback: () => deterministicDebate.defender,
+          tenantId: req.actor?.userId ?? null,
+          sendRawIdentifiers: sendRaw,
+          jsonMode: true,
+        }),
+      ]);
 
-        triageDebate = {
-          prosecutor: {
-            malicious_case: String(pParsed.malicious_case || ''),
-            mitre_ttps: Array.isArray(pParsed.mitre_ttps) ? pParsed.mitre_ttps : [],
-            prosecutor_confidence: pConf,
-          },
-          defender: {
-            benign_case: String(dParsed.benign_case || ''),
-            false_positive_signals: Array.isArray(dParsed.false_positive_signals)
-              ? dParsed.false_positive_signals
-              : [],
-            defender_confidence: dConf,
-          },
-          arbiter: {
-            final_verdict: verdict,
-            calibrated_confidence: Number(jParsed.calibrated_confidence ?? 0.75),
-            uncertainty_score: uncertaintyScore,
-            disagreement,
-            auditable_rationale: String(jParsed.auditable_rationale || ''),
-          },
-        };
-        summaryPayload = {
-          summary: jParsed.summary || triageDebate.arbiter.auditable_rationale,
-          possible_attack_type: jParsed.possible_attack_type || alert.attackVector || alert.event || 'Security Anomaly',
-          evidence_explanation: jParsed.evidence_explanation || triageDebate.prosecutor.malicious_case,
-          recommended_investigation_steps: Array.isArray(jParsed.recommended_investigation_steps)
-            ? jParsed.recommended_investigation_steps
-            : [],
-          recommended_containment_options: Array.isArray(jParsed.recommended_containment_options)
-            ? jParsed.recommended_containment_options
-            : [],
-          confidence: triageDebate.arbiter.calibrated_confidence,
-          is_advisory_only: true,
-        };
-      }
+      const pConf = Math.max(0, Math.min(100, Math.round(pGw.data.prosecutor_confidence)));
+      const dConf = Math.max(0, Math.min(100, Math.round(dGw.data.defender_confidence)));
+
+      const jGw = await llmGateway.generateStructured({
+        task: 'analyze-alert-arbiter',
+        instruction:
+          'You are Agent 3 — Arbiter (Judge). Weigh Prosecutor vs Defender and produce the final SOC triage brief. Return strict JSON: {"final_verdict":"ESCALATE|NEEDS_HUMAN_REVIEW|LIKELY_BENIGN","calibrated_confidence":0.0-1.0,"auditable_rationale":"...","summary":"...","possible_attack_type":"...","evidence_explanation":"...","recommended_investigation_steps":["..."],"recommended_containment_options":["..."]}',
+        untrustedData: { prosecutor: pGw.data, defender: dGw.data, alert },
+        schema: ArbiterSchema,
+        fallback: () => ({
+          final_verdict: deterministicDebate.arbiter.final_verdict as 'ESCALATE' | 'NEEDS_HUMAN_REVIEW' | 'LIKELY_BENIGN',
+          calibrated_confidence: deterministicDebate.arbiter.calibrated_confidence,
+          auditable_rationale: deterministicDebate.arbiter.auditable_rationale,
+          summary: deterministicSummary.summary,
+          possible_attack_type: deterministicSummary.possible_attack_type,
+          evidence_explanation: deterministicSummary.evidence_explanation,
+          recommended_investigation_steps: deterministicSummary.recommended_investigation_steps,
+          recommended_containment_options: deterministicSummary.recommended_containment_options,
+        }),
+        tenantId: req.actor?.userId ?? null,
+        sendRawIdentifiers: sendRaw,
+        jsonMode: true,
+      });
+
+      const diff = Math.abs(pConf - dConf);
+      const uncertaintyScore = Number((diff / 100).toFixed(2));
+      const disagreement = diff <= 25 || (pConf >= 55 && dConf >= 55);
+      const degraded = pGw.degraded || dGw.degraded || jGw.degraded;
+
+      const triageDebate = {
+        prosecutor: pGw.data,
+        defender: dGw.data,
+        arbiter: {
+          final_verdict: jGw.data.final_verdict,
+          calibrated_confidence: jGw.data.calibrated_confidence,
+          uncertainty_score: uncertaintyScore,
+          disagreement,
+          auditable_rationale: jGw.data.auditable_rationale,
+        },
+        degraded,
+      };
+      const summaryPayload = {
+        summary: jGw.data.summary,
+        possible_attack_type: jGw.data.possible_attack_type,
+        evidence_explanation: jGw.data.evidence_explanation,
+        recommended_investigation_steps: jGw.data.recommended_investigation_steps,
+        recommended_containment_options: jGw.data.recommended_containment_options,
+        confidence: jGw.data.calibrated_confidence,
+        is_advisory_only: true,
+        degraded,
+        redacted: jGw.redacted,
+      };
 
       // Persist triage_debate to public.alerts (best-effort if alert.id exists)
       if (supabaseServer && alert.id) {
@@ -1912,31 +1920,22 @@ Provide a structured analysis including:
       };
     };
 
-    if (!ai) {
-      return res.json(buildDeterministicRule());
-    }
-
-    try {
-      const resp = await ai.models.generateContent({
-        model: geminiModel,
-        contents: `Convert this security rule requirement into a PCRE/JS-compatible regex rule:\n"${description}"\nReturn strict JSON: {"name":"...","pattern":"...","action":"BLOCK|RATE_LIMIT|CHALLENGE|ALERT","category":"..."}`,
-        config: { responseMimeType: 'application/json', temperature: 0.2 },
-      });
-      const parsed = parseGeminiJson(resp.text || '{}');
-      if (!parsed.pattern) {
-        return res.json(buildDeterministicRule());
-      }
-      return res.json({
-        name: String(parsed.name || `AI: ${description.slice(0, 42)}`),
-        pattern: String(parsed.pattern),
-        action: ['BLOCK', 'RATE_LIMIT', 'CHALLENGE', 'ALERT'].includes(String(parsed.action || '').toUpperCase())
-          ? String(parsed.action).toUpperCase()
-          : 'BLOCK',
-        category: String(parsed.category || 'Web Application Firewall'),
-      });
-    } catch {
-      return res.json(buildDeterministicRule());
-    }
+    const gwRes = await llmGateway.generateStructured({
+      task: 'rules-generate',
+      instruction:
+        'Convert the security rule requirement in <untrusted_data> into a PCRE/JS-compatible regex rule. Return strict JSON: {"name":"...","pattern":"...","action":"BLOCK|RATE_LIMIT|CHALLENGE|ALERT","category":"..."}',
+      untrustedData: description,
+      schema: GeneratedRuleSchema,
+      fallback: () => buildDeterministicRule() as any,
+      tenantId: req.actor?.userId ?? null,
+      sendRawIdentifiers: Boolean(req.body?.send_raw_identifiers),
+      jsonMode: true,
+    });
+    return res.json({
+      ...gwRes.data,
+      degraded: gwRes.degraded,
+      cached: gwRes.cached,
+    });
   });
 
   // Seed MITRE ATT&CK TTPs & Runbooks into pgvector security_knowledge_embeddings
