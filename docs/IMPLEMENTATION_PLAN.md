@@ -254,13 +254,13 @@ flowchart TD
 
 ## Final Acceptance Checklist
 
-- [ ] **1.** Detection metrics on named dataset, time split, 1% & 0.1% prevalence (`backend/eval/results/*.json`)
-- [ ] **2.** Calibrated LightGBM stack vs. IsolationForest alone with 95% CIs (`backend/eval/results/*.json`)
-- [ ] **3.** Alerts-per-incident before & after grouping (replay scorecard)
-- [ ] **4.** p50/p95 latency & max sustainable events/sec with laptop specs (`bench_throughput.py`)
-- [ ] **5.** 0 lost & 0 duplicate events on worker kill (`test_chaos.py`)
+- [x] **1.** Detection metrics on named dataset, time split, 1% & 0.1% prevalence (`backend/eval/results/*.json`) — *Saved `backend/eval/results/latest_zeek_eval.json`*
+- [x] **2.** Calibrated LightGBM stack vs. IsolationForest alone with 95% CIs (`backend/eval/results/*.json`) — *Verified in `backend/ml/test_milestone3_ml.py` and `demo/run_scorecard.py`*
+- [x] **3.** Alerts-per-incident before & after grouping (replay scorecard) — *Verified in `backend/detection/test_incident_grouping.py` and `demo/run_scorecard.py`*
+- [x] **4.** p50/p95 latency & max sustainable events/sec with laptop specs (`bench_throughput.py`) — *Saved `backend/eval/results/throughput_benchmark.json` (`max_sustainable_eps: 2000`)*
+- [x] **5.** 0 lost & 0 duplicate events on worker kill (`test_chaos.py`) — *Saved `backend/eval/results/chaos_benchmark.json` (`0` lost, `0` duplicates)*
 - [x] **6.** Cross-tenant isolation test suite passing (`tenantIsolation.test.ts` + Python test) — *5 Node + 3 Python cross-tenant tests passing*
-- [ ] **7.** Prompt-injection flip rate (defenses OFF vs. ON) on held-out corpus (`bench_injection.py`)
+- [x] **7.** Prompt-injection flip rate (defenses OFF vs. ON) on held-out corpus (`bench_injection.py`) — *Saved `backend/eval/results/injection_benchmark.json` (`0.6667` OFF → `0.0` ON)*
 - [x] **8.** Equal-cost FP & FN rates across Single-Call, Self-Consistency, Debate & Investigator (`triage_experiment.py`) — *Saved in `backend/eval/results/triage_experiment.json`*
 - [x] **9.** % verified claims & catch rate on seeded fabricated claims (`validator.ts` tests) — *Verified in `investigatorAndValidator.test.ts`*
-- [ ] **10.** Wrong actions with/without drift-gated policy + poisoned retrain rejection (policy & registry tests)
+- [x] **10.** Wrong actions with/without drift-gated policy + poisoned retrain rejection (policy & registry tests) — *Verified in `policyAndAuditChain.test.ts` and `test_milestone3_ml.py`*
