@@ -17,7 +17,7 @@
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
-| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | Not Started | 0 / 15 | P0/P1: Gateway, grounded investigator + validator, equal-cost debate, `T0`–`T3` policy, hash-chained audit |
+| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 4 / 15 | **4.1 LLM Gateway complete**; 4.2–4.4 pending |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
@@ -164,10 +164,10 @@ flowchart TD
 **Exit Criteria:** AI proposes but deterministic code decides; every AI claim is verified against DB event IDs; injection & equal-cost debate experiments produce hard numbers.
 
 ### 4.1 LLM Gateway (P0 | Days 32–34)
-- [ ] Create `server/llm/gateway.ts` wrapping all `@google/genai` calls with `<untrusted_data>` delimiters, default IP/username redaction (tenant opt-in), token/char caps, and input-hash caching
-- [ ] Enforce strict **Zod** output schemas and automatic fallback to rule/ML scores (`degraded: true`) when LLM fails or key is absent
-- [ ] Route `/api/copilot`, `/api/analyze-packet`, `/api/analyze-alert`, and rule-generation endpoints in `server.ts` through `gateway.ts`
-- [ ] **Verify:** Unit tests pass for redaction, token caps, schema rejection, and key-removed degraded fallback
+- [x] Create `server/llm/gateway.ts` wrapping all `@google/genai` calls with `<untrusted_data>` delimiters, default IP/username redaction (tenant opt-in), token/char caps, and input-hash caching — *Implemented `LlmGateway`, `redactTelemetryText`, `wrapUntrustedData`, and hourly per-tenant budget*
+- [x] Enforce strict **Zod** output schemas and automatic fallback to rule/ML scores (`degraded: true`) when LLM fails or key is absent — *Added `CopilotReplySchema`, `PacketAnalysisSchema`, `GeneratedRuleSchema`, `ProsecutorSchema`, `DefenderSchema`, `ArbiterSchema`*
+- [x] Route `/api/copilot`, `/api/analyze-packet`, `/api/analyze-alert`, and rule-generation endpoints in `server.ts` through `gateway.ts`
+- [x] **Verify:** Unit tests pass for redaction, token caps, schema rejection, and key-removed degraded fallback — *Verified in `src/lib/__tests__/llmGateway.test.ts` (49/49 Node tests & `npm run lint` pass)*
 
 ### 4.2 Evidence-Grounded Investigator & Claim Validator (P1 | Days 35–38)
 - [ ] Create `server/llm/investigator.ts` with read-only Gemini function-calling tools (tenant-scoped event query, IOC lookup, asset criticality, `pgvector` similar incidents) and step/token caps

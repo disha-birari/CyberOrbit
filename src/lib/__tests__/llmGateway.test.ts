@@ -8,11 +8,12 @@ import {
 } from '../../../server/llm/gateway';
 
 test('1. redactTelemetryText masks IPs and emails by default, and preserves when opted in', () => {
-  const raw = '{"src_ip":"185.220.101.47","user":"alice@corp.local","msg":"login"}';
+  const raw = '{"src_ip":"185.220.101.47","user":"alice","contact":"alice@corp.local","msg":"login"}';
   const redacted = redactTelemetryText(raw, { sendRawIdentifiers: false });
   assert.doesNotMatch(redacted, /185\.220\.101\.47/);
   assert.doesNotMatch(redacted, /alice@corp\.local/);
   assert.match(redacted, /\[redacted-ip\]/);
+  assert.match(redacted, /\[redacted-user\]/);
   assert.match(redacted, /\[redacted-email\]/);
 
   const rawAllowed = redactTelemetryText(raw, { sendRawIdentifiers: true });

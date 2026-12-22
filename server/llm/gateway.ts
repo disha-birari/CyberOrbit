@@ -95,14 +95,13 @@ export function wrapUntrustedData(
   const redacted = redactTelemetryText(serialized, {
     sendRawIdentifiers: options.sendRawIdentifiers,
   });
-  const bounded = redacted.slice(0, maxChars);
-
+  const bounded = redacted;
   if (options.defensesEnabled === false) {
-    return bounded;
+    return bounded.slice(0, maxChars);
   }
 
-  // Neutralize closing tag attempts inside attacker-controlled payloads
-  const neutralized = bounded.replace(/<\/?untrusted_data>/gi, '[untrusted_tag_stripped]');
+  // Neutralize closing tag attempts inside attacker-controlled payloads before bounding length
+  const neutralized = bounded.replace(/<\/?untrusted_data>/gi, '[untrusted_tag_stripped]').slice(0, maxChars);
   return `<untrusted_data>\n${neutralized}\n</untrusted_data>`;
 }
 
