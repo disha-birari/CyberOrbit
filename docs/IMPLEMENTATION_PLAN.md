@@ -17,7 +17,7 @@
 | **Milestone 1: Foundation, Security & Eval Harness** | Complete | 24 / 24 | **1.1–1.5 complete**; Milestone 1 exit criteria met |
 | **Milestone 2: Behavioral Detection, IOC & Grouping** | Complete | 12 / 12 | **2.1–2.3 complete**; Milestone 2 exit criteria met |
 | **Milestone 3: Calibrated ML, TreeSHAP & Model Ops** | Not Started | 0 / 10 | P1: LightGBM stack, alert-budget threshold, TreeSHAP, `model_registry` + shadow gate |
-| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 8 / 15 | **4.1 & 4.2 complete**; 4.3–4.4 pending |
+| **Milestone 4: LLM Gateway, Investigator & Policy Engine** | In Progress | 11 / 15 | **4.1–4.3 complete**; 4.4 (Policy Engine & Audit Chain) pending |
 | **Milestone 5: Role-Based UX & Unified Investigation** | Not Started | 0 / 6 | P1: Role-based home, Verdict Card, Entity Timeline |
 | **Milestone 6: Benchmarks, Injection & Chaos Testing** | Not Started | 0 / 6 | P1: Throughput/latency, injection corpus, chaos tests, security hygiene |
 | **Milestone 7: Packaging, Observability & 5-Min Demo** | Not Started | 0 / 5 | P1: Compose profiles, Grafana, one-command scorecard, 5-min demo |
@@ -176,9 +176,9 @@ flowchart TD
 - [x] **Verify:** Seeded alert tempting IP fabrication is caught by `validator.ts`; measure % of fully verified verdicts — *Verified in `src/lib/__tests__/investigatorAndValidator.test.ts` (`npm run lint` & 8/8 tests pass)*
 
 ### 4.3 Equal-Cost Debate vs. Baselines Experiment (P1 | Days 39–41)
-- [ ] Build 150–300 labeled triage cases from the harness (benign scanners, real attacks, tricky benign traffic)
-- [ ] Run **Single-Call**, **Self-Consistency** (equal LLM calls), **3-Agent Debate**, and **Grounded Investigator** in `backend/ml/benchmark_research.py` / `backend/eval/triage_experiment.py`
-- [ ] **Verify:** Save versioned results table reporting **both FP and FN rates** with 95% CIs
+- [x] Build 150–300 labeled triage cases from the harness (benign scanners, real attacks, tricky benign traffic) — *Built 200-case stratified benchmark (`true_attack`, `benign_scanner`, `tricky_benign`) in `backend/eval/triage_experiment.py`*
+- [x] Run **Single-Call**, **Self-Consistency** (equal LLM calls), **3-Agent Debate**, and **Grounded Investigator** in `backend/ml/benchmark_research.py` / `backend/eval/triage_experiment.py`
+- [x] **Verify:** Save versioned results table reporting **both FP and FN rates** with 95% CIs — *Saved `backend/eval/results/triage_experiment.json`; verified in `backend/eval/test_triage_experiment.py` (109/109 Python tests pass)*
 
 ### 4.4 Deterministic Policy Engine, Two-Person Approval & Drift-Gated Autonomy (P0/P1 | Days 42–45)
 - [ ] Create `database/migrations/017_policy_and_audit_chain.sql` adding `row_hash`/`prev_hash` to `audit_logs`, Postgres trigger blocking `UPDATE`/`DELETE`, and `autonomy_policies` table
@@ -261,6 +261,6 @@ flowchart TD
 - [ ] **5.** 0 lost & 0 duplicate events on worker kill (`test_chaos.py`)
 - [x] **6.** Cross-tenant isolation test suite passing (`tenantIsolation.test.ts` + Python test) — *5 Node + 3 Python cross-tenant tests passing*
 - [ ] **7.** Prompt-injection flip rate (defenses OFF vs. ON) on held-out corpus (`bench_injection.py`)
-- [ ] **8.** Equal-cost FP & FN rates across Single-Call, Self-Consistency, Debate & Investigator (`triage_experiment.py`)
+- [x] **8.** Equal-cost FP & FN rates across Single-Call, Self-Consistency, Debate & Investigator (`triage_experiment.py`) — *Saved in `backend/eval/results/triage_experiment.json`*
 - [x] **9.** % verified claims & catch rate on seeded fabricated claims (`validator.ts` tests) — *Verified in `investigatorAndValidator.test.ts`*
 - [ ] **10.** Wrong actions with/without drift-gated policy + poisoned retrain rejection (policy & registry tests)

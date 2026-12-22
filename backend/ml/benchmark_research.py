@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 from backend.ai.gemini import GeminiSOCCopilot
 from backend.eval.label_zeek import AttackWindow
 from backend.eval.replay_dataset import RESULTS_DIR, evaluate_zeek_log
+from backend.eval.triage_experiment import run_equal_cost_triage_experiment
 from backend.ml.detector import MLDetector
 from backend.ml.drift import ConceptDriftDetector
 from backend.ml.train import ModelTrainer
@@ -194,6 +195,11 @@ def main() -> Dict[str, Any]:
         "experiment_1_debate": run_experiment_1_debate(),
         "experiment_2_drift": run_experiment_2_drift(),
         "experiment_3_eval_harness": run_experiment_3_eval_harness(),
+        "experiment_4_equal_cost_triage": run_equal_cost_triage_experiment(
+            n_cases=200,
+            seed=42,
+            output_path=RESULTS_DIR / "triage_experiment.json",
+        ),
     }
     out_path = Path(__file__).resolve().parent / "reports" / "research_benchmark.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)

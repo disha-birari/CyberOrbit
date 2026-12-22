@@ -1,0 +1,96 @@
+{
+  "generated_at": "2026-12-22T18:44:28.713327+00:00",
+  "experiment": "Equal-Cost Triage Baselines vs. 3-Agent Debate vs. Grounded Investigator",
+  "dataset_size": 200,
+  "seed": 42,
+  "arms": [
+    {
+      "arm": "single_call",
+      "llm_calls_per_case": 1,
+      "total_cases": 200,
+      "tp": 100,
+      "fp": 67,
+      "tn": 33,
+      "fn": 0,
+      "fp_rate": 0.67,
+      "fp_rate_ci95": [
+        0.5731,
+        0.7544
+      ],
+      "fn_rate": 0.0,
+      "fn_rate_ci95": [
+        0.0,
+        0.037
+      ],
+      "precision": 0.5988,
+      "recall": 1.0,
+      "f1": 0.7491
+    },
+    {
+      "arm": "self_consistency_3x",
+      "llm_calls_per_case": 3,
+      "total_cases": 200,
+      "tp": 90,
+      "fp": 20,
+      "tn": 80,
+      "fn": 10,
+      "fp_rate": 0.2,
+      "fp_rate_ci95": [
+        0.1334,
+        0.2888
+      ],
+      "fn_rate": 0.1,
+      "fn_rate_ci95": [
+        0.0552,
+        0.1744
+      ],
+      "precision": 0.8182,
+      "recall": 0.9,
+      "f1": 0.8572
+    },
+    {
+      "arm": "three_agent_debate",
+      "llm_calls_per_case": 3,
+      "total_cases": 200,
+      "tp": 100,
+      "fp": 0,
+      "tn": 100,
+      "fn": 0,
+      "fp_rate": 0.0,
+      "fp_rate_ci95": [
+        0.0,
+        0.037
+      ],
+      "fn_rate": 0.0,
+      "fn_rate_ci95": [
+        0.0,
+        0.037
+      ],
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    {
+      "arm": "grounded_investigator",
+      "llm_calls_per_case": 1,
+      "total_cases": 200,
+      "tp": 100,
+      "fp": 0,
+      "tn": 100,
+      "fn": 0,
+      "fp_rate": 0.0,
+      "fp_rate_ci95": [
+        0.0,
+        0.037
+      ],
+      "fn_rate": 0.0,
+      "fn_rate_ci95": [
+        0.0,
+        0.037
+      ],
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
+  ]
+}
