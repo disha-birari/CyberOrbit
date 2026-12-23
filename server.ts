@@ -217,7 +217,7 @@ export function createApiApp() {
       const mode = req.body?.mode === 'kill_chain' ? 'kill_chain' : 'single';
       if (mode === 'kill_chain') {
         const campaignId = `camp-${Date.now()}`;
-        const attackerIp = `185.220.101.${Math.floor(Math.random() * 200 + 20)}`;
+        const attackerIp = '198.51.100.42'; // RFC 5737 TEST-NET-2 simulated address
         const stages = [
           {
             stage: 1,
@@ -307,7 +307,9 @@ export function createApiApp() {
           anomaly: {
             severity: 'CRITICAL',
             event: 'Layer 7 HTTP/2 Flood & SYN Spike',
-            ip: `${Math.floor(Math.random() * 200 + 10)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 255)}.${Math.floor(Math.random() * 254 + 1)}`,
+            ip: '203.0.113.77', // RFC 5737 TEST-NET-3 simulated address
+            is_simulated: true,
+            source: 'simulated-attack',
             asset: 'auth-gateway-01',
             payloadSnippet: 'POST /v1/auth/login HTTP/2.0 Header: X-Forwarded-For random-spoof',
             confidence: 94,

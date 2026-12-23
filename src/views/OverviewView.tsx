@@ -165,9 +165,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-bold text-[#334d4a]">
           <Globe className="w-4 h-4 text-[#d49b28]" />
-          <span>Secondary Telemetry: Live Geo-Attack Arc Map</span>
+          <span>Secondary Telemetry: Contextual Geo-Attack Arc Map</span>
           <span className="text-[10px] font-normal text-[#6c8582]">
-            (contextual only — source IP geolocation may reflect VPNs/CDNs)
+            (simulated/inferred geo coordinates — never used for decisions)
           </span>
         </div>
         <button

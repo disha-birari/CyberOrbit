@@ -324,7 +324,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                             <span
                               className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${pillClass}`}
                             >
-                              Collateral Risk: {risk} ({flows} active flows · {peers} peers)
+                              Collateral Risk (Simulated Heuristic): {risk} ({flows} active flows · {peers} peers)
                             </span>
                             {br?.safer_alternative && (
                               <span className="text-[10px] font-semibold text-[#6c8582]">
@@ -515,7 +515,7 @@ export const HumanInTheLoopResponsePanel: React.FC<HumanInTheLoopResponsePanelPr
                               : 'bg-[#fdf3e1] text-[#b8821a] border-[#f6d79b]'
                           }`}
                         >
-                          {rec.status}
+                          {rec.status === 'SIMULATED' ? 'SIMULATED (NO LIVE BLOCK)' : rec.status}
                         </span>
                       </div>
                     </td>

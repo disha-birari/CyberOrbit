@@ -358,6 +358,7 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
                 }`}
               >
                 {drift.status} · PSI {drift.overall_psi.toFixed(3)} · KS {drift.overall_ks.toFixed(3)}
+                {(drift as any).simulated ? ' · SIMULATED DRIFT' : ''}
               </span>
             )}
             <button

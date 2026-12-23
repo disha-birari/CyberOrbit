@@ -26,7 +26,8 @@ export interface UseRealtimeThreatIntelOptions {
 }
 
 export function normalizeThreatIndicator(item: Record<string, any>): ThreatIndicatorRecord {
-  const score = typeof item.risk_score === 'number' ? item.risk_score : 50;
+  const hasScore = typeof item.risk_score === 'number' && !Number.isNaN(item.risk_score);
+  const score = hasScore ? item.risk_score : 0;
   return {
     id: String(item.id || ''),
     origin: item.origin || 'Unknown Origin',
@@ -34,7 +35,11 @@ export function normalizeThreatIndicator(item: Record<string, any>): ThreatIndic
     originCode: item.origin_code || 'XX',
     targetCode: item.target_code || 'XX',
     riskScore: score,
-    riskLabel: item.risk_label ? `${item.risk_label} ${score}/100` : `Risk ${score}/100`,
+    riskLabel: item.risk_label
+      ? `${item.risk_label}${hasScore ? ` ${score}/100` : ''}`
+      : hasScore
+      ? `Risk ${score}/100`
+      : 'Unscored',
     attackType: item.attack_type || 'Network Intrusion',
     isIsolated: Boolean(item.is_isolated),
     lastUpdated: item.last_updated || item.created_at || new Date(0).toISOString(),

@@ -150,6 +150,12 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
                     <td className="py-3 px-3 font-semibold text-[#253835]">
                       <div className="flex items-center gap-1.5">
                         <span>{item.event}</span>
+                        {(item.source?.toLowerCase().includes('simulat') ||
+                          Boolean((item.rawEvent as any)?.is_simulated)) && (
+                          <span className="bg-[#fdf3e1] text-[#8a5d0a] border border-[#f6d79b] text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full">
+                            SIMULATED
+                          </span>
+                        )}
                         {item.cveId && (
                           <span className="bg-[#334d4a]/10 text-[#334d4a] text-[9px] font-mono-code px-1.5 py-0.5 rounded">
                             {item.cveId}
