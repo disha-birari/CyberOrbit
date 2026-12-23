@@ -1,0 +1,17 @@
+title: SSH Authentication Brute Force Probe
+id: sigma-ssh-bruteforce-001
+status: stable
+level: high
+tags:
+  - attack.credential_access
+  - attack.t1110.001
+logsource:
+  category: network_auth
+detection:
+  selection:
+    event_type|contains: ssh
+    payload|contains:
+      - failed password
+      - invalid user
+      - authentication failure
+  condition: selection

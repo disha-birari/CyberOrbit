@@ -1,0 +1,17 @@
+title: Suspicious Reverse Shell or Passwd Execution
+id: sigma-shell-exec-001
+status: stable
+level: critical
+tags:
+  - attack.execution
+  - attack.t1059.004
+logsource:
+  category: process_creation
+detection:
+  selection:
+    payload|contains:
+      - /etc/passwd
+      - /bin/sh
+      - "| sh"
+      - "$(whoami)"
+  condition: selection

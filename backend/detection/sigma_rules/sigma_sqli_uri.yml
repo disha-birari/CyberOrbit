@@ -1,0 +1,18 @@
+title: HTTP SQL Injection Union Probe
+id: sigma-sqli-uri-001
+status: stable
+level: critical
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  selection:
+    payload|contains:
+      - union select
+      - information_schema
+      - xp_cmdshell
+  filter_health:
+    uri|startswith: /healthz
+  condition: selection and not filter_health
