@@ -38,15 +38,20 @@ export function createRateLimiter(options: RateLimiterOptions) {
     }
 
     const existing = buckets.get(key);
+    res.setHeader('X-RateLimit-Limit', String(maxRequests));
 
     if (!existing || now >= existing.resetAt) {
       buckets.set(key, { count: 1, resetAt: now + windowMs });
+      res.setHeader('X-RateLimit-Remaining', String(Math.max(0, maxRequests - 1)));
+      res.setHeader('X-RateLimit-Reset', String(Math.ceil((now + windowMs) / 1000)));
       return next();
     }
 
     if (existing.count >= maxRequests) {
       const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
+      res.setHeader('X-RateLimit-Remaining', '0');
+      res.setHeader('X-RateLimit-Reset', String(Math.ceil(existing.resetAt / 1000)));
       return res.status(429).json({
         error: 'Rate limit exceeded. Please retry later.',
         retry_after_seconds: retryAfterSec,
@@ -54,6 +59,8 @@ export function createRateLimiter(options: RateLimiterOptions) {
     }
 
     existing.count += 1;
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, maxRequests - existing.count)));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(existing.resetAt / 1000)));
     return next();
   };
 }
@@ -81,9 +88,23 @@ export function createSupabaseAuthMiddleware(options: {
   ) {
     const authHeader = String(req.headers?.authorization || '');
     const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
-    const token = hasBearer ? authHeader.slice(7).trim() : '';
+    const queryToken =
+      req.path === '/alerts/stream' && typeof req.query?.token === 'string'
+        ? req.query.token.trim()
+        : '';
+    const token = hasBearer ? authHeader.slice(7).trim() : queryToken;
+
+    const collectorTokenHeader = req.headers?.['x-collector-token'];
+    const hasCollectorToken = Boolean(
+      Array.isArray(collectorTokenHeader) ? collectorTokenHeader[0] : collectorTokenHeader
+    );
+    const isCollectorRoute =
+      req.path === '/ingest/telemetry' || req.path === '/wazuh/alerts';
 
     if (!token) {
+      if (hasCollectorToken && isCollectorRoute) {
+        return next();
+      }
       if (requireAuth) {
         return res.status(401).json({
           error: 'Authentication required: missing Bearer token.',

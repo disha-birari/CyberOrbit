@@ -21,6 +21,7 @@ import {
 } from './src/lib/serverSecurity';
 import { parsePcapBuffer } from './src/lib/pcapParser';
 import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
+import { ApiSchemas, validateApiBaseline, validateRequest } from './server/middleware/validate';
 import { createHealthRouter } from './server/routes/health';
 import { createOrgsRouter } from './server/routes/orgs';
 import { createSensorsRouter } from './server/routes/sensors';
@@ -145,12 +146,12 @@ export function createApiApp() {
     })
   );
 
-  app.use('/api', apiRateLimiter, verifySupabaseJwt);
+  app.use('/api', apiRateLimiter, validateApiBaseline, verifySupabaseJwt);
 
   // --- API Routes ---
 
   // Orbit AI Copilot Chat Endpoint
-  app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.copilot }), async (req: AuthenticatedRequest, res) => {
     try {
       const { message, context, history, send_raw_identifiers } = req.body || {};
       if (!message || typeof message !== 'string' || !message.trim()) {
@@ -212,7 +213,7 @@ export function createApiApp() {
   });
 
   // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
-  app.post('/api/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req, res) => {
+  app.post('/api/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req, res) => {
     try {
       const mode = req.body?.mode === 'kill_chain' ? 'kill_chain' : 'single';
       if (mode === 'kill_chain') {
@@ -363,7 +364,7 @@ Return a JSON object with:
   });
 
   // Deep Anomaly Payload Analyzer Endpoint
-  app.post('/api/analyze-packet', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/analyze-packet', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.analyzePacket }), async (req: AuthenticatedRequest, res) => {
     try {
       const { anomaly, send_raw_identifiers } = req.body || {};
       if (!anomaly || typeof anomaly !== 'object') {
@@ -402,7 +403,7 @@ Return a JSON object with:
   });
 
   // Per-User Telemetry Ingestion Endpoint (accepts Bearer JWT or X-Collector-Token)
-  app.post('/api/ingest/telemetry', async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ingest/telemetry', validateRequest({ body: ApiSchemas.ingestTelemetry }), async (req: AuthenticatedRequest, res) => {
     try {
       const tokenHeader = req.headers['x-collector-token'];
       const collectorToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
@@ -473,7 +474,7 @@ Return a JSON object with:
   });
 
   // Structured Alert AI Security Analysis Endpoint (3-Stage Adversarial Debate + pgvector RAG)
-  app.post('/api/analyze-alert', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/analyze-alert', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.analyzeAlert }), async (req: AuthenticatedRequest, res) => {
     try {
       const { alert } = req.body;
       if (!alert) {
@@ -1100,7 +1101,7 @@ Return a JSON object with:
     return res.json({ protected_assets: assets });
   });
 
-  app.post('/api/protected-assets', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/protected-assets', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), validateRequest({ body: ApiSchemas.protectedAsset }), async (req: AuthenticatedRequest, res) => {
     const cidr = String(req.body?.cidr || '').trim();
     const label = String(req.body?.label || '').trim();
     const reason = String(req.body?.reason || 'Protected infrastructure asset').trim();
@@ -1914,7 +1915,7 @@ Return a JSON object with:
   });
 
   // Sync CISA KEV Threat Intel Feed into tenant threat_indicators
-  app.post('/api/threat-intel/sync', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/threat-intel/sync', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.threatSync }), async (req: AuthenticatedRequest, res) => {
     try {
       const ownerId = req.actor?.userId ?? null;
       const limit = Math.min(50, Math.max(1, Number(req.body?.limit) || 15));
@@ -1976,7 +1977,7 @@ Return a JSON object with:
   });
 
   // External Reputation Lookup (AbuseIPDB, VirusTotal, AlienVault OTX) with Supabase caching
-  app.post('/api/threat-intel/lookup', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/threat-intel/lookup', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), validateRequest({ body: ApiSchemas.threatLookup }), async (req: AuthenticatedRequest, res) => {
     const indicator = String(req.body?.indicator || '').trim();
     if (!indicator) {
       return res.status(400).json({ error: 'indicator string is required.' });
@@ -2096,7 +2097,7 @@ Return a JSON object with:
   });
 
   // On-Demand PCAP Upload & StreamTelemetryWorker Evaluation
-  app.post('/api/ingest/pcap', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/ingest/pcap', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.ingestPcap }), async (req: AuthenticatedRequest, res) => {
     try {
       const { filename = 'upload.pcap', contentBase64 } = req.body || {};
       if (!contentBase64 || typeof contentBase64 !== 'string') {
@@ -2193,7 +2194,7 @@ Return a JSON object with:
   });
 
   // Natural-Language-to-WAF/Detection Rule Generator
-  app.post('/api/rules/generate', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/rules/generate', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.rulesGenerate }), async (req: AuthenticatedRequest, res) => {
     const description = String(req.body?.description || '').trim();
     if (!description) {
       return res.status(400).json({ error: 'Rule description is required.' });
@@ -2507,7 +2508,7 @@ Return a JSON object with:
     );
   });
 
-  app.post('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), validateRequest({ body: ApiSchemas.reportSchedule }), async (req: AuthenticatedRequest, res) => {
     const ownerId = req.actor?.userId ?? null;
     const key = ownerId || 'default';
     const enabled = Boolean(req.body?.enabled);
@@ -2650,7 +2651,7 @@ Return a JSON object with:
     }
   }
 
-  app.get('/api/alerts/stream', (req, res) => {
+  app.get('/api/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
