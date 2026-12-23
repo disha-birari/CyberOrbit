@@ -24,6 +24,15 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
   const [searchIp, setSearchIp] = useState('');
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<any>(null);
+  const [lookupResult, setLookupResult] = useState<{
+    indicator: string;
+    status: 'hit' | 'no_data';
+    risk_score: number | null;
+    risk_label: string | null;
+    cached: boolean;
+    message: string;
+    findings: Array<{ provider: string; risk_score: number; attack_type: string; evidence: string }>;
+  } | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [lookupBusy, setLookupBusy] = useState(false);
 
@@ -90,13 +99,14 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status} external lookup`);
-      if (!Array.isArray(data.configured_providers) || data.configured_providers.length === 0) {
-        setSearchMessage('No external reputation API keys configured (ABUSEIPDB_API_KEY, VIRUSTOTAL_API_KEY, or OTX_API_KEY).');
-      } else if (Array.isArray(data.findings) && data.findings.length > 0) {
-        setSearchMessage(`External reputation hit from ${data.findings.map((f: any) => f.provider).join(', ')} — cached in vault.`);
+      setLookupResult(data);
+      if (data.status === 'hit' && Array.isArray(data.findings) && data.findings.length > 0) {
+        setSearchMessage(
+          `External reputation hit from ${data.findings.map((f: any) => f.provider).join(', ')}${data.cached ? ' (cache)' : ' — cached in vault'}.`
+        );
         reload();
       } else {
-        setSearchMessage(`Checked ${data.configured_providers.join(', ')}: no malicious hits for "${q}".`);
+        setSearchMessage(data.message || `No data for "${q}".`);
       }
     } catch (err: any) {
       setSearchMessage(err?.message || 'External reputation lookup failed.');
@@ -232,6 +242,21 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
         </form>
         {searchMessage && (
           <p className="text-xs font-semibold text-[#8a5d0b] mt-2 mb-0">{searchMessage}</p>
+        )}
+        {lookupResult && lookupResult.status === 'no_data' && (
+          <div className="mt-3 px-4 py-3 rounded-2xl bg-[#f0f5f3] border border-[#d4deda] flex items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#6c8582] block">
+                External Enrichment Result ({lookupResult.indicator})
+              </span>
+              <span className="text-xs font-bold text-[#253835]">
+                No data — unknown indicator (risk score not fabricated)
+              </span>
+            </div>
+            <span className="px-3 py-1 rounded-full text-[11px] font-mono-code font-bold bg-white border border-[#d4deda] text-[#6c8582]">
+              SCORE: NO DATA
+            </span>
+          </div>
         )}
       </div>
 

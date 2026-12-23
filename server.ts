@@ -28,6 +28,7 @@ import { createOrgsRouter } from './server/routes/orgs';
 import { createSensorsRouter } from './server/routes/sensors';
 import { createMlRouter } from './server/routes/ml';
 import { createPlaybooksRouter } from './server/routes/playbooks';
+import { lookupThreatIndicator } from './server/lib/threatIntelLookup';
 import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
@@ -1974,124 +1975,18 @@ Return a JSON object with:
     }
   });
 
-  // External Reputation Lookup (AbuseIPDB, VirusTotal, AlienVault OTX) with Supabase caching
+  // External Reputation Lookup (AbuseIPDB, MISP, VirusTotal, AlienVault OTX) with TTL & Supabase caching
   app.post('/api/threat-intel/lookup', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), validateRequest({ body: ApiSchemas.threatLookup }), async (req: AuthenticatedRequest, res) => {
     const indicator = String(req.body?.indicator || '').trim();
     if (!indicator) {
       return res.status(400).json({ error: 'indicator string is required.' });
     }
-    const ownerId = req.actor?.userId ?? null;
-    const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(indicator);
-    const isHash = /^[a-fA-F0-9]{32,64}$/.test(indicator);
-    const findings: Array<{ provider: string; risk_score: number; attack_type: string; evidence: string }> = [];
-
-    const abuseKey = (process.env.ABUSEIPDB_API_KEY || '').trim();
-    if (abuseKey && isIp) {
-      try {
-        const r = await fetch(`https://api.abuseipdb.com/api/v2/check?ipAddress=${encodeURIComponent(indicator)}&maxAgeInDays=90`, {
-          headers: { Key: abuseKey, Accept: 'application/json' },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (r.ok) {
-          const body: any = await r.json();
-          const score = Number(body?.data?.abuseConfidenceScore || 0);
-          if (score > 0) {
-            findings.push({
-              provider: 'AbuseIPDB',
-              risk_score: score,
-              attack_type: body?.data?.usageType || 'AbuseIPDB Reported IP',
-              evidence: `${body?.data?.totalReports || 0} abuse reports (${score}% confidence)`,
-            });
-          }
-        }
-      } catch { /* non-fatal */ }
-    }
-
-    const vtKey = (process.env.VIRUSTOTAL_API_KEY || '').trim();
-    if (vtKey) {
-      try {
-        const vtPath = isIp ? `ip_addresses/${indicator}` : isHash ? `files/${indicator}` : `domains/${indicator}`;
-        const r = await fetch(`https://www.virustotal.com/api/v3/${vtPath}`, {
-          headers: { 'x-apikey': vtKey },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (r.ok) {
-          const body: any = await r.json();
-          const stats = body?.data?.attributes?.last_analysis_stats || {};
-          const mal = Number(stats.malicious || 0);
-          const susp = Number(stats.suspicious || 0);
-          if (mal + susp > 0) {
-            findings.push({
-              provider: 'VirusTotal',
-              risk_score: Math.min(100, mal * 15 + susp * 5),
-              attack_type: 'VirusTotal Malicious Indicator',
-              evidence: `${mal} malicious / ${susp} suspicious engines`,
-            });
-          }
-        }
-      } catch { /* non-fatal */ }
-    }
-
-    const otxKey = (process.env.OTX_API_KEY || '').trim();
-    if (otxKey) {
-      try {
-        const sec = isIp ? 'IPv4' : isHash ? 'file' : 'domain';
-        const r = await fetch(`https://otx.alienvault.com/api/v1/indicators/${sec}/${encodeURIComponent(indicator)}/general`, {
-          headers: { 'X-OTX-API-KEY': otxKey },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (r.ok) {
-          const body: any = await r.json();
-          const pulses = Number(body?.pulse_info?.count || 0);
-          if (pulses > 0) {
-            findings.push({
-              provider: 'AlienVaultOTX',
-              risk_score: Math.min(100, 45 + pulses * 8),
-              attack_type: 'AlienVault OTX Pulse Match',
-              evidence: `${pulses} OTX threat pulse(s)`,
-            });
-          }
-        }
-      } catch { /* non-fatal */ }
-    }
-
-    const configuredProviders = [
-      ...(abuseKey ? ['AbuseIPDB'] : []),
-      ...(vtKey ? ['VirusTotal'] : []),
-      ...(otxKey ? ['AlienVaultOTX'] : []),
-    ];
-
-    if (findings.length > 0 && supabaseServer) {
-      const top = findings.sort((a, b) => b.risk_score - a.risk_score)[0];
-      const idSeed = `${ownerId || ''}:EXT:${indicator}`;
-      const hash = crypto.createHash('sha256').update(idSeed).digest('hex');
-      const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-      await supabaseServer.from('threat_indicators').upsert(
-        [
-          {
-            id: uuid,
-            ...(ownerId ? { owner_id: ownerId } : {}),
-            origin: indicator,
-            target: top.provider,
-            origin_code: isIp ? 'IP' : isHash ? 'HASH' : 'DOM',
-            target_code: 'EXT',
-            risk_score: top.risk_score,
-            risk_label: top.risk_score >= 85 ? 'CRITICAL' : top.risk_score >= 60 ? 'HIGH' : 'MEDIUM',
-            attack_type: `${top.attack_type} (${top.evidence})`.slice(0, 160),
-            is_isolated: false,
-            last_updated: new Date().toISOString(),
-          },
-        ],
-        { onConflict: 'id' }
-      );
-    }
-
-    return res.json({
+    const result = await lookupThreatIndicator({
       indicator,
-      configured_providers: configuredProviders,
-      findings,
-      cached: findings.length > 0 && Boolean(supabaseServer),
+      ownerId: req.actor?.userId ?? null,
+      supabaseClient: supabaseServer,
     });
+    return res.json(result);
   });
 
   // On-Demand PCAP Upload & StreamTelemetryWorker Evaluation
