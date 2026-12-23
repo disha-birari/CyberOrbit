@@ -90,22 +90,49 @@ export function validateRequest(schemas: {
   };
 }
 
+export const CopilotHistoryTurnSchema = z
+  .object({
+    sender: z.literal('user'),
+    text: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+
+export const UntrustedTelemetryPayloadSchema = z
+  .object({
+    id: z.string().max(128).optional(),
+    event: z.string().max(300).optional(),
+    severity: z.string().max(32).optional(),
+    ip: z.string().max(64).optional(),
+    destIp: z.string().max(64).optional().nullable(),
+    dest_ip: z.string().max(64).optional().nullable(),
+    asset: z.string().max(160).optional(),
+    protocol: z.string().max(32).optional().nullable(),
+    payloadSnippet: z.string().max(2000).optional(),
+    payload_snippet: z.string().max(2000).optional(),
+  })
+  .passthrough();
+
 export const ApiSchemas = {
   copilot: z.object({
     message: z.string().trim().min(1, 'message string is required.').max(4000),
-    context: z.any().optional(),
-    history: z.array(z.any()).max(30).optional(),
+    context: z
+      .record(z.string().max(64), z.any())
+      .refine((val) => JSON.stringify(val).length <= 16_000, {
+        message: 'context exceeds maximum serialized size (16000 bytes).',
+      })
+      .optional(),
+    history: z.array(CopilotHistoryTurnSchema).max(10).optional(),
     send_raw_identifiers: z.boolean().optional(),
   }),
   simulateAttack: z.object({
     mode: z.enum(['single', 'kill_chain']).optional(),
   }),
   analyzePacket: z.object({
-    anomaly: z.record(z.string(), z.any()),
+    anomaly: UntrustedTelemetryPayloadSchema,
     send_raw_identifiers: z.boolean().optional(),
   }),
   analyzeAlert: z.object({
-    alert: z.record(z.string(), z.any()),
+    alert: UntrustedTelemetryPayloadSchema,
     send_raw_identifiers: z.boolean().optional(),
   }),
   ingestTelemetry: z.object({
