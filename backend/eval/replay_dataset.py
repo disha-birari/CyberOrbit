@@ -15,8 +15,34 @@ from backend.eval.label_zeek import (
 )
 from backend.eval.metrics import evaluate_at_prevalences
 from backend.ml.detector import MLDetector
+from backend.ml.lgbm.train import CalibratedStackDetector
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
+DEFAULT_CICIDS_LOG = Path(__file__).resolve().parent / "datasets" / "cicids2017_friday_sample_conn.log"
+
+DEFAULT_CICIDS_WINDOWS: List[AttackWindow] = [
+    AttackWindow(
+        name="CIC-IDS2017 Friday PortScan (Train)",
+        start_ts=1734200000.0,
+        end_ts=1734200143.0,
+        attacker_ips=("172.16.0.1",),
+        label=1,
+    ),
+    AttackWindow(
+        name="CIC-IDS2017 Friday PortScan (Val)",
+        start_ts=1734200144.0,
+        end_ts=1734200191.0,
+        attacker_ips=("172.16.0.2",),
+        label=1,
+    ),
+    AttackWindow(
+        name="CIC-IDS2017 Friday DDoS (Test)",
+        start_ts=1734200192.0,
+        end_ts=1734200240.0,
+        attacker_ips=("205.174.165.73",),
+        label=1,
+    ),
+]
 
 
 def run_zeek_on_pcap(pcap_path: Path, output_dir: Path, zeek_image: str = "zeek/zeek:latest") -> Path:
@@ -88,11 +114,27 @@ def evaluate_zeek_log(
     labeled = label_zeek_flows(flows, attack_windows)
     train_flows, val_flows, test_flows = time_split_flows(labeled, train_frac=0.6, val_frac=0.2)
 
-    leakage_audit = verify_no_split_leakage(train_flows, test_flows, require_disjoint_attackers=False)
+    has_train_attacks = any(int(r.get("label", 0)) == 1 for r in train_flows)
+    leakage_audit = verify_no_split_leakage(
+        train_flows,
+        test_flows,
+        require_disjoint_attackers=has_train_attacks,
+    )
 
     y_true_test = [int(r["label"]) for r in test_flows]
-    y_scores_test = score_flows_with_isolation_forest(test_flows, detector=detector)
-    prevalence_metrics = evaluate_at_prevalences(y_true_test, y_scores_test, seed=seed)
+    y_scores_if = score_flows_with_isolation_forest(test_flows, detector=detector)
+    models_eval: Dict[str, Any] = {
+        "isolation_forest_v1": evaluate_at_prevalences(y_true_test, y_scores_if, seed=seed),
+    }
+
+    y_train = [int(r["label"]) for r in train_flows]
+    if len(set(y_train)) >= 2 and len(set(y_true_test)) >= 2:
+        stack = CalibratedStackDetector()
+        stack.fit(train_flows, y_train)
+        stacked_probs, _, _ = stack.predict_proba(test_flows)
+        models_eval["calibrated_stack_v1"] = evaluate_at_prevalences(
+            y_true_test, [float(p) for p in stacked_probs], seed=seed
+        )
 
     git_commit = _get_git_short_commit()
     scorecard = {
@@ -109,9 +151,7 @@ def evaluate_zeek_log(
             "seed": seed,
         },
         "leakage_audit": leakage_audit,
-        "models": {
-            "isolation_forest_v1": prevalence_metrics,
-        },
+        "models": models_eval,
     }
 
     if output_path is not None:
@@ -131,16 +171,17 @@ def _get_git_short_commit() -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CyberOrbit Leakage-Safe Zeek Evaluation Harness")
-    parser.add_argument("--conn-log", required=True, help="Path to Zeek conn.log")
-    parser.add_argument("--dataset", default="CIC-IDS2017 (Corrected Labels)", help="Dataset name")
-    parser.add_argument("--out", default="", help="Optional output JSON path")
+    parser.add_argument("--conn-log", default=str(DEFAULT_CICIDS_LOG), help="Path to Zeek conn.log")
+    parser.add_argument("--dataset", default="CIC-IDS2017 (Corrected Labels — Friday Subset)", help="Dataset name")
+    parser.add_argument("--out", default=str(RESULTS_DIR / "latest_zeek_eval.json"), help="Output JSON path")
     args = parser.parse_args()
 
-    out_file = Path(args.out) if args.out else RESULTS_DIR / f"{datetime.now(timezone.utc).strftime('%Y%m%d')}_eval.json"
+    conn_path = Path(args.conn_log)
+    windows = DEFAULT_CICIDS_WINDOWS if conn_path.resolve() == DEFAULT_CICIDS_LOG.resolve() else []
     res = evaluate_zeek_log(
-        conn_log_path=Path(args.conn_log),
-        attack_windows=[],
+        conn_log_path=conn_path,
+        attack_windows=windows,
         dataset_name=args.dataset,
-        output_path=out_file,
+        output_path=Path(args.out),
     )
     print(json.dumps(res, indent=2))

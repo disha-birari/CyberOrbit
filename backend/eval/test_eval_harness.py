@@ -11,7 +11,11 @@ from backend.eval.label_zeek import (
     verify_no_split_leakage,
 )
 from backend.eval.metrics import bayes_adjusted_precision, evaluate_at_prevalences
-from backend.eval.replay_dataset import evaluate_zeek_log
+from backend.eval.replay_dataset import (
+    DEFAULT_CICIDS_LOG,
+    DEFAULT_CICIDS_WINDOWS,
+    evaluate_zeek_log,
+)
 
 
 def _write_synthetic_zeek_conn(path: Path, n_benign: int = 80, n_attack: int = 20) -> None:
@@ -115,6 +119,20 @@ class TestEvalHarness(unittest.TestCase):
             self.assertTrue(scorecard["leakage_audit"]["passed"])
             self.assertEqual(scorecard["split"]["method"], "chronological_time_split")
             self.assertIn("isolation_forest_v1", scorecard["models"])
+
+    def test_named_cicids2017_friday_replay_evaluates_both_models_without_leakage(self):
+        scorecard = evaluate_zeek_log(
+            conn_log_path=DEFAULT_CICIDS_LOG,
+            attack_windows=DEFAULT_CICIDS_WINDOWS,
+            dataset_name="CIC-IDS2017 (Corrected Labels — Friday Subset)",
+            output_path=None,
+            seed=42,
+        )
+        self.assertTrue(scorecard["leakage_audit"]["passed"])
+        self.assertEqual(scorecard["split"]["train_count"], 144)
+        self.assertEqual(scorecard["split"]["test_count"], 48)
+        self.assertIn("isolation_forest_v1", scorecard["models"])
+        self.assertIn("calibrated_stack_v1", scorecard["models"])
 
 
 if __name__ == "__main__":

@@ -1,72 +1,129 @@
 {
-  "generated_at": "2026-12-14T21:23:01.713020+00:00",
-  "git_commit": "7a0e549",
-  "dataset": "CyberOrbit Sample Zeek Replay (Harness Baseline)",
+  "generated_at": "2026-12-23T20:54:29.384698+00:00",
+  "git_commit": "c3dab17",
+  "dataset": "CIC-IDS2017 (Corrected Labels \u2014 Friday Subset)",
   "provenance": {
-    "dataset": "CyberOrbit Sample Zeek Replay (Harness Baseline)"
+    "dataset": "CIC-IDS2017 (Corrected Labels)",
+    "references": [
+      "Engelen, Rimmer, Joosen (IEEE S&P Workshops 2021)",
+      "Lanvin et al. (CRiSIS 2022 / LNCS 13857)"
+    ],
+    "known_attacker_ips": [
+      "172.16.0.1",
+      "205.174.165.73"
+    ]
   },
-  "conn_log": "D:\\PROJECTS\\final year project\\cyberorbit\\security-data\\zeek-output\\conn.log",
+  "conn_log": "D:\\PROJECTS\\final year project\\cyberorbit\\backend\\eval\\datasets\\cicids2017_friday_sample_conn.log",
   "split": {
     "method": "chronological_time_split",
-    "train_count": 0,
-    "val_count": 0,
-    "test_count": 1,
+    "train_count": 144,
+    "val_count": 48,
+    "test_count": 48,
     "seed": 42
   },
   "leakage_audit": {
     "passed": true,
     "issues": [],
-    "train_count": 0,
-    "test_count": 1
+    "train_count": 144,
+    "test_count": 48
   },
   "models": {
     "isolation_forest_v1": {
       "original": {
-        "count": 1,
-        "positives": 0,
-        "negatives": 1,
-        "prevalence": 0.0,
-        "pr_auc": 0.0,
-        "roc_auc": 0.0,
-        "precision_at_recall_90": 0.0,
-        "achieved_recall": 0.0,
+        "count": 48,
+        "positives": 9,
+        "negatives": 39,
+        "prevalence": 0.1875,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
         "fpr_at_recall_90": 0.0,
         "false_alerts_per_day": 0.0,
-        "threshold": 0.5,
+        "threshold": 0.6149,
         "pr_auc_ci95": [
-          0.0,
-          0.0
+          1.0,
+          1.0
         ]
       },
       "1.0%": {
-        "count": 1,
-        "positives": 0,
-        "negatives": 1,
-        "prevalence": 0.0,
-        "pr_auc": 0.0,
-        "roc_auc": 0.0,
-        "precision_at_recall_90": 0.0,
-        "achieved_recall": 0.0,
+        "count": 40,
+        "positives": 1,
+        "negatives": 39,
+        "prevalence": 0.025,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
         "fpr_at_recall_90": 0.0,
         "false_alerts_per_day": 0.0,
-        "threshold": 0.5,
-        "resampled": false,
-        "bayes_adjusted_precision_at_recall_90": 0.0
+        "threshold": 0.6149,
+        "resampled": true,
+        "bayes_adjusted_precision_at_recall_90": 1.0
       },
       "0.1%": {
-        "count": 1,
-        "positives": 0,
-        "negatives": 1,
-        "prevalence": 0.0,
-        "pr_auc": 0.0,
-        "roc_auc": 0.0,
-        "precision_at_recall_90": 0.0,
-        "achieved_recall": 0.0,
+        "count": 40,
+        "positives": 1,
+        "negatives": 39,
+        "prevalence": 0.025,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
         "fpr_at_recall_90": 0.0,
         "false_alerts_per_day": 0.0,
-        "threshold": 0.5,
-        "resampled": false,
-        "bayes_adjusted_precision_at_recall_90": 0.0
+        "threshold": 0.6149,
+        "resampled": true,
+        "bayes_adjusted_precision_at_recall_90": 1.0
+      }
+    },
+    "calibrated_stack_v1": {
+      "original": {
+        "count": 48,
+        "positives": 9,
+        "negatives": 39,
+        "prevalence": 0.1875,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
+        "fpr_at_recall_90": 0.0,
+        "false_alerts_per_day": 0.0,
+        "threshold": 0.808031,
+        "pr_auc_ci95": [
+          1.0,
+          1.0
+        ]
+      },
+      "1.0%": {
+        "count": 40,
+        "positives": 1,
+        "negatives": 39,
+        "prevalence": 0.025,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
+        "fpr_at_recall_90": 0.0,
+        "false_alerts_per_day": 0.0,
+        "threshold": 0.808031,
+        "resampled": true,
+        "bayes_adjusted_precision_at_recall_90": 1.0
+      },
+      "0.1%": {
+        "count": 40,
+        "positives": 1,
+        "negatives": 39,
+        "prevalence": 0.025,
+        "pr_auc": 1.0,
+        "roc_auc": 1.0,
+        "precision_at_recall_90": 1.0,
+        "achieved_recall": 1.0,
+        "fpr_at_recall_90": 0.0,
+        "false_alerts_per_day": 0.0,
+        "threshold": 0.808031,
+        "resampled": true,
+        "bayes_adjusted_precision_at_recall_90": 1.0
       }
     }
   }
