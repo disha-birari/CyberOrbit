@@ -30,6 +30,11 @@ import { createMlRouter } from './server/routes/ml';
 import { createPlaybooksRouter } from './server/routes/playbooks';
 import { lookupThreatIndicator } from './server/lib/threatIntelLookup';
 import {
+  createDefaultSigmaRegistry,
+  runSigmaRegistryAgainstEvents,
+  verifySigmaRuleTestCase,
+} from './server/lib/sigmaRegistry';
+import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
   isContainmentAction,
@@ -2085,6 +2090,41 @@ Return a JSON object with:
       console.warn('[PCAP] Parse failed:', err);
       return res.status(400).json({ error: 'Failed to parse PCAP capture.' });
     }
+  });
+
+  // Sigma Rule Registry (each rule has testCase, owner, lastFiredAt, healthStatus)
+  let sigmaRegistry = createDefaultSigmaRegistry();
+
+  app.get('/api/rules/sigma', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
+    return res.json({ rules: sigmaRegistry });
+  });
+
+  app.post('/api/rules/sigma/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    let events: Array<Record<string, unknown>> = Array.isArray(req.body?.events) ? req.body.events : [];
+    if (events.length === 0 && supabaseServer) {
+      try {
+        let q = supabaseServer.from('network_events').select('*').order('timestamp', { ascending: false }).limit(50);
+        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        const { data } = await q;
+        if (Array.isArray(data)) events = data;
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+    if (events.length === 0) {
+      // Run against each rule's positive + negative test events when no external batch is provided
+      events = sigmaRegistry.flatMap((r) => [r.testCase.positiveEvent, r.testCase.negativeEvent]);
+    }
+    const result = runSigmaRegistryAgainstEvents(sigmaRegistry, events);
+    sigmaRegistry = result.updatedRegistry;
+    return res.json({
+      total_events: events.length,
+      total_matches: result.matches.length,
+      fired_rule_ids: result.firedRuleIds,
+      matches: result.matches,
+      rules: sigmaRegistry,
+    });
   });
 
   // Natural-Language-to-WAF/Detection Rule Generator

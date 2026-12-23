@@ -91,6 +91,40 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   const [mlBusy, setMlBusy] = useState(false);
   const [mlMessage, setMlMessage] = useState<string | null>(null);
 
+  // Sigma Rule Registry state
+  const [sigmaRules, setSigmaRules] = useState<any[]>([]);
+  const [sigmaMatches, setSigmaMatches] = useState<any[]>([]);
+  const [sigmaRunning, setSigmaRunning] = useState(false);
+
+  const loadSigmaRegistry = useCallback(async () => {
+    try {
+      const res = await authorizedFetch('/api/rules/sigma');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.rules)) setSigmaRules(data.rules);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const handleRunSigmaAgainstEvents = async () => {
+    setSigmaRunning(true);
+    try {
+      const res = await authorizedFetch('/api/rules/sigma/run', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (Array.isArray(data.rules)) setSigmaRules(data.rules);
+      setSigmaMatches(Array.isArray(data.matches) ? data.matches : []);
+    } catch {
+      // Non-fatal
+    } finally {
+      setSigmaRunning(false);
+    }
+  };
+
   const loadMlStatus = useCallback(async () => {
     try {
       const res = await authorizedFetch('/api/ml/status');
@@ -105,7 +139,8 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
 
   useEffect(() => {
     void loadMlStatus();
-  }, [loadMlStatus]);
+    void loadSigmaRegistry();
+  }, [loadMlStatus, loadSigmaRegistry]);
 
   const handleRetrainMl = async () => {
     setMlBusy(true);
@@ -599,6 +634,80 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Sigma Rule Registry (Test Case, Owner, Last-Fired Date, Health Status & Live Event Runner) */}
+      <div className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs" data-testid="sigma-registry-panel">
+        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
+          <div>
+            <h3 className="font-display text-base font-extrabold text-[#253835] flex items-center gap-2 m-0">
+              <Shield className="w-4 h-4 text-[#d49b28]" />
+              <span>Sigma Rule Registry</span>
+            </h3>
+            <p className="text-xs text-[#6c8582] mt-0.5 m-0">
+              Every rule carries a positive/negative test case, owner, last-fired timestamp, and verified health status.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={sigmaRunning || !permissions.canTriageAlerts}
+            onClick={() => void handleRunSigmaAgainstEvents()}
+            className="bg-[#334d4a] hover:bg-[#253835] text-white px-4 py-2 rounded-full text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{sigmaRunning ? 'Running Sigma...' : 'Run Against Events'}</span>
+          </button>
+        </div>
+
+        {sigmaRules.length === 0 ? (
+          <p className="text-xs text-[#6c8582] m-0">Loading Sigma rule registry...</p>
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            {sigmaRules.map((sr) => (
+              <div
+                key={sr.id}
+                className="rounded-xl border border-[#d4deda] bg-[#f8faf9] p-3.5 flex flex-wrap justify-between items-center gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono-code text-[11px] font-bold text-[#334d4a]">{sr.id}</span>
+                    <span className="text-xs font-extrabold text-[#253835]">{sr.title}</span>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                        sr.healthStatus === 'HEALTHY'
+                          ? 'bg-[#e8f5e9] text-[#1b5e20]'
+                          : 'bg-[#fde8e8] text-[#a61b1b]'
+                      }`}
+                    >
+                      {sr.healthStatus}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#6c8582] flex flex-wrap gap-3">
+                    <span>Owner: <strong className="text-[#253835]">{sr.owner}</strong></span>
+                    <span>
+                      Last Fired:{' '}
+                      <strong className="text-[#253835]">
+                        {sr.lastFiredAt ? new Date(sr.lastFiredAt).toLocaleString() : 'Never fired'}
+                      </strong>
+                    </span>
+                    <span>
+                      Test Case:{' '}
+                      <strong className={sr.testCase?.lastTestPassed ? 'text-[#2d9d78]' : 'text-[#a61b1b]'}>
+                        {sr.testCase?.lastTestPassed ? 'PASS' : 'FAIL'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {sigmaMatches.length > 0 && (
+          <div className="mt-3 text-xs font-semibold text-[#2d9d78]">
+            Matched {sigmaMatches.length} event(s): {sigmaMatches.map((m) => `${m.ruleId}→${m.eventId}`).join(', ')}
           </div>
         )}
       </div>
