@@ -43,16 +43,24 @@ export function deriveAutonomyFromDrift(params: {
   psiScore?: number | null;
   modelConfidence?: number | null;
   collateralRisk?: 'LOW' | 'MEDIUM' | 'HIGH';
+  earnedAutonomyUnlocked?: boolean;
 }): { autonomy: AutonomyLevel; reason: string } {
   const status = String(params.driftStatus || 'HEALTHY').toUpperCase();
   const psi = Number(params.psiScore ?? 0);
   const conf = Number(params.modelConfidence ?? 0.85);
   const risk = params.collateralRisk || 'LOW';
+  const unlocked = Boolean(params.earnedAutonomyUnlocked);
 
   if (status === 'DRIFT_DETECTED' || status === 'DRIFTED' || psi >= 0.25) {
     return {
       autonomy: 'observe',
       reason: `High model drift detected (status=${status}, PSI=${psi.toFixed(2)} >= 0.25) — downgraded to observe-only.`,
+    };
+  }
+  if (!unlocked) {
+    return {
+      autonomy: 'approve',
+      reason: `Advisory-only mode (v1 default): recommends containment for human approval; automatic blocking is earned later via drift-gating (PSI=${psi.toFixed(2)}).`,
     };
   }
   if (status === 'WARNING' || status === 'MODERATE' || psi >= 0.15 || conf < 0.75 || risk !== 'LOW') {
@@ -63,7 +71,7 @@ export function deriveAutonomyFromDrift(params: {
   }
   return {
     autonomy: 'auto',
-    reason: `Healthy model (PSI=${psi.toFixed(2)} < 0.15, conf=${conf.toFixed(2)}) with low blast radius.`,
+    reason: `Earned autonomy active: healthy model (PSI=${psi.toFixed(2)} < 0.15, conf=${conf.toFixed(2)}) with low blast radius.`,
   };
 }
 

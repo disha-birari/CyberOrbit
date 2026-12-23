@@ -908,8 +908,20 @@ Return a JSON object with:
         // Non-fatal
       }
     }
-    const derived = deriveAutonomyFromDrift({ driftStatus, psiScore, collateralRisk });
-    return { ...derived, drift_status: driftStatus, psi_score: psiScore };
+    const earnedAutonomyUnlocked = process.env.CYBERORBIT_EARNED_AUTONOMY === 'true';
+    const derived = deriveAutonomyFromDrift({
+      driftStatus,
+      psiScore,
+      collateralRisk,
+      earnedAutonomyUnlocked,
+    });
+    return {
+      ...derived,
+      advisory_only: derived.autonomy !== 'auto',
+      earned_autonomy_unlocked: earnedAutonomyUnlocked,
+      drift_status: driftStatus,
+      psi_score: psiScore,
+    };
   }
 
   app.get('/api/policy/autonomy', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {

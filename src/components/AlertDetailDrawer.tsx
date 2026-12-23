@@ -492,7 +492,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                   <span
                     className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full border ${autonomyBadge}`}
                   >
-                    Autonomy: {autonomyMode === 'observe' ? 'OBSERVE-ONLY' : autonomyMode.toUpperCase()}
+                    Autonomy: {autonomyMode === 'observe' ? 'OBSERVE-ONLY' : autonomyMode === 'approve' ? 'ADVISORY-ONLY (APPROVE)' : 'AUTO'}
                   </span>
                 </div>
 

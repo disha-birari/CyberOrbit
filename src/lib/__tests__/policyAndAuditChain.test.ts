@@ -42,10 +42,22 @@ test('1. decidePolicy rejects malformed, protected, missing-TTL, over-cap, and o
   assert.equal(t3.requiredApprovals, 2);
 });
 
-test('2. deriveAutonomyFromDrift downgrades autonomy from auto -> approve -> observe as PSI rises', () => {
-  assert.equal(deriveAutonomyFromDrift({ driftStatus: 'HEALTHY', psiScore: 0.05, modelConfidence: 0.92 }).autonomy, 'auto');
-  assert.equal(deriveAutonomyFromDrift({ driftStatus: 'WARNING', psiScore: 0.18, modelConfidence: 0.9 }).autonomy, 'approve');
-  assert.equal(deriveAutonomyFromDrift({ driftStatus: 'DRIFT_DETECTED', psiScore: 0.35, modelConfidence: 0.9 }).autonomy, 'observe');
+test('2. Advisory-only v1 default never auto-blocks; earned autonomy downgrades auto -> approve -> observe as PSI rises', () => {
+  // Default v1 advisory-only: healthy model recommends approval ('approve'), never 'auto'
+  assert.equal(deriveAutonomyFromDrift({ driftStatus: 'HEALTHY', psiScore: 0.05, modelConfidence: 0.92 }).autonomy, 'approve');
+  // Once earned autonomy is unlocked, drift-gating transitions auto -> approve -> observe
+  assert.equal(
+    deriveAutonomyFromDrift({ driftStatus: 'HEALTHY', psiScore: 0.05, modelConfidence: 0.92, earnedAutonomyUnlocked: true }).autonomy,
+    'auto'
+  );
+  assert.equal(
+    deriveAutonomyFromDrift({ driftStatus: 'WARNING', psiScore: 0.18, modelConfidence: 0.9, earnedAutonomyUnlocked: true }).autonomy,
+    'approve'
+  );
+  assert.equal(
+    deriveAutonomyFromDrift({ driftStatus: 'DRIFT_DETECTED', psiScore: 0.35, modelConfidence: 0.9, earnedAutonomyUnlocked: true }).autonomy,
+    'observe'
+  );
 });
 
 test('3. Audit hash chain verifies intact logs and detects single-row tampering', () => {

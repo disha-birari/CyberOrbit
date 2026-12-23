@@ -155,7 +155,11 @@ export function createPlaybooksRouter(options: {
         // Non-fatal
       }
     }
-    const autonomyInfo = deriveAutonomyFromDrift({ driftStatus, psiScore });
+    const autonomyInfo = deriveAutonomyFromDrift({
+      driftStatus,
+      psiScore,
+      earnedAutonomyUnlocked: process.env.CYBERORBIT_EARNED_AUTONOMY === 'true',
+    });
 
     if (!threatIntelMatch && supabaseServer && ip) {
       let iocQ = supabaseServer
