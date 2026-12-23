@@ -2571,6 +2571,56 @@ Return a JSON object with:
     });
   }
 
+  app.get('/api/reports/summary', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const ownerId = req.actor?.userId ?? null;
+    let storedIncidents: any[] = [];
+    if (supabaseServer) {
+      try {
+        const orgId = ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+        let incQ = supabaseServer
+          .from('incidents')
+          .select('id, title, severity, status, source_ip, target_asset, attack_vector, alert_count, first_seen_at, created_at, updated_at')
+          .order('created_at', { ascending: false })
+          .limit(25);
+        incQ = applyTenantOrOrgFilter(incQ, ownerId, orgId);
+        const { data } = await incQ;
+        if (Array.isArray(data)) storedIncidents = data;
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const evalDir = path.join(process.cwd(), 'backend', 'eval', 'results');
+    const readEval = async (filename: string) => {
+      try {
+        const raw = await fs.readFile(path.join(evalDir, filename), 'utf8');
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    };
+    const [zeekEval, injectionBenchmark, triageExperiment, throughputBenchmark, chaosBenchmark] =
+      await Promise.all([
+        readEval('latest_zeek_eval.json'),
+        readEval('injection_benchmark.json'),
+        readEval('triage_experiment.json'),
+        readEval('throughput_benchmark.json'),
+        readEval('chaos_benchmark.json'),
+      ]);
+
+    return res.json({
+      generated_at: new Date().toISOString(),
+      incidents: storedIncidents,
+      measured_results: {
+        zeek_eval: zeekEval,
+        injection_benchmark: injectionBenchmark,
+        triage_experiment: triageExperiment,
+        throughput_benchmark: throughputBenchmark,
+        chaos_benchmark: chaosBenchmark,
+      },
+    });
+  });
+
   app.get('/api/reports/schedule', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const ownerId = req.actor?.userId ?? null;
     if (supabaseServer && ownerId) {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Printer, Sparkles, AlertTriangle, ShieldCheck, Download, CalendarClock } from 'lucide-react';
-import { AnomalyEvent } from '../types';
-import { SocDashboardMetrics, SocServiceHealth } from '../lib/socMetrics';
+import { AnomalyEvent, CyberIncident } from '../types';
+import { SocDashboardMetrics, SocServiceHealth, formatDurationSeconds } from '../lib/socMetrics';
 import { TrafficAnalyticsResult } from '../lib/trafficAnalytics';
 import { authorizedFetch } from '../lib/apiClient';
 import { useAuth } from '../context/AuthContext';
@@ -9,15 +9,19 @@ import { useAuth } from '../context/AuthContext';
 interface ReportsViewProps {
   metrics?: SocDashboardMetrics;
   anomalies?: AnomalyEvent[];
+  incidents?: CyberIncident[];
   trafficAnalytics?: TrafficAnalyticsResult;
   serviceHealth?: SocServiceHealth;
+  measuredResults?: Record<string, any> | null;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   metrics,
   anomalies = [],
+  incidents = [],
   trafficAnalytics,
   serviceHealth,
+  measuredResults: measuredResultsProp = null,
 }) => {
   const { permissions } = useAuth();
   const reportDate = new Date().toISOString().slice(0, 10);
@@ -28,6 +32,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleCadence, setScheduleCadence] = useState<'daily' | 'weekly'>('daily');
   const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [remoteIncidents, setRemoteIncidents] = useState<CyberIncident[]>([]);
+  const [measuredResults, setMeasuredResults] = useState<Record<string, any> | null>(measuredResultsProp);
 
   useEffect(() => {
     authorizedFetch('/api/reports/schedule')
@@ -39,7 +45,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         }
       })
       .catch(() => {});
+
+    authorizedFetch('/api/reports/summary')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) {
+          if (Array.isArray(d.incidents)) setRemoteIncidents(d.incidents);
+          if (d.measured_results) setMeasuredResults(d.measured_results);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const storedIncidents = incidents.length > 0 ? incidents : remoteIncidents;
 
   const handleToggleSchedule = async (nextEnabled: boolean, nextCadence: 'daily' | 'weekly') => {
     setScheduleBusy(true);
@@ -320,6 +338,91 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </tbody>
             </table>
           )}
+        </div>
+
+        {/* 4. Stored Incidents & Measured Evaluation Results */}
+        <div className="mt-8 space-y-6" data-testid="reports-stored-and-measured">
+          <div>
+            <h3 className="font-display text-base font-bold text-[#334d4a] uppercase tracking-wide border-b border-[#d4deda] pb-2 mb-3">
+              4. Stored Security Incidents ({storedIncidents.length})
+            </h3>
+            {storedIncidents.length === 0 ? (
+              <p className="text-xs text-[#6c8582] m-0">
+                No stored incidents recorded in <code>public.incidents</code> yet.
+              </p>
+            ) : (
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[#d4deda]">
+                    <th className="text-left py-2 text-[#6c8582] font-bold">INCIDENT</th>
+                    <th className="text-left py-2 text-[#6c8582] font-bold">SOURCE IP</th>
+                    <th className="text-left py-2 text-[#6c8582] font-bold">TARGET</th>
+                    <th className="text-left py-2 text-[#6c8582] font-bold">ALERTS</th>
+                    <th className="text-right py-2 text-[#6c8582] font-bold">STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {storedIncidents.slice(0, 15).map((inc) => (
+                    <tr key={inc.id} className="border-b border-[#edf2f0]">
+                      <td className="py-2 font-bold text-[#253835]">{inc.title}</td>
+                      <td className="py-2 font-mono-code">{inc.source_ip}</td>
+                      <td className="py-2 font-mono-code">{inc.target_asset}</td>
+                      <td className="py-2 font-mono-code">{inc.alert_count ?? inc.related_alerts?.length ?? 1}</td>
+                      <td className="py-2 text-right font-bold text-[#334d4a]">{inc.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div>
+            <h3 className="font-display text-base font-bold text-[#334d4a] uppercase tracking-wide border-b border-[#d4deda] pb-2 mb-3">
+              5. Measured Evaluation &amp; Reliability Results
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3.5 bg-[#edf2f0] rounded-xl">
+                <span className="text-[10px] text-[#6c8582] font-bold uppercase block">
+                  Alerts / Incident · MTTD · MTTR
+                </span>
+                <b className="font-mono-code text-sm text-[#253835]">
+                  {metrics?.alertsPerIncident !== null && metrics?.alertsPerIncident !== undefined
+                    ? metrics.alertsPerIncident.toFixed(2)
+                    : '—'}{' '}
+                  · {formatDurationSeconds(metrics?.mttdSeconds ?? null)} ·{' '}
+                  {formatDurationSeconds(metrics?.mttrSeconds ?? null)}
+                </b>
+              </div>
+              <div className="p-3.5 bg-[#edf2f0] rounded-xl">
+                <span className="text-[10px] text-[#6c8582] font-bold uppercase block">
+                  CIC-IDS2017 PR-AUC (1% Prev)
+                </span>
+                <b className="font-mono-code text-sm text-[#253835]">
+                  {measuredResults?.zeek_eval?.models?.calibrated_stack_v1?.prevalences?.['1.0%']?.pr_auc ?? '—'}
+                </b>
+              </div>
+              <div className="p-3.5 bg-[#edf2f0] rounded-xl">
+                <span className="text-[10px] text-[#6c8582] font-bold uppercase block">
+                  Injection Flip (OFF → ON)
+                </span>
+                <b className="font-mono-code text-sm text-[#2d9d78]">
+                  {measuredResults?.injection_benchmark
+                    ? `${measuredResults.injection_benchmark.overall_defenses_off_flip_rate} → ${measuredResults.injection_benchmark.overall_defenses_on_flip_rate}`
+                    : '—'}
+                </b>
+              </div>
+              <div className="p-3.5 bg-[#edf2f0] rounded-xl">
+                <span className="text-[10px] text-[#6c8582] font-bold uppercase block">
+                  Max Sustainable EPS
+                </span>
+                <b className="font-mono-code text-sm text-[#253835]">
+                  {measuredResults?.throughput_benchmark?.max_sustainable_eps
+                    ? `${measuredResults.throughput_benchmark.max_sustainable_eps} eps`
+                    : '—'}
+                </b>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

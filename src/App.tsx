@@ -777,6 +777,7 @@ function CyberOrbitApp() {
             <ReportsView
               metrics={socMetrics}
               anomalies={anomalies}
+              incidents={notificationsStream.incidents}
               trafficAnalytics={trafficAnalytics}
               serviceHealth={serviceHealth}
             />
