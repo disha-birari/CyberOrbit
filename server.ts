@@ -426,17 +426,17 @@ Return a JSON object with:
       if (!supabaseServer) {
         if (process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true') {
           if (Array.isArray(alerts) && alerts.length > 0) {
-            const rows = stampTenantOwner(alerts.slice(0, 200), ownerCheck.ownerId);
+            const rows = stampTenantOwner(alerts.slice(0, 200), resolvedOwnerId);
             publishStreamAlerts(rows);
             counts.alerts = rows.length;
           }
-          return res.json({ ok: true, owner_id: ownerCheck.ownerId, ingested: counts, sse_broadcast: true });
+          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, sse_broadcast: true });
         }
         return res.status(503).json({ error: 'Supabase server client not configured.' });
       }
 
       if (Array.isArray(alerts) && alerts.length > 0) {
-        const rows = stampTenantOwner(alerts.slice(0, 200), ownerCheck.ownerId);
+        const rows = stampTenantOwner(alerts.slice(0, 200), resolvedOwnerId);
         const { error } = await supabaseServer.from('alerts').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         publishStreamAlerts(rows);
@@ -444,27 +444,27 @@ Return a JSON object with:
       }
 
       if (Array.isArray(network_events) && network_events.length > 0) {
-        const rows = stampTenantOwner(network_events.slice(0, 500), ownerCheck.ownerId);
+        const rows = stampTenantOwner(network_events.slice(0, 500), resolvedOwnerId);
         const { error } = await supabaseServer.from('network_events').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.network_events = rows.length;
       }
 
       if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
-        const rows = stampTenantOwner(traffic_metrics.slice(0, 200), ownerCheck.ownerId);
+        const rows = stampTenantOwner(traffic_metrics.slice(0, 200), resolvedOwnerId);
         const { error } = await supabaseServer.from('traffic_metrics').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.traffic_metrics = rows.length;
       }
 
       if (Array.isArray(incidents) && incidents.length > 0) {
-        const rows = stampTenantOwner(incidents.slice(0, 100), ownerCheck.ownerId);
+        const rows = stampTenantOwner(incidents.slice(0, 100), resolvedOwnerId);
         const { error } = await supabaseServer.from('incidents').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.incidents = rows.length;
       }
 
-      return res.json({ ok: true, owner_id: ownerCheck.ownerId, ingested: counts });
+      return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Telemetry ingestion failed.' });
     }
