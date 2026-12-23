@@ -63,7 +63,7 @@ class GeminiSOCCopilot:
             raw_key = ""
 
         self.api_key: str = raw_key.strip()
-        self.model_name: str = model_name or getattr(settings, "GEMINI_MODEL", "gemini-1.5-flash")
+        self.model_name: str = model_name or getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     def is_configured(self) -> bool:
         """Returns True if a valid backend Gemini API key is configured."""

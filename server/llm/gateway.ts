@@ -144,7 +144,7 @@ export class LlmGateway {
 
   constructor(options: GatewayOptions) {
     this.aiClient = options.aiClient;
-    this.model = options.model || 'gemini-2.5-flash';
+    this.model = options.model || 'gemini-3.5-flash-lite';
     this.maxInputChars = options.maxInputChars ?? 6000;
     this.maxOutputTokens = options.maxOutputTokens ?? 800;
     this.maxCallsPerHour = options.maxCallsPerHour ?? 120;

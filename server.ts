@@ -75,7 +75,7 @@ export const MAX_PCAP_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MiB
 
 export function createApiApp() {
   const app = express();
-  const geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
 
   function parseGeminiJson(rawText: string) {
     const cleaned = rawText
