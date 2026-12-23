@@ -261,7 +261,9 @@ test('3. Out-of-schema verdict or fabricated claims induced by injection are rej
 test('4. POST /api/analyze-alert returns constrained advisory triage with verified claim metadata', async () => {
   const { createApiApp } = await import('../../../server');
   const prevAuth = process.env.REQUIRE_API_AUTH;
+  const prevKey = process.env.GEMINI_API_KEY;
   process.env.REQUIRE_API_AUTH = 'false';
+  process.env.GEMINI_API_KEY = '';
 
   const app = createApiApp();
   const server = http.createServer(app);
@@ -300,5 +302,7 @@ test('4. POST /api/analyze-alert returns constrained advisory triage with verifi
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (prevAuth === undefined) delete process.env.REQUIRE_API_AUTH;
     else process.env.REQUIRE_API_AUTH = prevAuth;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
   }
 });
