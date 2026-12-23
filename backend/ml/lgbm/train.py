@@ -4,9 +4,10 @@ import numpy as np
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import HistGradientBoostingClassifier, IsolationForest
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, precision_recall_curve
+from sklearn.metrics import average_precision_score, brier_score_loss, precision_recall_curve
 
 from backend.ml.lgbm.features import ZEEK_FEATURE_NAMES, extract_zeek_feature_matrix
+from backend.ml.xai import explain_with_treeshap, format_feature_sentence
 
 try:
     from lightgbm import LGBMClassifier
@@ -69,12 +70,15 @@ class CalibratedStackDetector:
       3) Logistic meta-stacker combining (rule_score, lgbm_prob, if_score)
     """
 
-    def __init__(self, random_state: int = 42):
+    def __init__(self, random_state: int = 42, calibration_method: str = "isotonic"):
         self.random_state = random_state
+        self.calibration_method = calibration_method
         self.base_gbdt = None
+        self.tree_explainer_model = None
         self.calibrated_gbdt: Optional[CalibratedClassifierCV] = None
         self.iso_forest: Optional[IsolationForest] = None
         self.stacker: Optional[LogisticRegression] = None
+        self._benign_baseline: Optional[np.ndarray] = None
         self.threshold: float = 0.5
         self.backend_name: str = "lightgbm" if HAS_LIGHTGBM else "hist_gbdt"
 
@@ -84,6 +88,7 @@ class CalibratedStackDetector:
                 n_estimators=80,
                 learning_rate=0.08,
                 num_leaves=31,
+                min_child_samples=5,
                 random_state=self.random_state,
                 verbose=-1,
             )
@@ -91,6 +96,7 @@ class CalibratedStackDetector:
             max_iter=80,
             learning_rate=0.08,
             max_leaf_nodes=31,
+            min_samples_leaf=5,
             random_state=self.random_state,
         )
 
@@ -112,15 +118,26 @@ class CalibratedStackDetector:
         self.base_gbdt = self._make_gbdt()
         min_class_count = int(min(np.sum(y == 0), np.sum(y == 1)))
         cv_folds = 3 if min_class_count >= 3 else 2
+        effective_method = (
+            self.calibration_method
+            if (self.calibration_method == "sigmoid" or min_class_count >= 5)
+            else "sigmoid"
+        )
+        self.calibration_method = effective_method
         self.calibrated_gbdt = CalibratedClassifierCV(
             estimator=self.base_gbdt,
-            method="sigmoid",
+            method=effective_method,
             cv=cv_folds,
         )
         self.calibrated_gbdt.fit(X, y)
 
+        # Fit uncalibrated tree model for exact TreeSHAP / SHAP explanations
+        self.tree_explainer_model = self._make_gbdt()
+        self.tree_explainer_model.fit(X, y)
+
         # Fit unsupervised IsolationForest on benign subset (or all if no benign)
         X_benign = X[y == 0] if np.any(y == 0) else X
+        self._benign_baseline = np.median(X_benign, axis=0)
         self.iso_forest = IsolationForest(
             n_estimators=100,
             contamination=0.05,
@@ -143,6 +160,8 @@ class CalibratedStackDetector:
 
         return {
             "backend": self.backend_name,
+            "calibration_method": self.calibration_method,
+            "brier_score": round(float(brier_score_loss(y, stacked_probs)), 4),
             "samples": len(y),
             "budget": budget,
             "pr_auc": round(float(average_precision_score(y, stacked_probs)), 4),
@@ -171,6 +190,35 @@ class CalibratedStackDetector:
         meta_X = np.column_stack([r_scores, lgbm_probs, if_scores])
         stacked = self.stacker.predict_proba(meta_X)[:, 1]
         return stacked, lgbm_probs, if_scores
+
+    def explain_flow(
+        self,
+        flow: Dict[str, Any],
+        rule_score: float = 0.0,
+        top_k: int = 3,
+    ) -> Dict[str, Any]:
+        """Return calibrated probability plus real TreeSHAP/SHAP feature explanations."""
+        stacked, lgbm_probs, if_scores = self.predict_proba([flow], rule_scores=[rule_score])
+        X_row = extract_zeek_feature_matrix([flow])[0]
+        attributions = explain_with_treeshap(
+            self.tree_explainer_model,
+            X_row,
+            ZEEK_FEATURE_NAMES,
+            baseline_row=self._benign_baseline,
+            top_k=top_k,
+        )
+        for item in attributions:
+            if "plain_language" not in item:
+                item["plain_language"] = format_feature_sentence(
+                    item["feature"], item["value"], item["shap_value"]
+                )
+        return {
+            "calibrated_probability": round(float(stacked[0]), 4),
+            "lgbm_isotonic_probability": round(float(lgbm_probs[0]), 4),
+            "isolation_forest_score": round(float(if_scores[0]), 4),
+            "calibration_method": self.calibration_method,
+            "top_explanations": attributions,
+        }
 
 
 def compare_vs_isolation_forest(
