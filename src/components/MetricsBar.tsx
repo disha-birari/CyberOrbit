@@ -1,6 +1,11 @@
 import React from 'react';
-import { Zap, Radio, AlertTriangle, Clock } from 'lucide-react';
-import { SocDashboardMetrics, SocServiceHealth, formatRelativeAge } from '../lib/socMetrics';
+import { Zap, Radio, AlertTriangle, Clock, Layers, Timer, ShieldCheck } from 'lucide-react';
+import {
+  SocDashboardMetrics,
+  SocServiceHealth,
+  formatDurationSeconds,
+  formatRelativeAge,
+} from '../lib/socMetrics';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
 
 interface MetricsBarProps {
@@ -119,6 +124,72 @@ export const MetricsBar: React.FC<MetricsBarProps> = ({
         <div className="text-[11px] text-[#6c8582] font-medium mt-2">
           {formatRelativeAge(serviceHealth.latestEventAgeSeconds)} · Collector:{' '}
           <span className="font-bold text-[#334d4a]">{serviceHealth.collector}</span>
+        </div>
+      </div>
+
+      {/* Card 5: Alerts per Incident */}
+      <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs">
+        <div className="flex justify-between items-start mb-3">
+          <div className="text-[11px] font-bold text-[#6c8582] uppercase tracking-wider">
+            Alerts / Incident
+          </div>
+          <Layers className="w-5 h-5 text-[#2d9d78]" aria-hidden="true" />
+        </div>
+        <div className="text-2xl lg:text-3xl font-black text-[#253835] font-mono-code">
+          {isLoading
+            ? '...'
+            : isUnavailable || metrics.alertsPerIncident === null
+            ? '—'
+            : metrics.alertsPerIncident.toFixed(2)}
+        </div>
+        <div className="text-[11px] text-[#6c8582] font-medium mt-2">
+          {metrics.incidentCount > 0
+            ? `${metrics.incidentCount} grouped incident${metrics.incidentCount === 1 ? '' : 's'} in DB`
+            : 'No grouped incidents recorded'}
+        </div>
+      </div>
+
+      {/* Card 6: Mean Time to Detect (MTTD) */}
+      <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs">
+        <div className="flex justify-between items-start mb-3">
+          <div className="text-[11px] font-bold text-[#6c8582] uppercase tracking-wider">
+            MTTD (Mean Time to Detect)
+          </div>
+          <Timer className="w-5 h-5 text-[#d49b28]" aria-hidden="true" />
+        </div>
+        <div className="text-2xl lg:text-3xl font-black text-[#253835] font-mono-code">
+          {isLoading
+            ? '...'
+            : isUnavailable
+            ? '—'
+            : formatDurationSeconds(metrics.mttdSeconds)}
+        </div>
+        <div className="text-[11px] text-[#6c8582] font-medium mt-2">
+          {metrics.mttdSeconds !== null
+            ? 'Computed from DB first_seen → created_at'
+            : 'Awaiting detection timestamp pairs'}
+        </div>
+      </div>
+
+      {/* Card 7: Mean Time to Respond (MTTR) */}
+      <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs sm:col-span-2 lg:col-span-2">
+        <div className="flex justify-between items-start mb-3">
+          <div className="text-[11px] font-bold text-[#6c8582] uppercase tracking-wider">
+            MTTR (Mean Time to Respond)
+          </div>
+          <ShieldCheck className="w-5 h-5 text-[#2d9d78]" aria-hidden="true" />
+        </div>
+        <div className="text-2xl lg:text-3xl font-black text-[#253835] font-mono-code">
+          {isLoading
+            ? '...'
+            : isUnavailable
+            ? '—'
+            : formatDurationSeconds(metrics.mttrSeconds)}
+        </div>
+        <div className="text-[11px] text-[#6c8582] font-medium mt-2">
+          {metrics.mttrSeconds !== null
+            ? `${metrics.resolvedIncidentsCount} resolved incident${metrics.resolvedIncidentsCount === 1 ? '' : 's'} · DB first_seen → updated_at`
+            : 'No resolved or mitigated incidents yet'}
         </div>
       </div>
     </section>

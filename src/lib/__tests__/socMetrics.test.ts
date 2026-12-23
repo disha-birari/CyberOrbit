@@ -6,6 +6,7 @@ import {
   buildTrafficSeries,
   computeSocMetrics,
   evaluateServiceHealth,
+  formatDurationSeconds,
   getAccessibleSeverityMeta,
 } from '../socMetrics';
 import { computeTrafficAnalytics } from '../trafficAnalytics';
@@ -17,7 +18,7 @@ import { PriorityTriageStream } from '../../components/PriorityTriageStream';
 import { LiveEventPreviewCard } from '../../components/LiveEventPreviewCard';
 import { ReportsView } from '../../views/ReportsView';
 import { AuthProvider } from '../../context/AuthContext';
-import { AnomalyEvent } from '../../types';
+import { AnomalyEvent, CyberIncident } from '../../types';
 import { NetworkEvent, TrafficMetric } from '../../types/network';
 
 const BASE_NOW = Date.parse('2026-10-30T01:30:00Z');
@@ -466,4 +467,93 @@ test('5. Dashboard components render explicit failed query & offline states with
   assert.doesNotMatch(reportsHtml, /24 IPs/);
   assert.doesNotMatch(reportsHtml, /185\.220\.101\.42/);
   assert.match(reportsHtml, /No Confirmed or Mitigated Alerts Recorded Yet/);
+});
+
+test('6. Computes real database-backed Alerts/Incident, MTTD, and MTTR and renders them in MetricsBar', () => {
+  // Empty DB returns null (never fabricated numbers)
+  const empty = computeSocMetrics({
+    networkEvents: [],
+    trafficMetrics: [],
+    alerts: [],
+    incidents: [],
+    trafficSeries: [],
+    nowMs: BASE_NOW,
+  });
+  assert.equal(empty.alertsPerIncident, null);
+  assert.equal(empty.mttdSeconds, null);
+  assert.equal(empty.mttrSeconds, null);
+  assert.equal(formatDurationSeconds(null), '—');
+
+  const incidents: CyberIncident[] = [
+    {
+      id: 'inc-1',
+      title: 'SSH Brute Force Campaign',
+      severity: 'HIGH',
+      status: 'RESOLVED',
+      source_ip: '203.0.113.10',
+      target_asset: 'auth-gw-01',
+      attack_vector: 'Brute Force',
+      confidence: 92,
+      risk_score: 85,
+      alert_count: 6,
+      first_seen_at: '2026-10-30T01:00:00Z',
+      last_seen_at: '2026-10-30T01:02:00Z',
+      created_at: '2026-10-30T01:00:30Z', // 30s detection delay
+      updated_at: '2026-10-30T01:05:00Z', // 300s (5m) resolution time from first_seen_at
+    },
+    {
+      id: 'inc-2',
+      title: 'Port Scan',
+      severity: 'MEDIUM',
+      status: 'OPEN',
+      source_ip: '198.51.100.22',
+      target_asset: 'edge-01',
+      attack_vector: 'Recon',
+      confidence: 78,
+      risk_score: 60,
+      alert_count: 4,
+      first_seen_at: '2026-10-30T01:10:00Z',
+      last_seen_at: '2026-10-30T01:10:20Z',
+      created_at: '2026-10-30T01:10:10Z', // 10s detection delay
+      updated_at: '2026-10-30T01:10:10Z',
+    },
+  ];
+
+  const metrics = computeSocMetrics({
+    networkEvents: [],
+    trafficMetrics: [],
+    alerts: [],
+    incidents,
+    trafficSeries: [],
+    nowMs: BASE_NOW,
+  });
+
+  assert.equal(metrics.incidentCount, 2);
+  assert.equal(metrics.alertsPerIncident, 5); // (6 + 4) / 2
+  assert.equal(metrics.mttdSeconds, 20); // (30 + 10) / 2
+  assert.equal(metrics.mttrSeconds, 300); // 5m
+  assert.equal(metrics.resolvedIncidentsCount, 1);
+
+  const health = evaluateServiceHealth({
+    connectionState: 'connected',
+    error: null,
+    networkEvents: [],
+    trafficMetrics: [],
+    alerts: [],
+    nowMs: BASE_NOW,
+  });
+
+  const barHtml = renderToStaticMarkup(
+    React.createElement(MetricsBar, {
+      metrics,
+      serviceHealth: health,
+      connectionState: 'connected',
+    })
+  );
+  assert.match(barHtml, /Alerts \/ Incident/);
+  assert.match(barHtml, /5\.00/);
+  assert.match(barHtml, /MTTD/);
+  assert.match(barHtml, /20s/);
+  assert.match(barHtml, /MTTR/);
+  assert.match(barHtml, /5m/);
 });

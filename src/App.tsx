@@ -263,6 +263,7 @@ function CyberOrbitApp() {
         totalPersistedEvents: metricsStream.eventsTotalCount,
         trafficMetrics,
         alerts: anomalies,
+        incidents: notificationsStream.incidents,
         trafficSeries: trafficData,
         rollingWindowSeconds: 60,
         eventWindowMinutes: 15,
@@ -274,6 +275,7 @@ function CyberOrbitApp() {
       metricsStream.eventsTotalCount,
       trafficMetrics,
       anomalies,
+      notificationsStream.incidents,
       trafficData,
       clockNowMs,
     ]

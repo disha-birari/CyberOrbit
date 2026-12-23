@@ -1,4 +1,4 @@
-import { AnomalyEvent, SeverityLevel, TrafficPoint } from '../types';
+import { AnomalyEvent, CyberIncident, SeverityLevel, TrafficPoint } from '../types';
 import { NetworkEvent, TrafficMetric } from '../types/network';
 import { RealtimeConnectionState } from './realtimeStream';
 
@@ -35,6 +35,11 @@ export interface SocDashboardMetrics {
   activeFlows: number | null;
   flowsDeltaPct: number | null;
   latestEventTimestamp: string | null;
+  incidentCount: number;
+  alertsPerIncident: number | null;
+  mttdSeconds: number | null;
+  mttrSeconds: number | null;
+  resolvedIncidentsCount: number;
 }
 
 export interface TrafficSeriesResult {
@@ -54,6 +59,17 @@ function formatTimeHHMM(ms: number): string {
   const hh = d.getUTCHours().toString().padStart(2, '0');
   const mm = d.getUTCMinutes().toString().padStart(2, '0');
   return `${hh}:${mm}`;
+}
+
+export function formatDurationSeconds(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return '—';
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const mins = Math.floor(seconds / 60);
+  const remSec = Math.round(seconds % 60);
+  if (mins < 60) return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`;
 }
 
 export function formatRelativeAge(ageSeconds: number | null): string {
@@ -292,6 +308,7 @@ export function computeSocMetrics(params: {
   totalPersistedEvents?: number | null;
   trafficMetrics: TrafficMetric[];
   alerts: AnomalyEvent[];
+  incidents?: CyberIncident[];
   trafficSeries: TrafficPoint[];
   rollingWindowSeconds?: number;
   eventWindowMinutes?: number;
@@ -302,6 +319,7 @@ export function computeSocMetrics(params: {
     networkEvents,
     totalPersistedEvents = null,
     alerts,
+    incidents = [],
     trafficSeries,
     rollingWindowSeconds = 60,
     eventWindowMinutes = 15,
@@ -384,6 +402,84 @@ export function computeSocMetrics(params: {
         )
       : null;
 
+  // --- Database-backed SOC Efficiency KPIs (Alerts/Incident, MTTD, MTTR) ---
+  const alertsByIncident = new Map<string, number>();
+  for (const alt of alerts) {
+    if (alt.incidentId) {
+      alertsByIncident.set(alt.incidentId, (alertsByIncident.get(alt.incidentId) || 0) + 1);
+    }
+  }
+
+  let alertsPerIncident: number | null = null;
+  if (incidents.length > 0) {
+    let groupedAlerts = 0;
+    for (const inc of incidents) {
+      const linked = Math.max(
+        Array.isArray(inc.related_alerts) ? inc.related_alerts.length : 0,
+        typeof inc.alert_count === 'number' ? inc.alert_count : 0,
+        alertsByIncident.get(inc.id) || 0,
+        inc.alert_id ? 1 : 0
+      );
+      groupedAlerts += linked;
+    }
+    if (groupedAlerts > 0) {
+      alertsPerIncident = Number((groupedAlerts / incidents.length).toFixed(2));
+    } else if (alerts.length > 0) {
+      alertsPerIncident = Number((alerts.length / incidents.length).toFixed(2));
+    } else {
+      alertsPerIncident = 0;
+    }
+  }
+
+  const mttdSamples: number[] = [];
+  for (const inc of incidents) {
+    const firstMs = parseEpochMs(inc.first_seen_at);
+    const createdMs = parseEpochMs(inc.created_at);
+    if (firstMs !== null && createdMs !== null && createdMs >= firstMs) {
+      mttdSamples.push((createdMs - firstMs) / 1000);
+    }
+  }
+  if (mttdSamples.length === 0) {
+    for (const alt of alerts) {
+      const evMs = parseEpochMs(alt.timestamp);
+      const detMs = parseEpochMs(alt.detectedAt || alt.createdAt);
+      if (evMs !== null && detMs !== null && detMs >= evMs) {
+        mttdSamples.push((detMs - evMs) / 1000);
+      }
+    }
+  }
+  const mttdSeconds =
+    mttdSamples.length > 0
+      ? Number((mttdSamples.reduce((a, b) => a + b, 0) / mttdSamples.length).toFixed(1))
+      : null;
+
+  const resolvedStatuses = new Set(['RESOLVED', 'CONTAINED', 'MITIGATED']);
+  const mttrSamples: number[] = [];
+  let resolvedIncidentsCount = 0;
+  for (const inc of incidents) {
+    if (!resolvedStatuses.has(String(inc.status || '').toUpperCase())) continue;
+    resolvedIncidentsCount += 1;
+    const startMs = parseEpochMs(inc.first_seen_at || inc.created_at);
+    const endMs = parseEpochMs(inc.updated_at);
+    if (startMs !== null && endMs !== null && endMs >= startMs) {
+      mttrSamples.push((endMs - startMs) / 1000);
+    }
+  }
+  if (mttrSamples.length === 0) {
+    for (const alt of alerts) {
+      if (alt.status !== 'MITIGATED' && alt.status !== 'DISMISSED') continue;
+      const startMs = parseEpochMs(alt.detectedAt || alt.createdAt || alt.timestamp);
+      const endMs = parseEpochMs(alt.reviewedAt || alt.updatedAt);
+      if (startMs !== null && endMs !== null && endMs >= startMs) {
+        mttrSamples.push((endMs - startMs) / 1000);
+      }
+    }
+  }
+  const mttrSeconds =
+    mttrSamples.length > 0
+      ? Number((mttrSamples.reduce((a, b) => a + b, 0) / mttrSamples.length).toFixed(1))
+      : null;
+
   return {
     rollingEventsPerSecond,
     eventsInRollingWindow,
@@ -402,6 +498,11 @@ export function computeSocMetrics(params: {
     activeFlows,
     flowsDeltaPct,
     latestEventTimestamp: latestEventMs !== null ? new Date(latestEventMs).toISOString() : null,
+    incidentCount: incidents.length,
+    alertsPerIncident,
+    mttdSeconds,
+    mttrSeconds,
+    resolvedIncidentsCount,
   };
 }
 
