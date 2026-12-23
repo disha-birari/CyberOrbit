@@ -595,5 +595,7 @@ def main():
         collector.run_once()
 
 
+SuricataEveConnector = SuricataCollector
+
 if __name__ == "__main__":
     main()

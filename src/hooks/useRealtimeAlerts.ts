@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   AlertStatusType,
@@ -90,6 +90,7 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
 
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
 
   const normalizedFilters = useMemo(
     () => ({
@@ -118,6 +119,34 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
     applyQueryFilters: applyAlertQueryFilters,
     channelPrefix: 'realtime:alerts',
   });
+
+  useEffect(() => {
+    if (!enabled || typeof EventSource === 'undefined') {
+      setSseConnected(false);
+      return;
+    }
+
+    const source = new EventSource('/api/alerts/stream');
+    source.addEventListener('connected', () => setSseConnected(true));
+    source.addEventListener('alert', (evt) => {
+      try {
+        const raw = JSON.parse((evt as MessageEvent).data);
+        const normalized = normalizeAlertRecord(raw);
+        if (!matchesAlertFilter(normalized, normalizedFilters)) return;
+        stream.applyLocalMutation((prev) =>
+          [normalized, ...prev.filter((item) => item.id !== normalized.id)].slice(0, pageSize)
+        );
+      } catch {
+        // Ignore malformed SSE frames
+      }
+    });
+    source.onerror = () => setSseConnected(false);
+
+    return () => {
+      setSseConnected(false);
+      source.close();
+    };
+  }, [enabled, normalizedFilters, pageSize, stream.applyLocalMutation]);
 
   const transitionAlertStatus = useCallback(
     async (params: {
@@ -215,6 +244,7 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
   return {
     alerts: stream.items,
     setAlerts,
+    sseConnected,
     loading: stream.loading,
     connected: stream.connected,
     reconnecting: stream.reconnecting,

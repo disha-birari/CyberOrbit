@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import express from 'express';
@@ -411,20 +412,34 @@ Return a JSON object with:
       });
 
       if (ownerCheck.ok === false) {
-        return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+        if (!supabaseServer && process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true' && !collectorToken) {
+          // Local dev SSE-only mode without Supabase
+        } else {
+          return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+        }
       }
-
-      if (!supabaseServer) {
-        return res.status(503).json({ error: 'Supabase server client not configured.' });
-      }
+      const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
 
       const { alerts = [], network_events = [], traffic_metrics = [], incidents = [] } = req.body || {};
       const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
+
+      if (!supabaseServer) {
+        if (process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true') {
+          if (Array.isArray(alerts) && alerts.length > 0) {
+            const rows = stampTenantOwner(alerts.slice(0, 200), ownerCheck.ownerId);
+            publishStreamAlerts(rows);
+            counts.alerts = rows.length;
+          }
+          return res.json({ ok: true, owner_id: ownerCheck.ownerId, ingested: counts, sse_broadcast: true });
+        }
+        return res.status(503).json({ error: 'Supabase server client not configured.' });
+      }
 
       if (Array.isArray(alerts) && alerts.length > 0) {
         const rows = stampTenantOwner(alerts.slice(0, 200), ownerCheck.ownerId);
         const { error } = await supabaseServer.from('alerts').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
+        publishStreamAlerts(rows);
         counts.alerts = rows.length;
       }
 
@@ -2142,6 +2157,7 @@ Return a JSON object with:
         if (generatedAlerts.length > 0) {
           const ownedAlerts = ownerId ? stampTenantOwner(generatedAlerts, ownerId) : generatedAlerts;
           await supabaseServer.from('alerts').upsert(ownedAlerts, { onConflict: 'id' });
+          publishStreamAlerts(ownedAlerts);
         }
         if (correlatedIncidents.length > 0) {
           const ownedInc = ownerId ? stampTenantOwner(correlatedIncidents, ownerId) : correlatedIncidents;
@@ -2603,6 +2619,121 @@ Return a JSON object with:
       });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to load entity dossier.' });
+    }
+  });
+
+  // Server-Sent Events (SSE) Real-Time Alert Stream & Wazuh Webhook
+  const alertStreamEmitter = new EventEmitter();
+  alertStreamEmitter.setMaxListeners(100);
+  const recentStreamAlerts: any[] = [];
+
+  function publishStreamAlerts(rows: any[]) {
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      recentStreamAlerts.unshift(row);
+      if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
+      alertStreamEmitter.emit('alert', row);
+    }
+  }
+
+  app.get('/api/alerts/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    res.write(`event: connected\ndata: ${JSON.stringify({ status: 'connected', buffered: recentStreamAlerts.length })}\n\n`);
+
+    if (req.query.replay === '1') {
+      for (const item of [...recentStreamAlerts].reverse()) {
+        res.write(`id: ${String(item.id || '')}\nevent: alert\ndata: ${JSON.stringify(item)}\n\n`);
+      }
+    }
+
+    const onAlert = (alertRow: any) => {
+      try {
+        res.write(`id: ${String(alertRow?.id || '')}\nevent: alert\ndata: ${JSON.stringify(alertRow)}\n\n`);
+      } catch {
+        // Ignore closed socket writes
+      }
+    };
+
+    alertStreamEmitter.on('alert', onAlert);
+    const keepalive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        // Ignore closed socket writes
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      alertStreamEmitter.off('alert', onAlert);
+    });
+  });
+
+  app.post('/api/wazuh/alerts', async (req: AuthenticatedRequest, res) => {
+    try {
+      const tokenHeader = req.headers['x-collector-token'];
+      const collectorToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+      const ownerCheck = await resolveIngestOwnerId({
+        supabaseClient: supabaseServer,
+        actor: req.actor,
+        collectorToken,
+      });
+      if (ownerCheck.ok === false) {
+        if (!supabaseServer && process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true' && !collectorToken) {
+          // Local dev SSE-only mode without Supabase
+        } else {
+          return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+        }
+      }
+      const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
+
+      const rawItems = Array.isArray(req.body) ? req.body : Array.isArray(req.body?.alerts) ? req.body.alerts : [req.body];
+      const normalized = rawItems
+        .filter((item: any) => item && typeof item === 'object')
+        .slice(0, 100)
+        .map((raw: any) => {
+          const rule = raw.rule || {};
+          const agent = raw.agent || {};
+          const data = raw.data || {};
+          const level = Number(rule.level ?? 5);
+          const severity = level >= 12 ? 'CRITICAL' : level >= 8 ? 'HIGH' : level >= 5 ? 'MEDIUM' : 'LOW';
+          const ts = typeof raw.timestamp === 'string' && raw.timestamp ? raw.timestamp : new Date().toISOString();
+          return {
+            id: String(raw.id ? `wazuh-${raw.id}` : `wazuh-${Date.now()}-${Math.floor(Math.random() * 10000)}`),
+            severity,
+            event: String(rule.description || raw.event || 'Wazuh Security Alert'),
+            rule_id: String(rule.id || 'WAZUH-RULE'),
+            rule_name: String(rule.description || 'Wazuh Alert'),
+            ip: String(data.srcip || raw.srcip || agent.ip || '0.0.0.0'),
+            dest_ip: String(data.dstip || raw.dstip || agent.ip || '127.0.0.1'),
+            destination_port: data.dstport ? Number(data.dstport) : null,
+            protocol: String(data.protocol || 'WAZUH').toUpperCase(),
+            asset: String(agent.name || agent.ip || 'wazuh-agent'),
+            attack_vector: Array.isArray(rule.mitre?.id) && rule.mitre.id.length > 0 ? rule.mitre.id.join(', ') : 'Wazuh Telemetry',
+            status: 'UNREVIEWED',
+            confidence: Math.min(99, Math.max(45, level * 6 + 30)),
+            payload_snippet: String(raw.full_log || rule.description || '').slice(0, 400),
+            source: 'wazuh',
+            timestamp: ts,
+            detected_at: ts,
+            raw_event: raw,
+          };
+        });
+
+      const owned = stampTenantOwner(normalized, resolvedOwnerId);
+      if (supabaseServer && owned.length > 0) {
+        const { error } = await supabaseServer.from('alerts').upsert(owned, { onConflict: 'id' });
+        if (error) throw error;
+      }
+      publishStreamAlerts(owned);
+      return res.json({ ok: true, ingested: owned.length, sse_broadcast: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Wazuh alert ingestion failed.' });
     }
   });
 

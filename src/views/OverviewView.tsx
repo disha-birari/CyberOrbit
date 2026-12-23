@@ -3,7 +3,6 @@ import { Globe, ChevronDown, ChevronUp } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { MetricsBar } from '../components/MetricsBar';
 import { ServiceHealthStrip } from '../components/ServiceHealthStrip';
-import { TrafficVelocityCard } from '../components/TrafficVelocityCard';
 import { ThreatVectorRadar } from '../components/ThreatVectorRadar';
 import { PriorityTriageStream } from '../components/PriorityTriageStream';
 import { OrbitCopilotCard } from '../components/OrbitCopilotCard';
@@ -138,16 +137,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const trafficAndVectorSection = (
     <section className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div className="lg:col-span-2">
-        <TrafficVelocityCard
-          analytics={trafficAnalytics}
-          onRangeChange={onTrafficRangeChange}
-          onAnchorChange={onTrafficAnchorChange}
-          onToggleLive={onToggleLive}
-          isLive={isLive}
-          loading={trafficLoading}
-          connectionState={trafficConnectionState}
-          error={trafficError}
-          stale={trafficStale}
+        <LiveEventPreviewCard
+          events={networkEvents}
+          loading={eventsLoading}
+          connectionState={eventsConnectionState}
+          error={eventsError}
+          stale={eventsStale}
+          onViewAll={onViewAllTraffic}
+          onInspectEntity={onInspectEntity}
         />
       </div>
       <div className="lg:col-span-1">
@@ -235,15 +232,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           connectionState={overallConnectionState}
         />
         {trafficAndVectorSection}
-        <LiveEventPreviewCard
-          events={networkEvents}
-          loading={eventsLoading}
-          connectionState={eventsConnectionState}
-          error={eventsError}
-          stale={eventsStale}
-          onViewAll={onViewAllTraffic}
-          onInspectEntity={onInspectEntity}
-        />
         {triageSection}
         {secondaryGeoSection}
       </div>
@@ -260,15 +248,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         connectionState={overallConnectionState}
       />
       {trafficAndVectorSection}
-      <LiveEventPreviewCard
-        events={networkEvents}
-        loading={eventsLoading}
-        connectionState={eventsConnectionState}
-        error={eventsError}
-        stale={eventsStale}
-        onViewAll={onViewAllTraffic}
-        onInspectEntity={onInspectEntity}
-      />
       <ServiceHealthStrip health={serviceHealth} />
       {secondaryGeoSection}
     </div>

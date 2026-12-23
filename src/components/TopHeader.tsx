@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Radio, ChevronDown, Play, UserCheck, Bell, Check, Building2, Menu, Volume2, VolumeX } from 'lucide-react';
+import { Search, ChevronDown, UserCheck, Bell, Check, Building2, Menu, Volume2, VolumeX } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { authorizedFetch } from '../lib/apiClient';
@@ -10,8 +10,8 @@ interface TopHeaderProps {
   activeTab: NavigationTab;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onRunSimulation: (mode?: 'single' | 'kill_chain') => void;
-  isSimulating: boolean;
+  onRunSimulation?: (mode?: 'single' | 'kill_chain') => void;
+  isSimulating?: boolean;
   connectionState?: RealtimeConnectionState;
   isStale?: boolean;
   notifications?: NotificationRecord[];
@@ -140,30 +140,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search IP, node, or rule..."
-            className="border-none bg-transparent outline-none text-xs text-[#253835] w-36 sm:w-48 placeholder-[#9cb1ae] font-sans"
+            className="border-none bg-transparent outline-none text-xs text-[#253835] w-40 sm:w-56 placeholder-[#9cb1ae] font-sans"
           />
-          <button
-            id="simBtn"
-            onClick={() => onRunSimulation('single')}
-            disabled={isSimulating}
-            className="bg-[#d49b28] hover:bg-[#b8821a] text-white border-none rounded-full px-3.5 py-1.5 font-bold text-xs cursor-pointer transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-          >
-            {isSimulating ? (
-              <Radio className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            )}
-            <span>{isSimulating ? 'Simulating...' : 'Run Simulation'}</span>
-          </button>
-          <button
-            id="simKillChainBtn"
-            onClick={() => onRunSimulation('kill_chain')}
-            disabled={isSimulating}
-            title="Run 4-Stage Correlated Kill-Chain (Port Scan → Credential Stuffing → SQLi → Exfiltration)"
-            className="bg-[#334d4a] hover:bg-[#253835] text-white border-none rounded-full px-3 py-1.5 font-bold text-[11px] cursor-pointer transition-colors shrink-0 disabled:opacity-50"
-          >
-            Kill-Chain 4x
-          </button>
+          <span className="text-[10px] font-mono-code font-bold px-2.5 py-1 rounded-full bg-[#e8f5e9] text-[#1b5e20] shrink-0">
+            SSE LIVE
+          </span>
         </div>
 
         {/* Live System Indicator */}
