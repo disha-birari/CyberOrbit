@@ -4,9 +4,23 @@
 
 ---
 
+## What Is Real vs. What Is Simulated
+
+| Component | Status | Details |
+|---|---|---|
+| **Telemetry Connectors** | **Real** | `backend/collector/suricata_collector.py` (`eve.json`), `wazuh_collector.py` (`alerts.json` + `/api/wazuh/alerts`), `zeek_collector.py`, `ebpf_collector.py`, and PCAP upload (`/api/ingest/pcap`). |
+| **Streaming & Pipeline** | **Real** | Redis Streams (`XREADGROUP`/`XACK`/`XAUTOCLAIM`), quarantine stream, SHA-256 deduplication, and Server-Sent Events (`GET /api/alerts/stream`) to the React UI. |
+| **Detection & ML Ops** | **Real** | Windowed behavioral detectors (port scan, brute force, DNS, outbound exfil), IsolationForest + Calibrated GBDT stack, TreeSHAP plain-language explanations, PSI/KS drift monitor, and `model_registry` promotion gate. |
+| **Security & Governance** | **Real** | Supabase JWT + RBAC, per-IP rate limiting, Zod validation, LLM `<untrusted_data>` gateway + claim validator, deterministic policy engine, never-block `protected_assets`, T3 two-person approval, and hash-chained `audit_logs`. |
+| **Firewall Enforcement** | **Simulated (Dry-Run)** | `ENABLE_ACTIVE_CONTAINMENT="false"` and `CYBERORBIT_EARNED_AUTONOMY="false"` by default; containment actions run as `SIMULATED (NO LIVE BLOCK)` via `execute-simulated` unless explicitly enabled on an isolated host. |
+| **Blast-Radius & Geo-Arc Map** | **Simulated / Contextual** | Collateral-risk blast radius uses a local flow-count heuristic (`Simulated Heuristic`), and the secondary Geo-Attack Arc Map uses inferred coordinates (never used for blocking decisions). |
+| **Kill-Chain & Drift Injectors** | **Simulated** | `/api/simulate-attack` (labeled `SIMULATED` in UI, uses RFC 5737 TEST-NET IPs) and `Simulate Traffic Drift` (`SIMULATED DRIFT` badge) are explicit test/demo triggers. |
+
+---
+
 ## 5-Minute Quickstart
 
-### 1. Start the Stack
+### 1. Clone & Start
 ```bash
 git clone https://github.com/disha-birari/CyberOrbit.git
 cd CyberOrbit
@@ -35,14 +49,7 @@ python -m backend.collector.suricata_collector --watch --log-path security-data/
 # Wazuh alerts.json
 python -m backend.collector.wazuh_collector --watch --log-path /var/ossec/logs/alerts/alerts.json
 ```
-Or push Wazuh alerts directly via webhook to `POST http://localhost:3000/api/wazuh/alerts`.
-
----
-
-## Key Safety & Architecture Defaults
-- **Advisory-Only First:** `CYBERORBIT_EARNED_AUTONOMY="false"` and `ENABLE_ACTIVE_CONTAINMENT="false"` by default. Actions are queued as `PENDING` for human approval (`T2` = 1 approver, `T3` = 2 approvers) and never auto-block.
-- **Never-Block List:** Gateways, DNS, sensors, and custom protected CIDRs (`protected_assets`) are deterministically refused.
-- **Live SSE Streaming:** `GET /api/alerts/stream` pushes normalized Wazuh, Suricata EVE, and PCAP alerts to the UI without polling or simulated traffic charts.
+Or push Wazuh alerts via webhook to `POST http://localhost:3000/api/wazuh/alerts`.
 
 ---
 
@@ -53,7 +60,9 @@ Or push Wazuh alerts directly via webhook to `POST http://localhost:3000/api/waz
 | `npm run dev` | Run Express + Vite dev server (`http://localhost:3000`) |
 | `npm run health` | Run the 6-point pilot health checklist |
 | `npm run lint` | TypeScript type-check (`tsc --noEmit`) |
-| `npm test` | Run Node API, policy, SSE & security tests |
+| `npm test` | Run Node API, policy, SSE & security tests (`65/65`) |
 | `npm run test:e2e` | Run Playwright end-to-end tests |
-| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests |
+| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests (`118/118`) |
 | `python -m demo.run_scorecard` | Run the one-command evaluation scorecard |
+
+Screenshots and report media belong in [assets/](assets/).
