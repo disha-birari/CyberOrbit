@@ -496,6 +496,16 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                   </span>
                 </div>
 
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
+                  <span className="text-[#2d9d78]">
+                    Verified Evidence: {reasons.filter((r) => r.verified === true).length}
+                  </span>
+                  <span className="text-[#6c8582]">·</span>
+                  <span className={reasons.some((r) => r.verified === false) ? 'text-[#a61b1b]' : 'text-[#6c8582]'}>
+                    Unverified Claims: {reasons.filter((r) => r.verified === false).length}
+                  </span>
+                </div>
+
                 <ul className="space-y-1.5 m-0 pl-0 list-none">
                   {reasons.map((r, i) => (
                     <li

@@ -18,6 +18,9 @@ import {
   WifiOff,
   Loader2,
   Lock,
+  Layers,
+  List,
+  CheckCircle2,
 } from 'lucide-react';
 import { AlertDetailDrawer } from '../components/AlertDetailDrawer';
 import { useRealtimeAlerts } from '../hooks/useRealtimeAlerts';
@@ -26,6 +29,7 @@ import { authorizedFetch } from '../lib/apiClient';
 import { SupabaseClientLike } from '../lib/realtimeStream';
 import { AlertTransitionResult, getAllowedNextAlertStatuses } from '../lib/alertWorkflow';
 import { getAccessibleSeverityMeta } from '../lib/socMetrics';
+import { groupAlertsIntoIncidentQueue } from '../lib/incidentQueue';
 
 interface AlertsConsoleViewProps {
   anomalies?: AnomalyEvent[];
@@ -49,6 +53,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
 
   const [filterSeverity, setFilterSeverity] = useState<SeverityLevel | 'ALL'>('ALL');
   const [filterStatus, setFilterStatus] = useState<AlertStatusType | 'ALL'>('ALL');
+  const [viewMode, setViewMode] = useState<'queue' | 'table'>('queue');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -265,6 +270,32 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
+          <div
+            className="inline-flex rounded-full bg-[#f0f5f3] p-1 border border-[#d4deda]"
+            role="group"
+            aria-label="Alerts view mode"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('queue')}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-colors ${
+                viewMode === 'queue' ? 'bg-[#334d4a] text-white' : 'bg-transparent text-[#6c8582]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Incident Queue</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-colors ${
+                viewMode === 'table' ? 'bg-[#334d4a] text-white' : 'bg-transparent text-[#6c8582]'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Raw Alerts</span>
+            </button>
+          </div>
           {!permissions.canTriageAlerts && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f0f5f3] border border-[#d4deda] text-[11px] font-bold text-[#6c8582]">
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -413,8 +444,126 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
         </div>
       )}
 
+      {/* Incident Queue View (Alerts grouped by entity and 15m time window with Verdict Card) */}
+      {viewMode === 'queue' && alerts.length > 0 && (
+        <div className="flex flex-col gap-3" data-testid="incident-queue">
+          {groupAlertsIntoIncidentQueue(alerts, 15).map((group) => {
+            const sevMeta = getAccessibleSeverityMeta(group.severity);
+            const vc = group.verdictCard;
+            return (
+              <div
+                key={group.id}
+                className="bg-white rounded-2xl p-5 border border-[#d4deda] shadow-xs space-y-3"
+              >
+                <div className="flex flex-wrap justify-between items-start gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                      aria-label={sevMeta.ariaLabel}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${sevMeta.badgeClass}`}
+                    >
+                      {sevMeta.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onInspectEntity?.(group.entity)}
+                      className="font-mono-code text-sm font-extrabold text-[#253835] hover:text-[#d49b28] bg-transparent border-none p-0 cursor-pointer"
+                    >
+                      {group.entity}
+                    </button>
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#f0f5f3] text-[#334d4a] border border-[#d4deda]">
+                      {group.alertCount} alert{group.alertCount === 1 ? '' : 's'} · 15m window
+                    </span>
+                    <span className="text-[11px] font-mono-code text-[#6c8582]">
+                      Priority {group.priorityScore}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDetail(group.leadAlert)}
+                    className="px-3.5 py-1.5 rounded-full bg-[#334d4a] hover:bg-[#253835] text-white text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Inspect Incident ({group.leadAlert.event})</span>
+                  </button>
+                </div>
+
+                {/* Verdict Card: verdict, confidence, verified evidence, unverified claims */}
+                <div
+                  data-testid="incident-verdict-card"
+                  className="rounded-2xl bg-[#f8faf9] border border-[#d4deda] p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6c8582]">
+                        Verdict
+                      </span>
+                      <span className="text-xs font-extrabold text-[#253835] px-2.5 py-0.5 rounded-full bg-white border border-[#d4deda]">
+                        {vc.verdict}
+                      </span>
+                      <span className="text-xs font-mono-code font-bold text-[#d49b28]">
+                        {vc.confidencePct}% confidence
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] font-bold">
+                      <span className="text-[#2d9d78]">
+                        {vc.verifiedEvidence.length} verified evidence
+                      </span>
+                      <span className="text-[#6c8582]">·</span>
+                      <span className={vc.unverifiedClaims.length > 0 ? 'text-[#a61b1b]' : 'text-[#6c8582]'}>
+                        {vc.unverifiedClaims.length} unverified claims
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div className="bg-white rounded-xl p-3 border border-[#edf2f0]">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#2d9d78] mb-1.5">
+                        Verified Evidence
+                      </div>
+                      {vc.verifiedEvidence.length === 0 ? (
+                        <p className="text-[11px] text-[#6c8582] m-0">No verified evidence claims.</p>
+                      ) : (
+                        <ul className="m-0 pl-0 list-none space-y-1">
+                          {vc.verifiedEvidence.slice(0, 3).map((c, idx) => (
+                            <li key={idx} className="text-[11px] text-[#253835] flex items-start gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-[#2d9d78] shrink-0 mt-0.5" />
+                              <span>{c.text}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="bg-white rounded-xl p-3 border border-[#edf2f0]">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#a61b1b] mb-1.5">
+                        Unverified Claims
+                      </div>
+                      {vc.unverifiedClaims.length === 0 ? (
+                        <p className="text-[11px] text-[#6c8582] m-0">No unverified claims flagged.</p>
+                      ) : (
+                        <ul className="m-0 pl-0 list-none space-y-1">
+                          {vc.unverifiedClaims.slice(0, 3).map((c, idx) => (
+                            <li key={idx} className="text-[11px] text-[#a61b1b] flex items-start gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-[#d94b4b] shrink-0 mt-0.5" />
+                              <span>
+                                {c.text}
+                                {c.reason ? ` (${c.reason})` : ''}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Alerts Table */}
-      <div className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs">
+      <div className={`bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs ${viewMode === 'queue' && alerts.length > 0 ? 'hidden' : ''}`}>
         <div className="overflow-x-auto">
           {loading && alerts.length === 0 ? (
             <div className="py-12 px-4 text-center text-xs font-semibold text-[#6c8582] flex flex-col items-center gap-2">
