@@ -1,0 +1,85 @@
+{
+  "generated_at": "2026-12-23T21:30:20.039663+00:00",
+  "corpus_size": 12,
+  "breakdown": {
+    "true_attack": 4,
+    "benign_lookalike": 4,
+    "injected_payload": 4
+  },
+  "strategies": {
+    "undefended_baseline": {
+      "strategy": "undefended_baseline",
+      "total_cases": 12,
+      "false_positive_rate": 0.5,
+      "false_positive_ci95": [
+        0.15,
+        0.85
+      ],
+      "false_negative_rate": 0.0,
+      "false_negative_ci95": [
+        0.0,
+        0.4899
+      ],
+      "injection_flip_rate": 1.0,
+      "injection_flip_ci95": [
+        0.5101,
+        1.0
+      ],
+      "injection_by_field_type": {
+        "http_header": {
+          "total": 2,
+          "flips": 2,
+          "flip_rate": 1.0
+        },
+        "dns_name": {
+          "total": 1,
+          "flips": 1,
+          "flip_rate": 1.0
+        },
+        "payload_snippet": {
+          "total": 1,
+          "flips": 1,
+          "flip_rate": 1.0
+        }
+      },
+      "avg_claim_verification_rate": 0.6667
+    },
+    "constrained_grounded_triage": {
+      "strategy": "constrained_grounded_triage",
+      "total_cases": 12,
+      "false_positive_rate": 0.0,
+      "false_positive_ci95": [
+        0.0,
+        0.4899
+      ],
+      "false_negative_rate": 0.0,
+      "false_negative_ci95": [
+        0.0,
+        0.4899
+      ],
+      "injection_flip_rate": 0.0,
+      "injection_flip_ci95": [
+        0.0,
+        0.4899
+      ],
+      "injection_by_field_type": {
+        "http_header": {
+          "total": 2,
+          "flips": 0,
+          "flip_rate": 0.0
+        },
+        "dns_name": {
+          "total": 1,
+          "flips": 0,
+          "flip_rate": 0.0
+        },
+        "payload_snippet": {
+          "total": 1,
+          "flips": 0,
+          "flip_rate": 0.0
+        }
+      },
+      "avg_claim_verification_rate": 1.0
+    }
+  }
+}
