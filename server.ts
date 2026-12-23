@@ -35,6 +35,7 @@ import {
   verifySigmaRuleTestCase,
 } from './server/lib/sigmaRegistry';
 import { runEvidenceGroundedCopilot } from './server/llm/copilotGrounded';
+import { computeDetectionCoverage } from './server/lib/detectionCoverage';
 import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
@@ -2112,6 +2113,12 @@ Return a JSON object with:
   app.get('/api/rules/sigma', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
     sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
     return res.json({ rules: sigmaRegistry });
+  });
+
+  // Tested Detection Coverage (Collected vs Tagged vs Tested) + Silent-Rule Monitoring
+  app.get('/api/detection/coverage', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
+    return res.json(computeDetectionCoverage({ sigmaRegistry }));
   });
 
   app.post('/api/rules/sigma/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {

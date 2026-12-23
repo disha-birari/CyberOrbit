@@ -692,6 +692,13 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
                         {sr.lastFiredAt ? new Date(sr.lastFiredAt).toLocaleString() : 'Never fired'}
                       </strong>
                     </span>
+                    <span
+                      className={`font-bold ${
+                        sr.lastFiredAt ? 'text-[#2d9d78]' : 'text-[#8a5d0b]'
+                      }`}
+                    >
+                      Monitor: {sr.lastFiredAt ? 'ACTIVE' : 'SILENT (NEVER FIRED)'}
+                    </span>
                     <span>
                       Test Case:{' '}
                       <strong className={sr.testCase?.lastTestPassed ? 'text-[#2d9d78]' : 'text-[#a61b1b]'}>

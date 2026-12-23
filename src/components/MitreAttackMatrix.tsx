@@ -1,10 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Grid3X3 } from 'lucide-react';
 import { AnomalyEvent, CyberIncident } from '../types';
+import { authorizedFetch } from '../lib/apiClient';
+
+export interface DetectionCoverageSummary {
+  total_techniques: number;
+  collected_count: number;
+  tagged_count: number;
+  tested_count: number;
+  collected_pct: number;
+  tagged_pct: number;
+  tested_pct: number;
+}
 
 interface MitreAttackMatrixProps {
   alerts: AnomalyEvent[];
   incidents: CyberIncident[];
+  coverageSummary?: DetectionCoverageSummary | null;
+  silentRuleCount?: number | null;
 }
 
 interface TechniqueDef {
@@ -64,8 +77,35 @@ const ATTCK_MATRIX: TacticColumn[] = [
   },
 ];
 
-export const MitreAttackMatrix: React.FC<MitreAttackMatrixProps> = ({ alerts, incidents }) => {
+export const MitreAttackMatrix: React.FC<MitreAttackMatrixProps> = ({
+  alerts,
+  incidents,
+  coverageSummary: coverageProp = null,
+  silentRuleCount: silentProp = null,
+}) => {
   const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
+  const [fetchedCoverage, setFetchedCoverage] = useState<DetectionCoverageSummary | null>(coverageProp);
+  const [fetchedSilentCount, setFetchedSilentCount] = useState<number | null>(silentProp);
+
+  useEffect(() => {
+    if (coverageProp) return;
+    let cancelled = false;
+    authorizedFetch('/api/detection/coverage')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.summary) {
+          setFetchedCoverage(data.summary);
+          if (typeof data.silent_count === 'number') setFetchedSilentCount(data.silent_count);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [coverageProp]);
+
+  const activeCoverage = coverageProp ?? fetchedCoverage;
+  const activeSilentCount = silentProp ?? fetchedSilentCount;
 
   const techniqueHits = useMemo(() => {
     const hits = new Map<string, { count: number; examples: string[] }>();
@@ -138,6 +178,43 @@ export const MitreAttackMatrix: React.FC<MitreAttackMatrixProps> = ({ alerts, in
           <span className="px-2.5 py-1 rounded-full bg-[#f8faf9] border border-[#d4deda] text-[#6c8582]">0 Hits</span>
           <span className="px-2.5 py-1 rounded-full bg-[#fdf3e1] border border-[#d49b28] text-[#8a5d0a]">1–2 Hits</span>
           <span className="px-2.5 py-1 rounded-full bg-[#fde8e8] border border-[#d94b4b] text-[#9b1c1c]">3+ Hits</span>
+        </div>
+      </div>
+
+      {/* Separated Detection Coverage Tiers: Collected vs Tagged vs Tested + Silent Rules */}
+      <div
+        data-testid="detection-coverage-tiers"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs"
+      >
+        <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3">
+          <span className="text-[10px] font-bold uppercase text-[#6c8582] block">Collected Coverage</span>
+          <span className="font-mono-code font-extrabold text-sm text-[#253835]">
+            {activeCoverage
+              ? `${activeCoverage.collected_count}/${activeCoverage.total_techniques} (${activeCoverage.collected_pct}%)`
+              : `0/${totalTechniques} (0%)`}
+          </span>
+        </div>
+        <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3">
+          <span className="text-[10px] font-bold uppercase text-[#6c8582] block">Tagged Coverage</span>
+          <span className="font-mono-code font-extrabold text-sm text-[#334d4a]">
+            {activeCoverage
+              ? `${activeCoverage.tagged_count}/${activeCoverage.total_techniques} (${activeCoverage.tagged_pct}%)`
+              : `0/${totalTechniques} (0%)`}
+          </span>
+        </div>
+        <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3">
+          <span className="text-[10px] font-bold uppercase text-[#2d9d78] block">Tested Coverage</span>
+          <span className="font-mono-code font-extrabold text-sm text-[#2d9d78]">
+            {activeCoverage
+              ? `${activeCoverage.tested_count}/${activeCoverage.total_techniques} (${activeCoverage.tested_pct}%)`
+              : `0/${totalTechniques} (0%)`}
+          </span>
+        </div>
+        <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3">
+          <span className="text-[10px] font-bold uppercase text-[#8a5d0b] block">Silent Rules</span>
+          <span className="font-mono-code font-extrabold text-sm text-[#8a5d0b]">
+            {activeSilentCount !== null ? `${activeSilentCount} silent` : '0 silent'}
+          </span>
         </div>
       </div>
 
