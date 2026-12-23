@@ -186,6 +186,8 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   confidence?: number;
+  citedEventIds?: string[];
+  insufficientEvidence?: boolean;
   recommendedAction?: {
     action: string;
     target: string;

@@ -81,7 +81,7 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
               <span>Orbit AI Copilot</span>
             </div>
             <div className="text-xs text-[#6c8582] mt-0.5">
-              Security Assistant & Telemetry Correlator
+              Evidence-Grounded Tenant Assistant (Cites Event IDs)
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -131,6 +131,19 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
                 {msg.sender === 'user' ? 'YOU' : 'ORBIT AI'}
               </small>
               <span>{msg.text}</span>
+              {msg.sender === 'bot' && Array.isArray(msg.citedEventIds) && msg.citedEventIds.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  <span className="text-[10px] font-bold text-[#6c8582] mr-1">Cited Events:</span>
+                  {msg.citedEventIds.map((id) => (
+                    <span
+                      key={id}
+                      className="text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full bg-white border border-[#d4deda] text-[#334d4a]"
+                    >
+                      {id}
+                    </span>
+                  ))}
+                </div>
+              )}
               {msg.sender === 'bot' && msg.recommendedAction && permissions.canTriageAlerts && (
                 <div className="mt-2 pt-2 border-t border-[#d4deda] flex items-center justify-between gap-2">
                   <span className="text-[10px] font-mono-code text-[#6c8582]">

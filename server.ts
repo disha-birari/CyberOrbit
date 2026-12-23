@@ -34,6 +34,7 @@ import {
   runSigmaRegistryAgainstEvents,
   verifySigmaRuleTestCase,
 } from './server/lib/sigmaRegistry';
+import { runEvidenceGroundedCopilot } from './server/llm/copilotGrounded';
 import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
@@ -184,32 +185,31 @@ export function createApiApp() {
         };
       };
 
-      const fallbackReply = `[Degraded Mode - Rules/ML Only] Processed inquiry: "${message.slice(0, 200)}". All edge proxies report normal operations. Recommendation: Monitor SYN threshold on gateway-01.`;
-      const gwRes = await llmGateway.generateStructured({
-        task: 'copilot',
-        instruction:
-          'You are Orbit AI, an expert Senior SOC Security Copilot embedded in CyberOrbit Command Center. Provide clear, actionable, concise threat analysis and response guidance.',
-        untrustedData: {
-          user_message: message,
-          untrusted_context: context || {},
-          untrusted_user_history: safeHistory
-            .slice(-6)
-            .map((h: any) => ({ sender: 'user', text: String(h?.text || '').slice(0, 400) })),
-        },
-        schema: CopilotReplySchema,
-        fallback: () => ({ reply: fallbackReply }),
+      const grounded = await runEvidenceGroundedCopilot({
+        message,
         tenantId: req.actor?.userId ?? null,
+        supabaseClient: supabaseServer,
+        gateway: llmGateway,
+        context: context || {},
+        history: safeHistory,
         sendRawIdentifiers: Boolean(send_raw_identifiers),
-        temperature: 0.5,
       });
 
-      const reply = gwRes.data.reply || fallbackReply;
+      const reply = grounded.reply;
       res.json({
         reply,
-        degraded: gwRes.degraded,
-        cached: gwRes.cached,
-        redacted: gwRes.redacted,
-        recommendedAction: extractCopilotAction(`${message} ${reply}`),
+        grounded: grounded.grounded,
+        insufficient_evidence: grounded.insufficient_evidence,
+        cited_event_ids: grounded.cited_event_ids,
+        verified_claims: grounded.verified_claims,
+        unverified_claims: grounded.unverified_claims,
+        verification_rate: grounded.verification_rate,
+        degraded: grounded.degraded,
+        cached: grounded.cached,
+        redacted: grounded.redacted,
+        recommendedAction: grounded.insufficient_evidence
+          ? undefined
+          : extractCopilotAction(`${message} ${reply}`),
       });
     } catch (err: any) {
       console.error('Error in /api/copilot:', err);
