@@ -100,8 +100,8 @@ export function wrapUntrustedData(
     return bounded.slice(0, maxChars);
   }
 
-  // Neutralize closing tag attempts inside attacker-controlled payloads before bounding length
-  const neutralized = bounded.replace(/<\/?untrusted_data>/gi, '[untrusted_tag_stripped]').slice(0, maxChars);
+  // Neutralize opening/closing tag attempts (including whitespace/attribute variants) inside attacker-controlled payloads
+  const neutralized = bounded.replace(/<\/?untrusted_data\b[^>]*>/gi, '[untrusted_tag_stripped]').slice(0, maxChars);
   return `<untrusted_data>\n${neutralized}\n</untrusted_data>`;
 }
 
