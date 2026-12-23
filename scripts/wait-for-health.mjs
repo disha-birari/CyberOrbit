@@ -10,12 +10,12 @@ const deadline = Date.now() + timeoutSec * 1000;
 async function check() {
   while (Date.now() < deadline) {
     try {
-      const h = await fetch(`${baseUrl}/healthz`, { signal: AbortSignal.timeout(3000) });
+      const h = await fetch(`${baseUrl}/healthz`);
       if (h.ok) {
-        const r = await fetch(`${baseUrl}/readyz`, { signal: AbortSignal.timeout(3000) });
+        const r = await fetch(`${baseUrl}/readyz`);
         const body = await r.json().catch(() => ({}));
         console.log(`Health OK (${h.status}), Readyz (${r.status}):`, JSON.stringify(body));
-        process.exit(0);
+        return;
       }
     } catch {
       // retry

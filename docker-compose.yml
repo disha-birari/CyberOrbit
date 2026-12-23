@@ -2,7 +2,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: cyberorbit-redis
-    profiles: ["core"]
     ports:
       - "6379:6379"
     healthcheck:
@@ -16,7 +15,6 @@ services:
       context: .
       dockerfile: Dockerfile.web
     container_name: cyberorbit-web
-    profiles: ["core"]
     ports:
       - "3000:3000"
     env_file:
@@ -24,7 +22,10 @@ services:
         required: false
     environment:
       - NODE_ENV=production
-      - REQUIRE_API_AUTH=true
+      - REQUIRE_API_AUTH=${REQUIRE_API_AUTH:-false}
+      - ALLOW_UNAUTH_LOCAL_DEV=${ALLOW_UNAUTH_LOCAL_DEV:-true}
+      - CYBERORBIT_EARNED_AUTONOMY=${CYBERORBIT_EARNED_AUTONOMY:-false}
+      - ENABLE_ACTIVE_CONTAINMENT=${ENABLE_ACTIVE_CONTAINMENT:-false}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       - REDIS_URL=redis://redis:6379/0
     healthcheck:
@@ -42,7 +43,6 @@ services:
       context: .
       dockerfile: Dockerfile.collector
     container_name: cyberorbit-collector
-    profiles: ["core"]
     env_file:
       - path: backend/.env
         required: false
@@ -60,7 +60,6 @@ services:
       context: .
       dockerfile: Dockerfile.collector
     container_name: cyberorbit-worker
-    profiles: ["core"]
     command: ["python", "-m", "backend.collector.stream_worker"]
     env_file:
       - path: backend/.env
