@@ -166,7 +166,10 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
                 : '—'}
             </div>
             <div className="text-[11px] text-[#6c8582] mt-1">
-              {scorecards.injection_benchmark?.corpus_size ?? 0} adversarial payloads tested
+              {scorecards.injection_benchmark?.corpus_size ?? 0} payloads ·{' '}
+              {scorecards.injection_benchmark?.per_field_type
+                ? `hdr ${scorecards.injection_benchmark.per_field_type.http_header?.defenses_off_flip_rate ?? 0}→0 · dns ${scorecards.injection_benchmark.per_field_type.dns_name?.defenses_off_flip_rate ?? 0}→0 · pay ${scorecards.injection_benchmark.per_field_type.payload_snippet?.defenses_off_flip_rate ?? 0}→0`
+                : 'per-field breakdown'}
             </div>
           </div>
         </div>
