@@ -62,6 +62,27 @@ test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts',
     assert.match(secondText, /SSHD brute force detected by Wazuh/);
     assert.match(secondText, /203\.0\.113\.99/);
 
+    // Replay same Wazuh alert without raw.id twice -> deterministic identical ID & idempotent
+    const replayPayload = {
+      timestamp: '2026-12-23T20:05:00Z',
+      rule: { id: '5710', level: 10, description: 'Attempt to login using a non-existent user' },
+      agent: { name: 'bastion-02', ip: '10.0.0.6' },
+      data: { srcip: '198.51.100.77', dstport: '22', protocol: 'tcp' },
+      full_log: 'Invalid user admin from 198.51.100.77',
+    };
+    const r1: any = await (await fetch(`${baseUrl}/api/wazuh/alerts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(replayPayload),
+    })).json();
+    const r2: any = await (await fetch(`${baseUrl}/api/wazuh/alerts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(replayPayload),
+    })).json();
+    assert.deepEqual(r1.ids, r2.ids);
+    assert.equal(r1.idempotent, true);
+
     controller.abort();
     await reader.cancel().catch(() => {});
   } finally {

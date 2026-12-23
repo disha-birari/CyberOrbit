@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from backend.collector.stream_bus import TelemetryStreamBus
 from backend.detection.scoring import RiskScorer
+from backend.normalizer.validator import compute_event_hash
 
 logger = logging.getLogger("WazuhCollector")
 if not logger.handlers:
@@ -156,6 +157,7 @@ class WazuhCollector:
             "source": "wazuh",
             "timestamp": ts_iso,
             "detected_at": ts_iso,
+            "event_hash": event_id,
             "raw_event": raw,
         }
         if self.owner_id:
@@ -179,6 +181,7 @@ class WazuhCollector:
             "source": "wazuh",
             "raw_event": raw,
         }
+        net_record["event_hash"] = compute_event_hash(net_record)
         if self.owner_id:
             net_record["owner_id"] = self.owner_id
 
@@ -293,6 +296,11 @@ class WazuhCollector:
             "malformed": malformed,
         }
 
+    def replay_file(self) -> Dict[str, int]:
+        """Idempotently replay alerts.json from byte 0 (resets in-memory seen cache)."""
+        self.seen_event_ids.clear()
+        return self.run_once()
+
     def watch(self, poll_interval: float = 1.0) -> None:
         logger.info(f"Watching Wazuh alerts.json: {self.log_path}")
         self.run_once()
@@ -329,6 +337,7 @@ class WazuhCollector:
 def main() -> None:
     parser = argparse.ArgumentParser(description="CyberOrbit Wazuh Alerts Connector")
     parser.add_argument("--once", action="store_true", help="Ingest existing alerts.json once and exit")
+    parser.add_argument("--replay", action="store_true", help="Idempotently replay alerts.json from start")
     parser.add_argument("--watch", action="store_true", help="Continuously tail Wazuh alerts.json")
     parser.add_argument("--log-path", type=str, help="Path to Wazuh alerts.json")
     args = parser.parse_args()
@@ -336,6 +345,8 @@ def main() -> None:
     collector = WazuhCollector(log_path=Path(args.log_path) if args.log_path else None)
     if args.watch:
         collector.watch()
+    elif args.replay:
+        collector.replay_file()
     else:
         collector.run_once()
 

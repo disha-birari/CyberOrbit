@@ -405,20 +405,40 @@ Return a JSON object with:
       const { alerts = [], network_events = [], traffic_metrics = [], incidents = [] } = req.body || {};
       const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
 
+      const ensureDeterministicAlert = (a: Record<string, any>) => {
+        const seed = `${resolvedOwnerId || ''}|${a.timestamp || ''}|${a.ip || ''}|${a.rule_id || ''}|${a.event || ''}|${a.payload_snippet || ''}`;
+        const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
+        return {
+          ...a,
+          id: String(a.id || `ingest-${hash}`),
+          event_hash: String(a.event_hash || hash),
+        };
+      };
+
+      const ensureDeterministicEvent = (ev: Record<string, any>) => {
+        const seed = `${resolvedOwnerId || ''}|${ev.timestamp || ''}|${ev.source_ip || ''}|${ev.destination_ip || ''}|${ev.destination_port || ''}|${ev.protocol || ''}|${ev.event_type || ''}`;
+        const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
+        return {
+          ...ev,
+          id: String(ev.id || `ev-${hash}`),
+          event_hash: String(ev.event_hash || hash),
+        };
+      };
+
       if (!supabaseServer) {
         if (process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true') {
           if (Array.isArray(alerts) && alerts.length > 0) {
-            const rows = stampTenantOwner(alerts.slice(0, 200), resolvedOwnerId);
+            const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
             publishStreamAlerts(rows);
             counts.alerts = rows.length;
           }
-          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, sse_broadcast: true });
+          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, sse_broadcast: true, idempotent: true });
         }
         return res.status(503).json({ error: 'Supabase server client not configured.' });
       }
 
       if (Array.isArray(alerts) && alerts.length > 0) {
-        const rows = stampTenantOwner(alerts.slice(0, 200), resolvedOwnerId);
+        const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
         const { error } = await supabaseServer.from('alerts').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         publishStreamAlerts(rows);
@@ -426,7 +446,7 @@ Return a JSON object with:
       }
 
       if (Array.isArray(network_events) && network_events.length > 0) {
-        const rows = stampTenantOwner(network_events.slice(0, 500), resolvedOwnerId);
+        const rows = stampTenantOwner(network_events.slice(0, 500).map(ensureDeterministicEvent), resolvedOwnerId);
         const { error } = await supabaseServer.from('network_events').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.network_events = rows.length;
@@ -2620,10 +2640,22 @@ Return a JSON object with:
   const alertStreamEmitter = new EventEmitter();
   alertStreamEmitter.setMaxListeners(100);
   const recentStreamAlerts: any[] = [];
+  const seenStreamAlertIds = new Set<string>();
 
   function publishStreamAlerts(rows: any[]) {
     for (const row of rows) {
       if (!row || typeof row !== 'object') continue;
+      const key = String(row.id || '');
+      if (key && seenStreamAlertIds.has(key)) {
+        continue; // Idempotent replay: do not re-broadcast duplicate alert IDs over SSE
+      }
+      if (key) {
+        seenStreamAlertIds.add(key);
+        if (seenStreamAlertIds.size > 500) {
+          const oldest = seenStreamAlertIds.values().next().value;
+          if (oldest) seenStreamAlertIds.delete(oldest);
+        }
+      }
       recentStreamAlerts.unshift(row);
       if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
       alertStreamEmitter.emit('alert', row);
@@ -2696,15 +2728,20 @@ Return a JSON object with:
           const data = raw.data || {};
           const level = Number(rule.level ?? 5);
           const severity = level >= 12 ? 'CRITICAL' : level >= 8 ? 'HIGH' : level >= 5 ? 'MEDIUM' : 'LOW';
-          const ts = typeof raw.timestamp === 'string' && raw.timestamp ? raw.timestamp : new Date().toISOString();
+          const ts = typeof raw.timestamp === 'string' && raw.timestamp ? raw.timestamp : '1970-01-01T00:00:00.000Z';
+          const srcIp = String(data.srcip || raw.srcip || agent.ip || '0.0.0.0');
+          const dstIp = String(data.dstip || raw.dstip || agent.ip || '127.0.0.1');
+          const seed = `${resolvedOwnerId || ''}|${raw.id || ''}|${ts}|${rule.id || ''}|${agent.id || agent.name || ''}|${srcIp}|${dstIp}|${String(raw.full_log || '').slice(0, 120)}`;
+          const eventHash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
           return {
-            id: String(raw.id ? `wazuh-${raw.id}` : `wazuh-${Date.now()}-${Math.floor(Math.random() * 10000)}`),
+            id: String(raw.id ? `wazuh-${raw.id}` : `wazuh-${eventHash}`),
+            event_hash: eventHash,
             severity,
             event: String(rule.description || raw.event || 'Wazuh Security Alert'),
             rule_id: String(rule.id || 'WAZUH-RULE'),
             rule_name: String(rule.description || 'Wazuh Alert'),
-            ip: String(data.srcip || raw.srcip || agent.ip || '0.0.0.0'),
-            dest_ip: String(data.dstip || raw.dstip || agent.ip || '127.0.0.1'),
+            ip: srcIp,
+            dest_ip: dstIp,
             destination_port: data.dstport ? Number(data.dstport) : null,
             protocol: String(data.protocol || 'WAZUH').toUpperCase(),
             asset: String(agent.name || agent.ip || 'wazuh-agent'),
@@ -2725,7 +2762,13 @@ Return a JSON object with:
         if (error) throw error;
       }
       publishStreamAlerts(owned);
-      return res.json({ ok: true, ingested: owned.length, sse_broadcast: true });
+      return res.json({
+        ok: true,
+        ingested: owned.length,
+        ids: owned.map((o) => o.id),
+        sse_broadcast: true,
+        idempotent: true,
+      });
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Wazuh alert ingestion failed.', err);
     }

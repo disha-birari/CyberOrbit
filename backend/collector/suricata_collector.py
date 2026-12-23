@@ -533,6 +533,11 @@ class SuricataCollector:
             "malformed": malformed
         }
 
+    def replay_file(self) -> Dict[str, int]:
+        """Idempotently replay eve.json from byte 0 (resets in-memory seen cache)."""
+        self.seen_event_ids.clear()
+        return self.run_once()
+
     def watch(self, poll_interval: float = 1.0):
         """
         Monitors eve.json continuously, ingesting existing lines and tailing new events.
@@ -581,6 +586,7 @@ class SuricataCollector:
 def main():
     parser = argparse.ArgumentParser(description="CyberOrbit Suricata Log Collector & Supabase Ingestion Engine")
     parser.add_argument("--once", action="store_true", help="Run once through eve.json and exit")
+    parser.add_argument("--replay", action="store_true", help="Idempotently replay eve.json from start")
     parser.add_argument("--watch", action="store_true", help="Continuously monitor and tail eve.json")
     parser.add_argument("--log-path", type=str, help="Path to Suricata eve.json log file")
     args = parser.parse_args()
@@ -590,6 +596,8 @@ def main():
 
     if args.watch:
         collector.watch()
+    elif args.replay:
+        collector.replay_file()
     else:
         # Default to --once mode
         collector.run_once()

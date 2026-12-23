@@ -87,6 +87,23 @@ class TestWazuhCollector(unittest.TestCase):
             _, kwargs = post_mock.call_args
             self.assertEqual(kwargs["headers"]["X-Collector-Token"], "tok-wazuh-123")
 
+    def test_replay_is_idempotent_and_deterministic(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = Path(tmpdir) / "alerts.json"
+            log_file.write_text(json.dumps(SAMPLE_WAZUH_ALERTS[0]) + "\n", encoding="utf-8")
+
+            collector = WazuhCollector(log_path=log_file)
+            first_norm = collector.normalize_alert(SAMPLE_WAZUH_ALERTS[0])
+            res1 = collector.replay_file()
+            res2 = collector.replay_file()
+            second_norm = collector.normalize_alert(SAMPLE_WAZUH_ALERTS[0])
+
+            self.assertEqual(res1["ingested"], 1)
+            self.assertEqual(res2["ingested"], 1)
+            self.assertEqual(first_norm["alert"]["id"], second_norm["alert"]["id"])
+            self.assertEqual(first_norm["alert"]["event_hash"], second_norm["alert"]["event_hash"])
+            self.assertEqual(first_norm["network_event"]["event_hash"], second_norm["network_event"]["event_hash"])
+
 
 if __name__ == "__main__":
     unittest.main()
