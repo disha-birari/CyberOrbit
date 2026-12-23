@@ -1,0 +1,11 @@
+{
+  "name": "@cyberorbit/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/app.ts",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "start": "node --import tsx src/server.ts"
+  }
+}

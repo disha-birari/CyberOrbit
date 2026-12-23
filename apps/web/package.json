@@ -1,0 +1,6 @@
+{
+  "name": "@cyberorbit/web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "React UI (apps/web) served from root src/ and vite.config.ts"
+}
