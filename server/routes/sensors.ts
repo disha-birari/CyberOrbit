@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { safeErrorResponse } from '../lib/errors';
 
 export function createSensorsRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -87,7 +88,7 @@ export function createSensorsRouter(options: {
       .select('id, label, token_prefix, is_active, last_used_at, created_at')
       .single();
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Sensor token database operation failed.', error);
     }
     return res.json({ ok: true, token: rawToken, record: data });
   });
@@ -102,7 +103,7 @@ export function createSensorsRouter(options: {
       .eq('id', req.params.id)
       .eq('owner_id', req.actor.userId);
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Sensor token database operation failed.', error);
     }
     return res.json({ ok: true, id: req.params.id });
   });

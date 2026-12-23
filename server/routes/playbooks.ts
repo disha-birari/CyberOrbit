@@ -13,6 +13,7 @@ import {
   type ProtectedAssetEntry,
 } from '../lib/cidr';
 import { deriveAutonomyFromDrift } from '../policy/engine';
+import { safeErrorResponse } from '../lib/errors';
 
 export function createPlaybooksRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -79,7 +80,7 @@ export function createPlaybooksRouter(options: {
         .insert([record])
         .select()
         .single();
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) return safeErrorResponse(res, 500, 'Playbook database operation failed.', error);
       return res.json({ ok: true, playbook: data });
     }
     memorySoarPlaybooks.unshift(record);
@@ -100,7 +101,7 @@ export function createPlaybooksRouter(options: {
         .eq('owner_id', req.actor.userId)
         .select()
         .maybeSingle();
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) return safeErrorResponse(res, 500, 'Playbook database operation failed.', error);
       return res.json({ ok: true, playbook: data });
     }
     const found = memorySoarPlaybooks.find((p) => p.id === id);
@@ -117,7 +118,7 @@ export function createPlaybooksRouter(options: {
         .delete()
         .eq('id', id)
         .eq('owner_id', req.actor.userId);
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) return safeErrorResponse(res, 500, 'Playbook database operation failed.', error);
       return res.json({ ok: true, id });
     }
     const idx = memorySoarPlaybooks.findIndex((p) => p.id === id);

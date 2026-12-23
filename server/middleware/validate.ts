@@ -101,7 +101,7 @@ export const ApiSchemas = {
     mode: z.enum(['single', 'kill_chain']).optional(),
   }),
   analyzePacket: z.object({
-    packet: z.record(z.string(), z.any()),
+    anomaly: z.record(z.string(), z.any()),
     send_raw_identifiers: z.boolean().optional(),
   }),
   analyzeAlert: z.object({

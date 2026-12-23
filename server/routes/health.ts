@@ -31,7 +31,7 @@ export function createHealthRouter(options: {
     try {
       const { error } = await supabaseServer.from('alerts').select('id').limit(1);
       if (error) {
-        return res.status(503).json({ status: 'degraded', supabase: error.message, redis });
+        return res.status(503).json({ status: 'degraded', supabase: 'query_failed', redis });
       }
       if (redis.configured && !redis.connected) {
         return res.status(503).json({
@@ -49,10 +49,10 @@ export function createHealthRouter(options: {
         });
       }
       return res.json({ status: 'ready', supabase: 'connected', redis });
-    } catch (err: any) {
+    } catch {
       return res.status(503).json({
         status: 'degraded',
-        supabase: err?.message || 'unreachable',
+        supabase: 'unreachable',
         redis,
       });
     }
