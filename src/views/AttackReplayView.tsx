@@ -25,6 +25,7 @@ import { AttackTopologyGraph } from '../components/AttackTopologyGraph';
 import { MitreAttackMatrix } from '../components/MitreAttackMatrix';
 import { supabase } from '../lib/supabase';
 import { SupabaseClientLike } from '../lib/realtimeStream';
+import { authorizedFetch } from '../lib/apiClient';
 import {
   AttackReplayDataset,
   fetchAttackReplayDataset,
@@ -77,6 +78,128 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const [playheadSec, setPlayheadSec] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
+
+  // Evaluation Harness state (named dataset scorecards + live labelled replay)
+  const [scorecards, setScorecards] = useState<Record<string, any> | null>(null);
+  const [evalRunResult, setEvalRunResult] = useState<Record<string, any> | null>(null);
+  const [evalRunning, setEvalRunning] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    authorizedFetch('/api/eval/scorecards')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setScorecards(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRunLabelledReplay = async () => {
+    setEvalRunning(true);
+    try {
+      const res = await authorizedFetch('/api/eval/run', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setEvalRunResult(data);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setEvalRunning(false);
+    }
+  };
+
+  const evalHarnessPanel = (
+    <div
+      data-testid="eval-harness-panel"
+      className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs space-y-4"
+    >
+      <div className="flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#d49b28] block">
+            Reproducible Evaluation Harness
+          </span>
+          <h3 className="font-display text-base font-extrabold text-[#253835] m-0">
+            Labelled Traffic Replay &amp; Detection / Triage Scorecard
+          </h3>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleRunLabelledReplay()}
+          disabled={evalRunning}
+          className="bg-[#334d4a] hover:bg-[#253835] text-white px-4 py-2 rounded-full text-xs font-bold border-none cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+        >
+          <Play className="w-3.5 h-3.5" />
+          <span>{evalRunning ? 'Replaying Labelled Logs...' : 'Run Labelled Replay'}</span>
+        </button>
+      </div>
+
+      {scorecards?.zeek_eval && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3.5">
+            <div className="text-[10px] font-bold uppercase text-[#6c8582]">Named Dataset &amp; Split</div>
+            <div className="font-bold text-[#253835] mt-1">{scorecards.zeek_eval.dataset}</div>
+            <div className="text-[11px] text-[#2d9d78] font-semibold mt-1">
+              Leakage Audit: {scorecards.zeek_eval.leakage_audit?.passed ? 'PASSED (disjoint attacker IPs)' : 'FAILED'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3.5">
+            <div className="text-[10px] font-bold uppercase text-[#6c8582]">Calibrated Stack (PR-AUC)</div>
+            <div className="font-mono-code font-extrabold text-lg text-[#253835] mt-1">
+              {scorecards.zeek_eval.models?.calibrated_stack_v1?.prevalences?.original?.pr_auc ?? '—'}
+            </div>
+            <div className="text-[11px] text-[#6c8582] mt-1">
+              1% prev PR-AUC: {scorecards.zeek_eval.models?.calibrated_stack_v1?.prevalences?.['1.0%']?.pr_auc ?? '—'}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#f8faf9] border border-[#d4deda] p-3.5">
+            <div className="text-[10px] font-bold uppercase text-[#6c8582]">Injection Flip Rate (OFF → ON)</div>
+            <div className="font-mono-code font-extrabold text-lg text-[#2d9d78] mt-1">
+              {scorecards.injection_benchmark
+                ? `${scorecards.injection_benchmark.overall_defenses_off_flip_rate} → ${scorecards.injection_benchmark.overall_defenses_on_flip_rate}`
+                : '—'}
+            </div>
+            <div className="text-[11px] text-[#6c8582] mt-1">
+              {scorecards.injection_benchmark?.corpus_size ?? 0} adversarial payloads tested
+            </div>
+          </div>
+        </div>
+      )}
+
+      {evalRunResult && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-2 border-t border-[#edf2f0]">
+          <div className="rounded-xl bg-[#f0f5f3] p-3.5">
+            <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
+              Detection Results ({evalRunResult.total_events} events)
+            </div>
+            <div className="font-mono-code font-bold text-[#253835] mt-1">
+              Precision {evalRunResult.detection?.precision} · Recall {evalRunResult.detection?.recall} · F1 {evalRunResult.detection?.f1}
+            </div>
+            <div className="text-[11px] text-[#6c8582] mt-1">
+              TP {evalRunResult.detection?.true_positives} / FP {evalRunResult.detection?.false_positives} / FN {evalRunResult.detection?.false_negatives}
+            </div>
+          </div>
+          <div className="rounded-xl bg-[#f0f5f3] p-3.5">
+            <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
+              Constrained Triage Results
+            </div>
+            <div className="font-mono-code font-bold text-[#253835] mt-1">
+              Verdict: {evalRunResult.triage?.verdict} ({Math.round((evalRunResult.triage?.confidence ?? 0) * 100)}%)
+            </div>
+            <div className="text-[11px] text-[#2d9d78] font-semibold mt-1">
+              Claim Verification: {Math.round((evalRunResult.triage?.verification_rate ?? 0) * 100)}% ({evalRunResult.triage?.verified_claims_count} verified, {evalRunResult.triage?.unverified_claims_count} unverified)
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   useEffect(() => {
     if (!activeIncident && !fallbackAlert) {
@@ -202,6 +325,8 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
           sourceName="Forensics Telemetry"
         />
 
+        {evalHarnessPanel}
+
         <div className="bg-white rounded-2xl p-12 border border-[#d4deda] shadow-xs text-center">
           {combinedState === 'offline' ? (
             <WifiOff className="w-10 h-10 text-[#8a5d0b] mx-auto mb-3" />
@@ -227,6 +352,8 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
+      {evalHarnessPanel}
+
       {/* Header & Target Selector */}
       <div className="bg-white rounded-2xl p-6 border border-[#d4deda] shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>

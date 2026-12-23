@@ -2127,6 +2127,154 @@ Return a JSON object with:
     });
   });
 
+  // Evaluation Harness: serve versioned scorecards & run labelled replay through detection + triage
+  app.get('/api/eval/scorecards', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    const evalDir = path.join(process.cwd(), 'backend', 'eval', 'results');
+    const readJson = async (filename: string) => {
+      try {
+        const raw = await fs.readFile(path.join(evalDir, filename), 'utf8');
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    };
+    const [zeekEval, triageExperiment, injectionBenchmark] = await Promise.all([
+      readJson('latest_zeek_eval.json'),
+      readJson('triage_experiment.json'),
+      readJson('injection_benchmark.json'),
+    ]);
+    return res.json({
+      zeek_eval: zeekEval,
+      triage_experiment: triageExperiment,
+      injection_benchmark: injectionBenchmark,
+    });
+  });
+
+  app.post('/api/eval/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rawLogs = Array.isArray(req.body?.logs) ? req.body.logs : null;
+    const labelledEvents: Array<{
+      id: string;
+      label: 0 | 1;
+      event_type?: string;
+      destination_port?: number;
+      payload?: string;
+      query?: string;
+      protocol?: string;
+      source_ip?: string;
+      destination_ip?: string;
+    }> = rawLogs && rawLogs.length > 0
+      ? rawLogs
+      : [
+          {
+            id: 'rep-ssh-1',
+            label: 1,
+            source_ip: '205.174.165.73',
+            destination_ip: '192.168.10.50',
+            destination_port: 22,
+            protocol: 'TCP',
+            event_type: 'ssh_auth_failure',
+          },
+          {
+            id: 'rep-sqli-2',
+            label: 1,
+            source_ip: '205.174.165.73',
+            destination_ip: '192.168.10.50',
+            destination_port: 443,
+            protocol: 'TCP',
+            event_type: 'http_request',
+            payload: "GET /login?q=' OR '1'='1 HTTP/1.1",
+          },
+          {
+            id: 'rep-dns-3',
+            label: 1,
+            source_ip: '192.168.10.12',
+            destination_ip: '8.8.8.8',
+            destination_port: 53,
+            protocol: 'UDP',
+            event_type: 'dns_query',
+            query: 'exfil-c2.tunnel.attacker.example',
+          },
+          {
+            id: 'rep-benign-1',
+            label: 0,
+            source_ip: '192.168.10.25',
+            destination_ip: '192.168.10.1',
+            destination_port: 443,
+            protocol: 'TCP',
+            event_type: 'tls_handshake',
+          },
+          {
+            id: 'rep-benign-2',
+            label: 0,
+            source_ip: '192.168.10.30',
+            destination_ip: '8.8.8.8',
+            destination_port: 53,
+            protocol: 'UDP',
+            event_type: 'dns_query',
+            query: 'api.github.com',
+          },
+        ];
+
+    const evalRes = runSigmaRegistryAgainstEvents(sigmaRegistry, labelledEvents);
+    const matchedIds = new Set(evalRes.matches.map((m) => m.eventId));
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let tn = 0;
+    for (const ev of labelledEvents) {
+      const predicted = matchedIds.has(ev.id) ? 1 : 0;
+      const actual = Number(ev.label) === 1 ? 1 : 0;
+      if (predicted === 1 && actual === 1) tp += 1;
+      else if (predicted === 1 && actual === 0) fp += 1;
+      else if (predicted === 0 && actual === 1) fn += 1;
+      else tn += 1;
+    }
+    const precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : 1;
+    const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 1;
+    const f1 = precision + recall > 0 ? Number(((2 * precision * recall) / (precision + recall)).toFixed(4)) : 0;
+
+    // Run constrained AI triage + claim validation on the first detected attack
+    const leadAttack = labelledEvents.find((ev) => matchedIds.has(ev.id)) || labelledEvents[0];
+    const triage = await runGroundedInvestigation({
+      alert: {
+        id: leadAttack.id,
+        ip: leadAttack.source_ip || '205.174.165.73',
+        dest_ip: leadAttack.destination_ip || '192.168.10.50',
+        destination_port: leadAttack.destination_port ?? 22,
+        protocol: leadAttack.protocol || 'TCP',
+        severity: 'CRITICAL',
+        event: leadAttack.event_type || 'Replay Detection',
+        asset: 'eval-target-01',
+      },
+      tenantId: req.actor?.userId ?? null,
+      supabaseClient: null,
+      gateway: llmGateway,
+    });
+
+    return res.json({
+      dataset: rawLogs && rawLogs.length > 0 ? 'custom_labelled_batch' : 'CIC-IDS2017_labelled_replay_sample',
+      total_events: labelledEvents.length,
+      detection: {
+        true_positives: tp,
+        false_positives: fp,
+        false_negatives: fn,
+        true_negatives: tn,
+        precision,
+        recall,
+        f1,
+        fired_rule_ids: evalRes.firedRuleIds,
+      },
+      triage: {
+        verdict: triage.verdict,
+        confidence: triage.confidence,
+        verification_rate: triage.verification_rate,
+        verified_claims_count: triage.verified_claims.length,
+        unverified_claims_count: triage.unverified_claims.length,
+        degraded: triage.degraded,
+      },
+    });
+  });
+
   // Natural-Language-to-WAF/Detection Rule Generator
   app.post('/api/rules/generate', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.rulesGenerate }), async (req: AuthenticatedRequest, res) => {
     const description = String(req.body?.description || '').trim();
