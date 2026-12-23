@@ -21,6 +21,7 @@ import {
 } from './src/lib/serverSecurity';
 import { parsePcapBuffer } from './src/lib/pcapParser';
 import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
+import { safeErrorResponse } from './server/lib/errors';
 import { ApiSchemas, validateApiBaseline, validateRequest } from './server/middleware/validate';
 import { createHealthRouter } from './server/routes/health';
 import { createOrgsRouter } from './server/routes/orgs';
@@ -65,8 +66,8 @@ export function isSafeRegexPattern(pattern: string): { safe: boolean; reason?: s
   try {
     new RegExp(raw);
     return { safe: true };
-  } catch (err: any) {
-    return { safe: false, reason: err?.message || 'Invalid regular expression syntax.' };
+  } catch {
+    return { safe: false, reason: 'Invalid regular expression syntax.' };
   }
 }
 
@@ -205,7 +206,7 @@ export function createApiApp() {
     } catch (err: any) {
       console.error('Error in /api/copilot:', err);
       res.status(500).json({
-        error: err.message || 'Failed to query Orbit AI Copilot.',
+        error: 'Failed to query Orbit AI Copilot.',
         reply: 'Apologies, an anomaly occurred while correlating telemetry logs with Orbit AI. Proceeding with local heuristics.',
         degraded: true,
       });
@@ -301,22 +302,7 @@ export function createApiApp() {
       }
 
       if (!ai) {
-        // Fallback simulation
-        return res.json({
-          scenarioName: 'DDoS SYN Flood Spike',
-          vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 84 },
-          anomaly: {
-            severity: 'CRITICAL',
-            event: 'Layer 7 HTTP/2 Flood & SYN Spike',
-            ip: '203.0.113.77', // RFC 5737 TEST-NET-3 simulated address
-            is_simulated: true,
-            source: 'simulated-attack',
-            asset: 'auth-gateway-01',
-            payloadSnippet: 'POST /v1/auth/login HTTP/2.0 Header: X-Forwarded-For random-spoof',
-            confidence: 94,
-            mitigationRule: 'Rate-limit 100 req/min per ASN + IP Challenge',
-          },
-        });
+        return safeErrorResponse(res, 503, 'Simulation generator unavailable.');
       }
 
       const prompt = `Generate a realistic synthetic cybersecurity attack scenario for a SOC Command dashboard simulation.
@@ -346,20 +332,7 @@ Return a JSON object with:
       const data = parseGeminiJson(text);
       res.json(data);
     } catch (err: any) {
-      console.error('Error in /api/simulate-attack:', err);
-      res.json({
-        scenarioName: 'UDP Amplification Attack',
-        vector: { origin: 'SGP / SG', target: 'IHN / US', riskScore: 78 },
-        anomaly: {
-          severity: 'HIGH',
-          event: 'NTP Reflection Volumetric Spike',
-          ip: '198.51.100.42',
-          asset: 'dns-resolver-04',
-          payloadSnippet: 'UDP / 123 MONLIST packet surge',
-          confidence: 88,
-          mitigationRule: 'Drop NTP monlist requests at edge router',
-        },
-      });
+      return safeErrorResponse(res, 503, 'Simulation generator unavailable.', err);
     }
   });
 
@@ -398,7 +371,7 @@ Return a JSON object with:
           : {}),
       });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      return safeErrorResponse(res, 500, 'Packet analysis failed.', err);
     }
   });
 
@@ -469,7 +442,7 @@ Return a JSON object with:
 
       return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Telemetry ingestion failed.' });
+      return safeErrorResponse(res, 500, 'Telemetry ingestion failed.', err);
     }
   });
 
@@ -728,8 +701,7 @@ Return a JSON object with:
         similar_cases: similarCases,
       });
     } catch (err: any) {
-      console.error('Error in /api/analyze-alert:', err);
-      res.status(500).json({ error: err.message || 'Failed to generate AI Security Analysis.' });
+      return safeErrorResponse(res, 500, 'Failed to generate AI Security Analysis.', err);
     }
   });
 
@@ -1119,7 +1091,7 @@ Return a JSON object with:
       const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
       if (orgId) entry.org_id = orgId;
       const { data, error } = await supabaseServer.from('protected_assets').insert([entry]).select().single();
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
       return res.json({ ok: true, asset: data });
     }
     memoryProtectedAssets.unshift(entry as any);
@@ -1134,7 +1106,7 @@ Return a JSON object with:
         .delete()
         .eq('id', id)
         .eq('owner_id', req.actor.userId);
-      if (error) return res.status(500).json({ error: error.message });
+      if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
       return res.json({ ok: true, id });
     }
     const idx = memoryProtectedAssets.findIndex((p) => p.id === id);
@@ -1217,7 +1189,7 @@ Return a JSON object with:
         if (error) throw error;
         if (Array.isArray(data) && data[0]) Object.assign(newRecord, data[0]);
       } catch (err: any) {
-        return res.status(500).json({ error: err?.message || 'Failed to persist response recommendation.' });
+        return safeErrorResponse(res, 500, 'Failed to persist response recommendation.', err);
       }
     } else {
       memoryResponseActions.unshift(newRecord);
@@ -1412,7 +1384,7 @@ Return a JSON object with:
       if (req.actor?.userId) upd = upd.eq('owner_id', req.actor.userId);
       const { data, error } = await upd.select();
       if (error) {
-        return res.status(500).json({ error: error.message });
+        return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
       if (Array.isArray(data) && data[0]) record = data[0];
     } else {
@@ -1711,7 +1683,7 @@ Return a JSON object with:
     if (supabaseServer) {
       const { error } = await supabaseServer.from('response_actions').insert([actionRecord]);
       if (error) {
-        return res.status(500).json({ error: error.message });
+        return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
     } else {
       memoryResponseActions.unshift(actionRecord);
@@ -1910,7 +1882,7 @@ Return a JSON object with:
       res.setHeader('Content-Disposition', `attachment; filename="cyberorbit-soc-report-${dateSlug}.pdf"`);
       return res.send(pdfBytes);
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to generate PDF report.' });
+      return safeErrorResponse(res, 500, 'Failed to generate PDF report.', err);
     }
   });
 
@@ -1966,13 +1938,13 @@ Return a JSON object with:
           .from('threat_indicators')
           .upsert(records, { onConflict: 'id' });
         if (error) {
-          return res.status(500).json({ error: error.message });
+          return safeErrorResponse(res, 500, 'Database operation failed.', error);
         }
       }
 
       return res.json({ ok: true, synced: records.length, source: 'CISA_KEV' });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to sync CISA KEV feed.' });
+      return safeErrorResponse(res, 500, 'Failed to sync CISA KEV feed.', err);
     }
   });
 
@@ -2189,7 +2161,8 @@ Return a JSON object with:
         incidents_correlated: correlatedIncidents.length,
       });
     } catch (err: any) {
-      return res.status(400).json({ error: err?.message || 'Failed to parse PCAP capture.' });
+      console.warn('[PCAP] Parse failed:', err);
+      return res.status(400).json({ error: 'Failed to parse PCAP capture.' });
     }
   });
 
@@ -2321,12 +2294,12 @@ Return a JSON object with:
         const { error } = await supabaseServer
           .from('security_knowledge_embeddings')
           .upsert(rows, { onConflict: 'owner_id,source_type,source_id' });
-        if (error) return res.status(500).json({ error: error.message });
+        if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
 
       return res.json({ ok: true, seeded: rows.length });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to seed MITRE ATT&CK knowledge.' });
+      return safeErrorResponse(res, 500, 'Failed to seed MITRE ATT&CK knowledge.', err);
     }
   });
 
@@ -2358,7 +2331,7 @@ Return a JSON object with:
       });
       return res.json(JSON.parse(out.trim() || '{}'));
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Notification dispatch failed.' });
+      return safeErrorResponse(res, 500, 'Notification dispatch failed.', err);
     }
   });
 
@@ -2401,11 +2374,11 @@ Return a JSON object with:
       const records = JSON.parse(out.trim() || '[]');
       if (supabaseServer && Array.isArray(records) && records.length > 0) {
         const { error } = await supabaseServer.from('threat_indicators').upsert(records, { onConflict: 'id' });
-        if (error) return res.status(500).json({ error: error.message });
+        if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
       return res.json({ ok: true, synced: Array.isArray(records) ? records.length : 0, source: 'STIX_TAXII_2_1' });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'TAXII 2.1 sync failed.' });
+      return safeErrorResponse(res, 500, 'TAXII 2.1 sync failed.', err);
     }
   });
 
@@ -2532,7 +2505,7 @@ Return a JSON object with:
         .select('enabled, cadence, last_run_at, org_id')
         .single();
       if (error) {
-        return res.status(500).json({ error: error.message });
+        return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
       if (data) saved = data;
     } else {
@@ -2633,7 +2606,7 @@ Return a JSON object with:
         responseActions: Array.isArray(actRes.data) ? actRes.data : [],
       });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to load entity dossier.' });
+      return safeErrorResponse(res, 500, 'Failed to load entity dossier.', err);
     }
   });
 
@@ -2748,7 +2721,7 @@ Return a JSON object with:
       publishStreamAlerts(owned);
       return res.json({ ok: true, ingested: owned.length, sse_broadcast: true });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Wazuh alert ingestion failed.' });
+      return safeErrorResponse(res, 500, 'Wazuh alert ingestion failed.', err);
     }
   });
 
@@ -2771,10 +2744,16 @@ Return a JSON object with:
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Explicit JSON error handler for /api/* (e.g. malformed JSON bodies from express.json())
+  // Explicit JSON error handler for /api/* (never leaks internal err.message)
   app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    const status = err?.status || err?.statusCode || 500;
-    res.status(status).json({ error: err?.message || 'Internal server error.' });
+    const status = Number(err?.status || err?.statusCode || 500);
+    if (status === 400 && err instanceof SyntaxError) {
+      return res.status(400).json({ error: 'Malformed JSON request body.' });
+    }
+    if (status >= 400 && status < 500) {
+      return res.status(status).json({ error: 'Bad request.' });
+    }
+    return safeErrorResponse(res, 500, 'Internal server error.', err);
   });
 
   return app;

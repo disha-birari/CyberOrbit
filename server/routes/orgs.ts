@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { safeErrorResponse } from '../lib/errors';
 
 export function createOrgsRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -45,7 +46,7 @@ export function createOrgsRouter(options: {
       .select()
       .single();
     if (orgErr || !org) {
-      return res.status(500).json({ error: orgErr?.message || 'Failed to create organization.' });
+      return safeErrorResponse(res, 500, 'Failed to create organization.', orgErr);
     }
     await supabaseServer.from('organization_members').insert([
       { org_id: org.id, user_id: req.actor.userId, role: 'ADMIN' },
@@ -78,7 +79,7 @@ export function createOrgsRouter(options: {
       .update({ org_id: orgId })
       .or(`id.eq.${req.actor.userId},user_id.eq.${req.actor.userId}`);
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Organization database operation failed.', error);
     }
     return res.json({ ok: true, active_org_id: orgId });
   });
@@ -102,7 +103,7 @@ export function createOrgsRouter(options: {
       .select('org_id, user_id, role, created_at')
       .eq('org_id', orgId);
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Organization database operation failed.', error);
     }
     const userIds = (rows || []).map((r: any) => r.user_id).filter(Boolean);
     const profilesById: Record<string, { email?: string; name?: string }> = {};
@@ -157,7 +158,7 @@ export function createOrgsRouter(options: {
       .from('organization_members')
       .upsert([{ org_id: orgId, user_id: targetUserId, role: invitedRole }], { onConflict: 'org_id,user_id' });
     if (upsertErr) {
-      return res.status(500).json({ error: upsertErr.message });
+      return safeErrorResponse(res, 500, 'Failed to add organization member.', upsertErr);
     }
     if (!targetProfile.org_id) {
       await supabaseServer
@@ -206,7 +207,7 @@ export function createOrgsRouter(options: {
       .eq('org_id', orgId)
       .eq('user_id', userId);
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Organization database operation failed.', error);
     }
     await supabaseServer.from('audit_logs').insert([
       {

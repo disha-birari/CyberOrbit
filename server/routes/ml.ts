@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { safeErrorResponse } from '../lib/errors';
 
 export function createMlRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -72,7 +73,7 @@ export function createMlRouter(options: {
         recent_ml_alerts: mlAlerts,
       });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to read ML status.' });
+      return safeErrorResponse(res, 500, 'Failed to read ML status.', err);
     }
   });
 
@@ -96,7 +97,7 @@ export function createMlRouter(options: {
     if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
     const { data, error } = await q.select().maybeSingle();
     if (error) {
-      return res.status(500).json({ error: error.message });
+      return safeErrorResponse(res, 500, 'Failed to record ML feedback.', error);
     }
     if (!data) {
       return res.status(404).json({ error: 'ML alert not found.' });
@@ -172,7 +173,7 @@ export function createMlRouter(options: {
       }
       return res.json(parsed);
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to retrain ML model.' });
+      return safeErrorResponse(res, 500, 'Failed to retrain ML model.', err);
     }
   });
 
@@ -239,7 +240,7 @@ export function createMlRouter(options: {
       const evaluation = await runDriftEvaluation(events);
       return res.json({ ...evaluation, history });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to evaluate concept drift.' });
+      return safeErrorResponse(res, 500, 'Failed to evaluate concept drift.', err);
     }
   });
 
@@ -279,7 +280,7 @@ export function createMlRouter(options: {
 
       return res.json({ ok: true, simulated: true, ...evaluation });
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to simulate concept drift.' });
+      return safeErrorResponse(res, 500, 'Failed to simulate concept drift.', err);
     }
   });
 
@@ -314,7 +315,7 @@ export function createMlRouter(options: {
       );
       return res.json(data);
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to load model registry.' });
+      return safeErrorResponse(res, 500, 'Failed to load model registry.', err);
     }
   });
 
@@ -331,7 +332,7 @@ export function createMlRouter(options: {
       );
       return res.status(result.ok === false && result.error ? 404 : 200).json(result);
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to promote model.' });
+      return safeErrorResponse(res, 500, 'Failed to promote model.', err);
     }
   });
 
@@ -344,7 +345,7 @@ export function createMlRouter(options: {
       );
       return res.status(result.ok === false ? 409 : 200).json(result);
     } catch (err: any) {
-      return res.status(500).json({ error: err?.message || 'Failed to roll back model.' });
+      return safeErrorResponse(res, 500, 'Failed to roll back model.', err);
     }
   });
 
