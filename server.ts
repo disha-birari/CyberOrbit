@@ -158,6 +158,20 @@ export function createApiApp() {
 
   // --- API Routes ---
 
+  // Authenticated Role & Tenant Scope Introspection
+  app.get('/api/auth/me', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const userId = req.actor?.userId ?? null;
+    const orgId = supabaseServer && userId ? await resolveActiveOrgId(supabaseServer, userId) : null;
+    return res.json({
+      authenticated: Boolean(req.actor),
+      user_id: userId,
+      email: req.actor?.email ?? null,
+      role: req.actor?.role ?? 'ANALYST',
+      org_id: orgId,
+      tenant_scoped: Boolean(userId),
+    });
+  });
+
   // Orbit AI Copilot Chat Endpoint
   app.post('/api/copilot', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.copilot }), async (req: AuthenticatedRequest, res) => {
     try {

@@ -12,6 +12,8 @@ export interface UserProfile {
   role: UserRole;
   avatarColor: string;
   initials: string;
+  tenantId?: string | null;
+  orgId?: string | null;
 }
 
 export const ROLE_PERMISSIONS: Record<
@@ -99,6 +101,7 @@ interface AuthContextType {
   session: Session | null;
   profile: UserProfile;
   role: UserRole;
+  activeTenantId: string;
   permissions: (typeof ROLE_PERMISSIONS)[UserRole];
   isAuthenticated: boolean;
   login: (email: string, password?: string) => Promise<boolean>;
@@ -165,6 +168,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: userRole,
           avatarColor: DEMO_PROFILES[userRole]?.avatarColor || '#334d4a',
           initials: (data.name || email).slice(0, 2).toUpperCase(),
+          tenantId: userId,
+          orgId: data.active_org_id ?? null,
         });
       }
     } catch (err) {
@@ -327,6 +332,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         session,
         profile,
         role: profile.role,
+        activeTenantId: user?.id || profile.tenantId || profile.id,
         permissions,
         isAuthenticated: !!user || !!profile.email,
         login,
