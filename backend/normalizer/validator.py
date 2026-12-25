@@ -11,7 +11,6 @@ VALID_SOURCES = {
     "wazuh",
     "tetragon",
     "ebpf",
-    "ebpf-tetragon",
     "pcap",
     "pcap-upload",
     "stream-worker-ml",
@@ -19,6 +18,7 @@ VALID_SOURCES = {
     "stream-worker-rules",
     "cyberorbit",
 }
+VALID_SOURCE_PREFIXES = ("zeek-", "suricata-", "wazuh-", "ebpf-")
 VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 
@@ -108,12 +108,7 @@ def validate_telemetry_envelope(envelope: Any) -> Dict[str, Any]:
     source_norm = source_raw.strip().lower()
     if len(source_norm) > 64:
         raise TelemetryValidationError("OVERSIZED_SOURCE", "data.source exceeds 64 characters")
-    if (
-        source_norm not in VALID_SOURCES
-        and not source_norm.startswith("zeek-")
-        and not source_norm.startswith("suricata-")
-        and not source_norm.startswith("ebpf-")
-    ):
+    if source_norm not in VALID_SOURCES and not source_norm.startswith(VALID_SOURCE_PREFIXES):
         raise TelemetryValidationError("UNKNOWN_SOURCE", f"Unsupported telemetry source: {source_norm}")
 
     ts = data.get("timestamp") or data.get("detected_at")

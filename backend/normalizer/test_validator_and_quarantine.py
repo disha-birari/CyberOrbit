@@ -102,6 +102,12 @@ class TestValidatorAndQuarantine(unittest.TestCase):
         self.assertEqual(validated["data"]["source"], "wazuh")
         self.assertEqual(len(validated["data"]["event_hash"]), 64)
 
+        wazuh_prefixed = {
+            "target_table": "alerts",
+            "data": {**wazuh_env["data"], "id": "wazuh-al-2", "source": "wazuh-agent-01"},
+        }
+        self.assertEqual(validate_telemetry_envelope(wazuh_prefixed)["data"]["source"], "wazuh-agent-01")
+
         bus = TelemetryStreamBus(redis_url="")
         worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=None)
         bus.publish_batch([wazuh_env])
