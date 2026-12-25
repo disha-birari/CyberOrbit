@@ -148,7 +148,7 @@ export function createOrgsRouter(options: {
     const { data: targetProfile } = await supabaseServer
       .from('user_profiles')
       .select('id, user_id, email, name, org_id')
-      .ilike('email', email)
+      .ilike('email', email.replace(/[\\%_]/g, '\\$&'))
       .limit(1)
       .maybeSingle();
     const targetUserId = targetProfile?.user_id || targetProfile?.id;

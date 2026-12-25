@@ -50,8 +50,9 @@ export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]
       try {
         const { error } = await supabaseServer.from('audit_logs').insert([chainedEntry]);
         if (!error) return;
-        await supabaseServer.from('audit_logs').insert([entry]);
-        return;
+        const { error: retryError } = await supabaseServer.from('audit_logs').insert([entry]);
+        if (!retryError) return;
+        console.error('Audit log write failed:', retryError.message);
       } catch {
         // Fallback to memory buffer if offline
       }
