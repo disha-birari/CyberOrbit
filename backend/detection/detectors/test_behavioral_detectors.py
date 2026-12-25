@@ -208,6 +208,87 @@ class TestBehavioralDetectors(unittest.TestCase):
         self.assertEqual(cnt2, 1)
         self.assertEqual(evs2, ["ev-f1"])
 
+    def test_record_and_count_redis_matches_memory_above_15(self):
+        from backend.detection.detectors.window_store import SlidingWindowStore
+
+        class _FakeZSetRedis:
+            def __init__(self):
+                self.zsets = {}
+                self.lists = {}
+
+            def pipeline(self):
+                ops = []
+                parent = self
+
+                class _Pipe:
+                    def zadd(self, k, mapping):
+                        ops.append(("zadd", k, mapping))
+
+                    def zremrangebyscore(self, k, min_s, max_s):
+                        ops.append(("zremrangebyscore", k, min_s, max_s))
+
+                    def zcard(self, k):
+                        ops.append(("zcard", k))
+
+                    def expire(self, k, ttl):
+                        ops.append(("expire", k, ttl))
+
+                    def rpush(self, k, v):
+                        ops.append(("rpush", k, v))
+
+                    def ltrim(self, k, s, e):
+                        ops.append(("ltrim", k, s, e))
+
+                    def lrange(self, k, s, e):
+                        ops.append(("lrange", k, s, e))
+
+                    def execute(self):
+                        out = []
+                        for op in ops:
+                            if op[0] == "zadd":
+                                zs = parent.zsets.setdefault(op[1], {})
+                                for m, score in op[2].items():
+                                    zs[m] = float(score)
+                                out.append(len(op[2]))
+                            elif op[0] == "zremrangebyscore":
+                                zs = parent.zsets.setdefault(op[1], {})
+                                max_s = float(op[3])
+                                to_del = [m for m, s in zs.items() if s <= max_s]
+                                for m in to_del:
+                                    del zs[m]
+                                out.append(len(to_del))
+                            elif op[0] == "zcard":
+                                out.append(len(parent.zsets.get(op[1], {})))
+                            elif op[0] == "expire":
+                                out.append(True)
+                            elif op[0] == "rpush":
+                                parent.lists.setdefault(op[1], []).append(op[2])
+                                out.append(len(parent.lists[op[1]]))
+                            elif op[0] == "ltrim":
+                                lst = parent.lists.get(op[1], [])
+                                parent.lists[op[1]] = lst[op[2]:] if op[3] == -1 else lst[op[2]:op[3] + 1]
+                                out.append(True)
+                            elif op[0] == "lrange":
+                                lst = parent.lists.get(op[1], [])
+                                out.append(lst[op[2]:] if op[3] == -1 else lst[op[2]:op[3] + 1])
+                        return out
+
+                return _Pipe()
+
+        redis_store = SlidingWindowStore(redis_client=_FakeZSetRedis())
+        mem_store = SlidingWindowStore(redis_client=None)
+
+        for i in range(20):
+            member = f"m-{i % 5}"
+            ev_id = f"ev-{i}"
+            r_res = redis_store.record_and_count("nx:t1:10.0.0.1", member, ev_id, ts=1000.0 + i, window_sec=60)
+            m_res = mem_store.record_and_count("nx:t1:10.0.0.1", member, ev_id, ts=1000.0 + i, window_sec=60)
+            self.assertEqual(r_res, m_res)
+
+        self.assertEqual(r_res[0], 5)
+        self.assertEqual(r_res[1], 20)
+        self.assertEqual(len(r_res[2]), 15)
+
 
 if __name__ == "__main__":
     unittest.main()

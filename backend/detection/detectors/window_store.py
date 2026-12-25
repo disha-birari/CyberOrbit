@@ -1,4 +1,5 @@
 import time
+import uuid
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
@@ -34,19 +35,26 @@ class SlidingWindowStore:
             try:
                 pipe = self._redis.pipeline()
                 zkey = f"cyberorbit:win:{key}"
+                tot_key = f"cyberorbit:wintot:{key}"
                 ev_key = f"cyberorbit:winev:{key}"
+                event_token = f"{now}:{uuid.uuid4().hex[:12]}"
                 pipe.zadd(zkey, {member: now})
                 pipe.zremrangebyscore(zkey, "-inf", cutoff)
                 pipe.expire(zkey, window_sec + 10)
                 pipe.zcard(zkey)
+                pipe.zadd(tot_key, {event_token: now})
+                pipe.zremrangebyscore(tot_key, "-inf", cutoff)
+                pipe.expire(tot_key, window_sec + 10)
+                pipe.zcard(tot_key)
                 pipe.rpush(ev_key, event_id)
                 pipe.ltrim(ev_key, -25, -1)
                 pipe.expire(ev_key, window_sec + 10)
                 pipe.lrange(ev_key, -15, -1)
                 res = pipe.execute()
                 distinct_cnt = int(res[3] or 0)
-                ev_ids = [str(x) for x in (res[7] or [])]
-                return distinct_cnt, len(ev_ids), ev_ids
+                total_cnt = int(res[7] or 0)
+                ev_ids = [str(x) for x in (res[11] or [])]
+                return distinct_cnt, total_cnt, ev_ids
             except Exception:
                 pass
 
