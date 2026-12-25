@@ -29,7 +29,7 @@ import { authorizedFetch } from '../lib/apiClient';
 import { SupabaseClientLike } from '../lib/realtimeStream';
 import { AlertTransitionResult, getAllowedNextAlertStatuses } from '../lib/alertWorkflow';
 import { getAccessibleSeverityMeta } from '../lib/socMetrics';
-import { groupAlertsIntoIncidentQueue } from '../lib/incidentQueue';
+import { groupAlertsIntoIncidentQueue, groupRepeatedAlerts } from '../lib/incidentQueue';
 
 interface AlertsConsoleViewProps {
   anomalies?: AnomalyEvent[];
@@ -54,6 +54,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const [filterSeverity, setFilterSeverity] = useState<SeverityLevel | 'ALL'>('ALL');
   const [filterStatus, setFilterStatus] = useState<AlertStatusType | 'ALL'>('ALL');
   const [viewMode, setViewMode] = useState<'queue' | 'table'>('queue');
+  const [groupRepeats, setGroupRepeats] = useState<boolean>(true);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -296,6 +297,19 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               <span>Raw Alerts</span>
             </button>
           </div>
+          {viewMode === 'table' && (
+            <button
+              type="button"
+              onClick={() => setGroupRepeats((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer transition-colors ${
+                groupRepeats
+                  ? 'bg-[#eef2f0] border-[#334d4a] text-[#253835]'
+                  : 'bg-white border-[#d4deda] text-[#6c8582]'
+              }`}
+            >
+              {groupRepeats ? 'Grouped Repeats: ON' : 'Grouped Repeats: OFF'}
+            </button>
+          )}
           {!permissions.canTriageAlerts && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f0f5f3] border border-[#d4deda] text-[11px] font-bold text-[#6c8582]">
               <Lock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -631,7 +645,18 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {alerts.map((item) => {
+                {(groupRepeats
+                  ? groupRepeatedAlerts(alerts)
+                  : alerts.map((a) => ({
+                      key: a.id,
+                      representative: a,
+                      count: 1,
+                      alertIds: [a.id],
+                      firstSeen: a.timestamp,
+                      lastSeen: a.timestamp,
+                    }))
+                ).map((group) => {
+                  const item = group.representative;
                   const isSelected = selectedIds.includes(item.id);
                   const isBusy = updatingAlertId === item.id;
                   const sevMeta = getAccessibleSeverityMeta(item.severity);
@@ -644,7 +669,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
 
                   return (
                     <tr
-                      key={item.id}
+                      key={group.key}
                       className={`border-b border-[#edf2f0] transition-colors ${isSelected ? 'bg-[#f0f5f3]' : 'hover:bg-[#f0f5f3]/60'
                         }`}
                     >
@@ -670,7 +695,17 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-3">
-                        <b className="block text-[#253835] font-bold">{item.event}</b>
+                        <div className="flex items-center gap-2">
+                          <b className="text-[#253835] font-bold">{item.event}</b>
+                          {group.count > 1 && (
+                            <span
+                              title={`${group.count} repeated occurrences`}
+                              className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#fdf3e1] text-[#b8821a] border border-[#f6d79b]"
+                            >
+                              ×{group.count}
+                            </span>
+                          )}
+                        </div>
                         <small className="text-[#6c8582] text-[10px] block">
                           {item.ruleId ? `${item.ruleId} · ` : ''}
                           {item.attackVector || 'Unclassified vector'}

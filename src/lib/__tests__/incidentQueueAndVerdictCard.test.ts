@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { groupAlertsIntoIncidentQueue } from '../incidentQueue';
+import { groupAlertsIntoIncidentQueue, groupRepeatedAlerts } from '../incidentQueue';
 import { AlertsConsoleView } from '../../views/AlertsConsoleView';
 import { AuthProvider } from '../../context/AuthContext';
 import { AnomalyEvent } from '../../types';
@@ -105,4 +105,54 @@ test('2. AlertsConsoleView renders Incident Queue toggle and controls cleanly', 
   assert.match(html, /Incident Queue/);
   assert.match(html, /Raw Alerts/);
   assert.match(html, /Alerts Management Console/);
+});
+
+test('3. groupRepeatedAlerts collapses identical repeated events into one row with count', () => {
+  const repeated: AnomalyEvent[] = [
+    {
+      id: 'rep-1',
+      severity: 'HIGH',
+      event: 'SSH Brute Force',
+      ip: '198.51.100.20',
+      asset: 'bastion-01',
+      timestamp: '2026-12-25T10:00:00Z',
+      status: 'UNREVIEWED',
+      confidence: 88,
+      payloadSnippet: 'Failed password',
+      geoOrigin: 'UNKNOWN',
+      ruleId: 'SIGMA-SSH-01',
+    },
+    {
+      id: 'rep-2',
+      severity: 'HIGH',
+      event: 'SSH Brute Force',
+      ip: '198.51.100.20',
+      asset: 'bastion-01',
+      timestamp: '2026-12-25T10:01:00Z',
+      status: 'UNREVIEWED',
+      confidence: 90,
+      payloadSnippet: 'Failed password',
+      geoOrigin: 'UNKNOWN',
+      ruleId: 'SIGMA-SSH-01',
+    },
+    {
+      id: 'uniq-1',
+      severity: 'MEDIUM',
+      event: 'DNS Tunneling',
+      ip: '10.0.0.8',
+      asset: 'dns-01',
+      timestamp: '2026-12-25T10:02:00Z',
+      status: 'UNREVIEWED',
+      confidence: 75,
+      payloadSnippet: 'nxdomain',
+      geoOrigin: 'UNKNOWN',
+    },
+  ];
+
+  const grouped = groupRepeatedAlerts(repeated);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].count, 2);
+  assert.equal(grouped[0].representative.id, 'rep-2');
+  assert.deepEqual(grouped[0].alertIds, ['rep-2', 'rep-1']);
+  assert.equal(grouped[1].count, 1);
 });

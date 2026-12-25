@@ -157,3 +157,49 @@ export function groupAlertsIntoIncidentQueue(
 
   return groups.sort((a, b) => b.priorityScore - a.priorityScore);
 }
+
+export interface GroupedAlertRow {
+  key: string;
+  representative: AnomalyEvent;
+  count: number;
+  alertIds: string[];
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/**
+ * Collapses repeated occurrences of the same alert event (event, ip, asset,
+ * ruleId/attackVector, severity, status) into a single row with a repeat count.
+ */
+export function groupRepeatedAlerts(alerts: AnomalyEvent[]): GroupedAlertRow[] {
+  const byKey = new Map<string, AnomalyEvent[]>();
+  for (const alt of alerts) {
+    const sig = [
+      String(alt.event || '').trim().toLowerCase(),
+      String(alt.ip || '').trim(),
+      String(alt.asset || '').trim().toLowerCase(),
+      String(alt.ruleId || alt.attackVector || '').trim().toLowerCase(),
+      String(alt.severity || '').trim(),
+      String(alt.status || '').trim(),
+    ].join('|');
+    const bucket = byKey.get(sig) || [];
+    bucket.push(alt);
+    byKey.set(sig, bucket);
+  }
+
+  const rows: GroupedAlertRow[] = [];
+  for (const [key, items] of byKey.entries()) {
+    const sorted = [...items].sort((a, b) => parseTs(b.timestamp) - parseTs(a.timestamp));
+    const rep = sorted[0];
+    const oldest = sorted[sorted.length - 1];
+    rows.push({
+      key,
+      representative: rep,
+      count: sorted.length,
+      alertIds: sorted.map((i) => i.id),
+      firstSeen: oldest.timestamp,
+      lastSeen: rep.timestamp,
+    });
+  }
+  return rows;
+}
