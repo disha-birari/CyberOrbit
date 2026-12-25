@@ -87,6 +87,31 @@ class TestTenantIOCCache(unittest.TestCase):
         self.assertGreater(len(res["generated_alerts"]), 0)
         self.assertEqual(res["generated_alerts"][0]["confidence"], 100)
 
+    def test_redis_errors_log_warning_and_fall_back_to_memory(self):
+        class _BrokenRedis:
+            def pipeline(self):
+                raise ConnectionError("redis down")
+
+            def sismember(self, *_args, **_kwargs):
+                raise ConnectionError("redis down")
+
+        cache = TenantIOCCache(redis_client=_BrokenRedis(), default_ttl_sec=60)
+        with self.assertLogs("TenantIOCCache", level="WARNING") as cm:
+            loaded = cache.sync_indicators(
+                tenant_id="tenant-a",
+                indicators=[{"indicator": "198.51.100.88", "indicator_type": "IP"}],
+                now_ts=1000.0,
+            )
+            hits = cache.match_event(
+                {"owner_id": "tenant-a", "destination_ip": "198.51.100.88"},
+                tenant_id="tenant-a",
+                now_ts=1010.0,
+            )
+        self.assertEqual(loaded, 1)
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(any("sync_indicators" in msg for msg in cm.output))
+        self.assertTrue(any("_lookup_one" in msg for msg in cm.output))
+
 
 if __name__ == "__main__":
     unittest.main()

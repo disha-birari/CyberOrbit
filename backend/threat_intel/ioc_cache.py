@@ -1,6 +1,9 @@
 import json
+import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("TenantIOCCache")
 
 
 class TenantIOCCache:
@@ -66,8 +69,9 @@ class TenantIOCCache:
                     loaded += 1
                 pipe.execute()
                 return loaded
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning(f"Redis sync_indicators failed for tenant={tenant_id}; falling back to memory: {err}")
+                loaded = 0
 
         tenant_bucket = self._mem.setdefault(tenant_id, {t: {} for t in self.VALID_TYPES})
         for row in indicators:
@@ -106,7 +110,8 @@ class TenantIOCCache:
             )
             rows = getattr(res, "data", None) or []
             return self.sync_indicators(tenant_id, rows, ttl_seconds=ttl_seconds)
-        except Exception:
+        except Exception as err:
+            logger.warning(f"Supabase sync_from_supabase failed for tenant={tenant_id}: {err}")
             return 0
 
     def _lookup_one(
@@ -134,8 +139,8 @@ class TenantIOCCache:
                         "attack_type": "Cached IOC Match",
                     }
                 return None
-            except Exception:
-                pass
+            except Exception as err:
+                logger.warning(f"Redis _lookup_one failed for tenant={tenant_id} ({ioc_type}); falling back to memory: {err}")
 
         now = float(now_ts if now_ts is not None else time.time())
         bucket = self._mem.get(tenant_id, {}).get(ioc_type, {})
