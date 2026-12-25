@@ -157,6 +157,42 @@ class TestEbpfCliAndStreamWorker(unittest.TestCase):
         self.assertEqual(sigma_alerts[0]["source"], "stream-worker-rules")
         self.assertEqual(sigma_alerts[0]["raw_event"]["mitre_technique_id"], "T1071")
 
+    def test_stream_worker_applies_suppression_rules_before_supabase_upsert(self):
+        bus = TelemetryStreamBus(stream_name="test.sup.stream", redis_url="")
+        worker = StreamTelemetryWorker(stream_bus=bus)
+        worker._suppression_rules = [
+            {
+                "id": "sup-py-1",
+                "owner_id": "tenant-a",
+                "source_ip": "198.51.100.77",
+                "reason": "Known benign scanner",
+                "expires_at": "2099-01-01T00:00:00Z",
+                "is_active": True,
+            }
+        ]
+        alerts = [
+            {
+                "id": "alt-1",
+                "owner_id": "tenant-a",
+                "ip": "198.51.100.77",
+                "rule_id": "RL-1",
+                "status": "UNREVIEWED",
+                "raw_event": {},
+            },
+            {
+                "id": "alt-2",
+                "owner_id": "tenant-a",
+                "ip": "203.0.113.5",
+                "rule_id": "RL-1",
+                "status": "UNREVIEWED",
+                "raw_event": {},
+            },
+        ]
+        out = worker._apply_suppression_rules(alerts)
+        self.assertEqual(out[0]["status"], "DISMISSED")
+        self.assertTrue(out[0]["raw_event"]["suppressed"])
+        self.assertEqual(out[1]["status"], "UNREVIEWED")
+
 
 if __name__ == "__main__":
     unittest.main()

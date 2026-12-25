@@ -247,6 +247,15 @@ Return a JSON object with:
             publishStreamAlerts(liveAlerts);
             counts.alerts = rawRows.length;
           }
+          if (Array.isArray(network_events) && network_events.length > 0) {
+            counts.network_events = network_events.slice(0, 500).map(ensureDeterministicEvent).length;
+          }
+          if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
+            counts.traffic_metrics = traffic_metrics.slice(0, 200).map(ensureDeterministicMetric).length;
+          }
+          if (Array.isArray(incidents) && incidents.length > 0) {
+            counts.incidents = incidents.slice(0, 100).map(ensureDeterministicIncident).length;
+          }
           return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, suppressed: suppressedCount, sse_broadcast: true, idempotent: true });
         }
         return res.status(503).json({ error: 'Supabase server client not configured.' });
@@ -311,7 +320,14 @@ Return a JSON object with:
       }
 
       const ownerId = req.actor?.userId ?? null;
-      const ownedEvents = ownerId ? stampTenantOwner(parsedEvents, ownerId) : parsedEvents;
+      const resolvedOrgId =
+        supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      const scopedEvents = parsedEvents.map((ev: Record<string, any>, idx: number) => ({
+        ...ev,
+        id: tenantScopedUuid(ownerId, ev.id, `${ownerId || ''}|pcap|${filename}|${idx}`),
+        org_id: resolvedOrgId ?? null,
+      }));
+      const ownedEvents = ownerId ? stampTenantOwner(scopedEvents, ownerId) : scopedEvents;
 
       let generatedAlerts: any[] = [];
       let correlatedIncidents: any[] = [];
@@ -365,14 +381,24 @@ Return a JSON object with:
         if (evErr) throw evErr;
 
         if (generatedAlerts.length > 0) {
-          const ownedAlerts = ownerId ? stampTenantOwner(generatedAlerts, ownerId) : generatedAlerts;
-          const activeRules = await loadActiveSuppressionRules(ownerId, null);
+          const scopedAlerts = generatedAlerts.map((a: Record<string, any>, idx: number) => ({
+            ...a,
+            id: tenantScopedUuid(ownerId, a.id, `${ownerId || ''}|pcap-alert|${filename}|${idx}`),
+            org_id: resolvedOrgId ?? null,
+          }));
+          const ownedAlerts = ownerId ? stampTenantOwner(scopedAlerts, ownerId) : scopedAlerts;
+          const activeRules = await loadActiveSuppressionRules(ownerId, resolvedOrgId);
           const { processed, liveAlerts } = applySuppressionRules(ownedAlerts, activeRules);
           await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
           publishStreamAlerts(liveAlerts);
         }
         if (correlatedIncidents.length > 0) {
-          const ownedInc = ownerId ? stampTenantOwner(correlatedIncidents, ownerId) : correlatedIncidents;
+          const scopedIncidents = correlatedIncidents.map((inc: Record<string, any>, idx: number) => ({
+            ...inc,
+            id: tenantScopedUuid(ownerId, inc.id, `${ownerId || ''}|pcap-inc|${filename}|${idx}`),
+            org_id: resolvedOrgId ?? null,
+          }));
+          const ownedInc = ownerId ? stampTenantOwner(scopedIncidents, ownerId) : scopedIncidents;
           await supabaseServer.from('incidents').upsert(ownedInc, { onConflict: 'id' });
         }
       }

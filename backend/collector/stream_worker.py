@@ -101,9 +101,76 @@ class StreamTelemetryWorker:
         self._seen_event_hashes: OrderedDict[str, float] = OrderedDict()
         self._last_rule_sync = 0.0
         self._last_reclaim_check = 0.0
+        self._last_suppression_sync = 0.0
+        self._suppression_rules: List[Dict[str, Any]] = []
         if self.supabase_client is not None:
             self.rules_engine.sync_from_supabase(self.supabase_client)
             self._last_rule_sync = time.time()
+
+    def _sync_suppression_rules(self) -> None:
+        if self.supabase_client is None:
+            return
+        now_s = time.time()
+        if now_s - self._last_suppression_sync < 60.0:
+            return
+        try:
+            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_s))
+            res = (
+                self.supabase_client.from_("alert_suppression_rules")
+                .select("*")
+                .eq("is_active", True)
+                .gt("expires_at", now_iso)
+                .execute()
+            )
+            self._suppression_rules = list(getattr(res, "data", None) or [])
+            self._last_suppression_sync = now_s
+        except Exception as err:
+            logger.debug(f"Suppression rule sync skipped: {err}")
+
+    def _apply_suppression_rules(self, alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        if not alerts or not self._suppression_rules:
+            return alerts
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        out: List[Dict[str, Any]] = []
+        for alt in alerts:
+            matched_rule = None
+            a_owner = str(alt.get("owner_id") or "")
+            a_rule = str(alt.get("rule_id") or alt.get("attack_vector") or "").strip().lower()
+            a_ip = str(alt.get("ip") or alt.get("source_ip") or "").strip()
+            a_asset = str(alt.get("asset") or alt.get("dest_ip") or "").strip().lower()
+            for r in self._suppression_rules:
+                if r.get("is_active") is False:
+                    continue
+                exp = str(r.get("expires_at") or "")
+                if exp and exp <= now_iso:
+                    continue
+                r_owner = str(r.get("owner_id") or "")
+                if r_owner and a_owner and r_owner != a_owner:
+                    continue
+                r_rule = str(r.get("rule_id") or "").strip().lower()
+                r_ip = str(r.get("source_ip") or "").strip()
+                r_asset = str(r.get("asset") or "").strip().lower()
+                if not (r_rule or r_ip or r_asset):
+                    continue
+                if r_rule and a_rule != r_rule:
+                    continue
+                if r_ip and a_ip != r_ip:
+                    continue
+                if r_asset and a_asset != r_asset:
+                    continue
+                matched_rule = r
+                break
+
+            if matched_rule:
+                raw_ev = dict(alt.get("raw_event") or {})
+                raw_ev["suppressed"] = True
+                raw_ev["suppression_rule_id"] = matched_rule.get("id")
+                raw_ev["suppression_reason"] = matched_rule.get("reason")
+                raw_ev["suppression_expires_at"] = matched_rule.get("expires_at")
+                out.append({**alt, "status": "DISMISSED", "raw_event": raw_ev})
+            else:
+                out.append(alt)
+        return out
 
     @staticmethod
     def _incident_to_db_row(incident: Dict[str, Any], owner_id: Optional[str] = None) -> Dict[str, Any]:
@@ -494,6 +561,8 @@ class StreamTelemetryWorker:
                 }
         elif self.supabase_client is not None:
             try:
+                self._sync_suppression_rules()
+                alerts_batch = self._apply_suppression_rules(alerts_batch)
                 if events_batch:
                     self.supabase_client.from_("network_events").upsert(
                         events_batch, on_conflict="id"

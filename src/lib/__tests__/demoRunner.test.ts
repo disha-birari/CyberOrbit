@@ -27,6 +27,7 @@ test('runDemoSequence loads baseline telemetry, replays 4-stage attack, and retu
   try {
     const summary = await runDemoSequence(baseUrl);
     assert.ok(String(summary.campaignId).startsWith('camp-'));
+    assert.equal(summary.baselineIngested.network_events, 2);
     assert.equal(summary.stagesReplayed, 4);
     assert.equal(summary.alertsIngested.alerts, 4);
     assert.ok(summary.accuracyReport);

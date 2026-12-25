@@ -63,7 +63,7 @@ Or push Wazuh alerts via webhook to `POST http://localhost:3000/api/wazuh/alerts
 | `npm test` | Run Node API, policy, SSE & security tests (`116/116`) |
 | `npm run demo` | One-command demo: load sample telemetry, replay a 4-stage attack & print accuracy report |
 | `npm run test:e2e` | Run Playwright end-to-end tests |
-| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests (`141/141`) |
+| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests (`142/142`) |
 | `python -m demo.run_scorecard` | Run the one-command evaluation scorecard |
 
 Screenshots and report media belong in [assets/](assets/).

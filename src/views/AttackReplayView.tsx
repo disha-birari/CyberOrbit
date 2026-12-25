@@ -100,9 +100,23 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
   const handleRunLabelledReplay = async () => {
     setEvalRunning(true);
     try {
+      const replayedLogs =
+        dataset?.events && dataset.events.length > 0
+          ? dataset.events.map((ev) => ({
+              id: ev.id,
+              label: (ev.kind === 'ALERT' ? 1 : 0) as 0 | 1,
+              source_ip: ev.sourceIp || dataset.sourceIp,
+              event_type: ev.label,
+              payload: ev.detail,
+            }))
+          : undefined;
       const res = await authorizedFetch('/api/eval/run', {
         method: 'POST',
-        body: JSON.stringify({}),
+        body: JSON.stringify(
+          replayedLogs
+            ? { logs: replayedLogs, dataset: `incident_replay:${dataset?.incidentId || 'live'}` }
+            : {}
+        ),
       });
       if (res.ok) {
         const data = await res.json();

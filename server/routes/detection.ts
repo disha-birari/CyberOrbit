@@ -177,7 +177,8 @@ export function createDetectionRouter(options: {
 
   router.post('/eval/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const rawLogs = Array.isArray(req.body?.logs) ? req.body.logs : null;
-    const labelledEvents: Array<{
+    let datasetName = 'CIC-IDS2017_labelled_replay_sample';
+    let labelledEvents: Array<{
       id: string;
       label: 0 | 1;
       event_type?: string;
@@ -187,9 +188,67 @@ export function createDetectionRouter(options: {
       protocol?: string;
       source_ip?: string;
       destination_ip?: string;
-    }> = rawLogs && rawLogs.length > 0
-      ? rawLogs
-      : [
+    }> = [];
+
+    if (rawLogs && rawLogs.length > 0) {
+      labelledEvents = rawLogs;
+      datasetName = String(req.body?.dataset || 'custom_labelled_batch');
+    } else if (supabaseServer && req.actor?.userId) {
+      try {
+        const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
+        let evQ = supabaseServer
+          .from('network_events')
+          .select('id, event_type, destination_port, protocol, source_ip, destination_ip, application')
+          .order('timestamp', { ascending: false })
+          .limit(50);
+        evQ = applyTenantOrOrgFilter(evQ, req.actor.userId, orgId);
+
+        let alQ = supabaseServer
+          .from('alerts')
+          .select('id, ip, dest_ip, destination_port, protocol, event, payload_snippet, status')
+          .order('timestamp', { ascending: false })
+          .limit(50);
+        alQ = applyTenantOrOrgFilter(alQ, req.actor.userId, orgId);
+
+        const [evRes, alRes] = await Promise.all([evQ, alQ]);
+        const liveEvents = Array.isArray(evRes.data) ? evRes.data : [];
+        const liveAlerts = Array.isArray(alRes.data) ? alRes.data : [];
+
+        if (liveEvents.length > 0 || liveAlerts.length > 0) {
+          datasetName = 'live_tenant_telemetry';
+          for (const al of liveAlerts) {
+            const isBenignDismissed = al.status === 'DISMISSED';
+            labelledEvents.push({
+              id: String(al.id),
+              label: isBenignDismissed ? 0 : 1,
+              source_ip: al.ip || undefined,
+              destination_ip: al.dest_ip || undefined,
+              destination_port: al.destination_port ?? undefined,
+              protocol: al.protocol || undefined,
+              event_type: al.event || 'alert',
+              payload: al.payload_snippet || undefined,
+            });
+          }
+          for (const ev of liveEvents) {
+            labelledEvents.push({
+              id: String(ev.id),
+              label: 0,
+              source_ip: ev.source_ip || undefined,
+              destination_ip: ev.destination_ip || undefined,
+              destination_port: ev.destination_port ?? undefined,
+              protocol: ev.protocol || undefined,
+              event_type: ev.event_type || 'network_event',
+              payload: ev.application || undefined,
+            });
+          }
+        }
+      } catch {
+        // Fall back to sample batch
+      }
+    }
+
+    if (labelledEvents.length === 0) {
+      labelledEvents = [
           {
             id: 'rep-ssh-1',
             label: 1,
@@ -239,6 +298,7 @@ export function createDetectionRouter(options: {
             query: 'api.github.com',
           },
         ];
+    }
 
     const evalRes = runSigmaRegistryAgainstEvents(sigmaRegistry, labelledEvents);
     const matchedIds = new Set(evalRes.matches.map((m) => m.eventId));
@@ -264,7 +324,7 @@ export function createDetectionRouter(options: {
     });
 
     return res.json({
-      dataset: rawLogs && rawLogs.length > 0 ? 'custom_labelled_batch' : 'CIC-IDS2017_labelled_replay_sample',
+      dataset: datasetName,
       total_events: labelledEvents.length,
       detection: {
         true_positives: tp,
@@ -488,12 +548,28 @@ export function createDetectionRouter(options: {
         }
 
         const targets = [incident.source_ip, incident.target_asset].filter(Boolean);
+        const relatedIds = Array.isArray(incident.related_alerts)
+          ? incident.related_alerts.map((r: any) => r?.id).filter(Boolean)
+          : [];
+        const startAnchor = incident.first_seen_at || incident.created_at;
+        const endAnchor = incident.resolved_at || incident.last_seen_at || incident.updated_at;
+        const windowStartIso = startAnchor
+          ? new Date(new Date(startAnchor).getTime() - 15 * 60_000).toISOString()
+          : null;
+        const windowEndIso = endAnchor
+          ? new Date(new Date(endAnchor).getTime() + 15 * 60_000).toISOString()
+          : null;
+
         let alQ = supabaseServer.from('alerts').select('*').order('timestamp', { ascending: true }).limit(50);
         alQ = applyTenantOrOrgFilter(alQ, userId, orgId);
-        if (incident.alert_id) {
+        if (relatedIds.length > 0) {
+          alQ = alQ.in('id', relatedIds);
+        } else if (incident.alert_id) {
           alQ = alQ.eq('id', incident.alert_id);
         } else if (incident.source_ip) {
           alQ = alQ.eq('ip', incident.source_ip);
+          if (windowStartIso) alQ = alQ.gte('timestamp', windowStartIso);
+          if (windowEndIso) alQ = alQ.lte('timestamp', windowEndIso);
         }
 
         let logQ = supabaseServer
@@ -512,6 +588,8 @@ export function createDetectionRouter(options: {
         actQ = applyTenantOrOrgFilter(actQ, userId, orgId);
         if (targets.length > 0) {
           actQ = actQ.in('target', targets);
+          if (windowStartIso) actQ = actQ.gte('timestamp', windowStartIso);
+          if (windowEndIso) actQ = actQ.lte('timestamp', windowEndIso);
         }
 
         const [alRes, logRes, actRes] = await Promise.all([alQ, logQ, actQ]);
