@@ -121,6 +121,39 @@ class TestMilestone3MLAndRegistry(unittest.TestCase):
             self.assertTrue(rb["ok"])
             self.assertEqual(reg.get_active_model()["version"], "1.0.0")
 
+    def test_rollback_prefers_most_recently_promoted_archived_model(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            reg_path = Path(tmpdir) / "registry.json"
+            reg = ModelRegistry(registry_path=reg_path)
+            records = [
+                {
+                    "id": "m-old-created-recent-promoted",
+                    "version": "1.0.0",
+                    "status": "archived",
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "promoted_at": "2026-03-01T00:00:00+00:00",
+                },
+                {
+                    "id": "m-new-created-old-promoted",
+                    "version": "1.1.0",
+                    "status": "archived",
+                    "created_at": "2026-02-01T00:00:00+00:00",
+                    "promoted_at": "2026-02-02T00:00:00+00:00",
+                },
+                {
+                    "id": "m-current-active",
+                    "version": "1.2.0",
+                    "status": "active",
+                    "created_at": "2026-04-01T00:00:00+00:00",
+                    "promoted_at": "2026-04-01T00:00:00+00:00",
+                },
+            ]
+            reg._save_records(records)
+
+            rb = reg.rollback_to_previous(actor="test")
+            self.assertTrue(rb["ok"])
+            self.assertEqual(reg.get_active_model()["version"], "1.0.0")
+
 
 if __name__ == "__main__":
     unittest.main()

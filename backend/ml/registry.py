@@ -149,7 +149,7 @@ class ModelRegistry:
         records = self._load_records()
         archived = sorted(
             [r for r in records if r.get("status") == "archived"],
-            key=lambda r: str(r.get("created_at", "")),
+            key=lambda r: (str(r.get("promoted_at") or ""), str(r.get("created_at") or "")),
             reverse=True,
         )
         if not archived:
