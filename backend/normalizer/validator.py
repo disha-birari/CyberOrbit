@@ -13,12 +13,10 @@ VALID_SOURCES = {
     "ebpf",
     "pcap",
     "pcap-upload",
-    "stream-worker-ml",
-    "stream-worker-ti",
-    "stream-worker-rules",
+    "stream-worker",
     "cyberorbit",
 }
-VALID_SOURCE_PREFIXES = ("zeek-", "suricata-", "wazuh-", "ebpf-")
+VALID_SOURCE_PREFIXES = ("zeek-", "suricata-", "wazuh-", "ebpf-", "stream-worker-")
 VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
 
 

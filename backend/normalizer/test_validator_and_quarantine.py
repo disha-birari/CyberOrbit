@@ -108,6 +108,10 @@ class TestValidatorAndQuarantine(unittest.TestCase):
         }
         self.assertEqual(validate_telemetry_envelope(wazuh_prefixed)["data"]["source"], "wazuh-agent-01")
 
+        for sw_src in ("stream-worker", "stream-worker-behavioral", "stream-worker-ml"):
+            sw_env = {"target_table": "alerts", "data": {**wazuh_env["data"], "id": f"sw-{sw_src}", "source": sw_src}}
+            self.assertEqual(validate_telemetry_envelope(sw_env)["data"]["source"], sw_src)
+
         bus = TelemetryStreamBus(redis_url="")
         worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=None)
         bus.publish_batch([wazuh_env])
