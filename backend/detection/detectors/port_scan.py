@@ -34,8 +34,8 @@ class PortScanDetector:
         conn_state = str(event.get("conn_state") or raw_ev.get("conn_state") or "").upper()
         ev_type = str(event.get("event_type") or "").lower()
 
-        # Focus on unanswered/rejected probes (or explicit scan/syn events)
-        if conn_state and conn_state not in FAILED_CONN_STATES and "scan" not in ev_type:
+        # Focus on unanswered/rejected probes (or explicit scan events)
+        if conn_state not in FAILED_CONN_STATES and "scan" not in ev_type:
             return None
 
         owner_id = str(event.get("owner_id") or "default")

@@ -25,6 +25,23 @@ class TestBehavioralDetectors(unittest.TestCase):
         self.assertEqual(scan_hits[0]["mitre_technique_id"], "T1046")
         self.assertGreaterEqual(len(scan_hits[0]["evidence_event_ids"]), 10)
 
+    def test_port_scan_detector_ignores_events_missing_conn_state(self):
+        suite = BehavioralDetectorSuite()
+        hits = []
+        for idx, port in enumerate(range(20, 35)):
+            ev = {
+                "id": f"ev-benign-{idx}",
+                "owner_id": "tenant-a",
+                "source_ip": "198.51.100.44",
+                "destination_ip": "10.0.0.10",
+                "destination_port": port,
+                "event_type": "http",
+            }
+            hits.extend(suite.evaluate_event(ev, ts=1000.0 + idx))
+
+        scan_hits = [h for h in hits if h["rule_id"] == "BEHAV-SCAN-001"]
+        self.assertEqual(scan_hits, [])
+
     def test_brute_force_and_success_escalation(self):
         suite = BehavioralDetectorSuite()
         hits = []
