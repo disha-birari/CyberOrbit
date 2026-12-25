@@ -217,6 +217,63 @@ export function createDefaultSigmaRegistry(): SigmaRegistryEntry[] {
         negativeEvent: { id: 'tc-dns-neg', destination_port: 53, query: 'api.github.com' },
       },
     },
+    {
+      id: 'SIGMA-NET-004',
+      title: 'Network Port Scan',
+      level: 'medium',
+      owner: 'secops-detection@cyberorbit.sec',
+      lastFiredAt: null,
+      healthStatus: 'HEALTHY',
+      enabled: true,
+      tags: ['attack.discovery', 'attack.t1046'],
+      detection: {
+        selection: { 'payload|re': '(nmap|masscan|\\b(syn|port)\\s+(stealth\\s+)?scan)' },
+        condition: 'selection',
+      },
+      testCase: {
+        description: 'Matches network port scan; ignores normal activity',
+        positiveEvent: { id: 'SIGMA-NET-004-pos', payload: 'Nmap SYN Stealth Scan probing 22,80,443' },
+        negativeEvent: { id: 'SIGMA-NET-004-neg', payload: 'Scheduled antivirus scan completed' },
+      },
+    },
+    {
+      id: 'SIGMA-AUTH-005',
+      title: 'Credential Stuffing or Password Spraying',
+      level: 'high',
+      owner: 'secops-detection@cyberorbit.sec',
+      lastFiredAt: null,
+      healthStatus: 'HEALTHY',
+      enabled: true,
+      tags: ['attack.credential_access', 'attack.t1110'],
+      detection: {
+        selection: { 'payload|re': '(credential\\s+stuffing|password\\s+spray|brute\\s*force|\\b\\d{2,}\\s+failed\\s+logins)' },
+        condition: 'selection',
+      },
+      testCase: {
+        description: 'Matches credential stuffing or password spraying; ignores normal activity',
+        positiveEvent: { id: 'SIGMA-AUTH-005-pos', payload: '420 failed logins/min, rotating User-Agent' },
+        negativeEvent: { id: 'SIGMA-AUTH-005-neg', payload: '2 failed logins then success' },
+      },
+    },
+    {
+      id: 'SIGMA-EXFIL-006',
+      title: 'Bulk Outbound Transfer to C2',
+      level: 'critical',
+      owner: 'secops-detection@cyberorbit.sec',
+      lastFiredAt: null,
+      healthStatus: 'HEALTHY',
+      enabled: true,
+      tags: ['attack.exfiltration', 'attack.t1041'],
+      detection: {
+        selection: { 'payload|re': '(outbound.{0,80}\\bc2\\b|data\\s+exfiltration)' },
+        condition: 'selection',
+      },
+      testCase: {
+        description: 'Matches bulk outbound transfer to c2; ignores normal activity',
+        positiveEvent: { id: 'SIGMA-EXFIL-006-pos', payload: '184.6 MB outbound TLS stream to external C2' },
+        negativeEvent: { id: 'SIGMA-EXFIL-006-neg', payload: 'Outbound backup to approved storage' },
+      },
+    },
   ];
 
   return seed.map(verifySigmaRuleTestCase);

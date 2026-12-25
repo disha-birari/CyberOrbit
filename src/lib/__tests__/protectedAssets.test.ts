@@ -98,6 +98,7 @@ test('2. Playbooks router refuses to queue BLOCK_IP for protected targets while 
 
 test('3. /api/response-actions/recommend refuses protected targets and custom protected CIDRs with 403', async () => {
   const { createApiApp } = await import('../../../server');
+  process.env.REQUIRE_API_AUTH = 'false';
   const app = createApiApp();
   await withServer(app, async (baseUrl) => {
     // Default protected loopback

@@ -17,6 +17,17 @@ import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';
 import { applySuppressionRules, type SuppressionRule } from '../lib/suppression';
 
+/** Apply the same tenant scoping to alert references as to the alerts themselves. */
+function scopeAlertRefs(ownerId: string | null | undefined, inc: Record<string, any>) {
+  const scope = (id: unknown) => tenantScopedUuid(ownerId, id, String(id));
+  return {
+    ...(Array.isArray(inc.related_alerts)
+      ? { related_alerts: inc.related_alerts.map((r: any) => (r?.id ? { ...r, id: scope(r.id) } : r)) }
+      : {}),
+    ...(inc.alert_id ? { alert_id: scope(inc.alert_id) } : {}),
+  };
+}
+
 export function createIngestRouter(options: {
   supabaseServer: SupabaseClient | null;
   requireApiAuth: boolean;
@@ -232,6 +243,7 @@ Return a JSON object with:
         const seed = `${resolvedOwnerId || ''}|incident|${safeInc.title || ''}|${safeInc.source_ip || ''}|${safeInc.created_at || ''}|${idx}`;
         return {
           ...safeInc,
+          ...scopeAlertRefs(resolvedOwnerId, safeInc),
           id: tenantScopedUuid(resolvedOwnerId, safeInc.id, seed),
           org_id: resolvedOrgId ?? null,
         };
@@ -402,6 +414,7 @@ Return a JSON object with:
         if (correlatedIncidents.length > 0) {
           const scopedIncidents = correlatedIncidents.map((inc: Record<string, any>, idx: number) => ({
             ...inc,
+            ...scopeAlertRefs(ownerId, inc),
             id: tenantScopedUuid(ownerId, inc.id, `${ownerId || ''}|pcap-inc|${filename}|${idx}`),
             org_id: resolvedOrgId ?? null,
           }));
@@ -428,7 +441,7 @@ Return a JSON object with:
 
   router.get('/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const subscriberUserId = req.actor?.userId ? String(req.actor.userId) : null;
-    const subscriberOrgId =
+    let subscriberOrgId =
       supabaseServer && subscriberUserId ? await resolveActiveOrgId(supabaseServer, subscriberUserId) : null;
 
     res.setHeader('Content-Type', 'text/event-stream');
@@ -460,7 +473,11 @@ Return a JSON object with:
     };
 
     alertStreamEmitter.on('alert', onAlert);
-    const keepalive = setInterval(() => {
+    const keepalive = setInterval(async () => {
+      // Re-check membership so removed or switched users stop receiving the old team's alerts.
+      if (supabaseServer && subscriberUserId) {
+        subscriberOrgId = await resolveActiveOrgId(supabaseServer, subscriberUserId);
+      }
       try {
         res.write(': keepalive\n\n');
       } catch {

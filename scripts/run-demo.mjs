@@ -57,6 +57,9 @@ export async function runDemoSequence(baseUrl) {
     headers,
     body: JSON.stringify({ mode: 'kill_chain' }),
   });
+  if (simRes.status === 401) {
+    throw new Error('The running server requires login. Stop it and run "npm run demo" again.');
+  }
   const campaign = await simRes.json();
   const stages = Array.isArray(campaign.stages) ? campaign.stages : [];
 
@@ -145,6 +148,7 @@ async function main() {
         ...process.env,
         REQUIRE_API_AUTH: 'false',
         ALLOW_UNAUTH_LOCAL_DEV: 'true',
+        HOST: '127.0.0.1',
       },
     });
     const ready = await waitForHealth(targetUrl, 25_000);

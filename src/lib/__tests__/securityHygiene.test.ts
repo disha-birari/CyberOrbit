@@ -18,6 +18,7 @@ test('2. /api/ingest/pcap enforces 5 MiB upload limit and rejects malformed PCAP
   const { createApiApp, MAX_PCAP_UPLOAD_BYTES } = await import('../../../server');
   const prevAuth = process.env.ALLOW_UNAUTH_LOCAL_DEV;
   process.env.ALLOW_UNAUTH_LOCAL_DEV = 'true';
+  process.env.REQUIRE_API_AUTH = 'false';
   const app = createApiApp();
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

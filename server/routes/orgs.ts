@@ -110,7 +110,8 @@ export function createOrgsRouter(options: {
     if (userIds.length > 0) {
       const { data: profs } = await supabaseServer
         .from('user_profiles')
-        .select('id, user_id, email, name');
+        .select('id, user_id, email, name')
+        .or(`id.in.(${userIds.join(',')}),user_id.in.(${userIds.join(',')})`);
       for (const p of profs || []) {
         if (p.id) profilesById[p.id] = { email: p.email, name: p.name };
         if (p.user_id) profilesById[p.user_id] = { email: p.email, name: p.name };
@@ -154,6 +155,15 @@ export function createOrgsRouter(options: {
     if (!targetUserId) {
       return res.status(404).json({ error: `No registered CyberOrbit user found with email ${email}. Ask them to sign up first.` });
     }
+    const { data: existing } = await supabaseServer
+      .from('organization_members')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', targetUserId)
+      .maybeSingle();
+    if (requester.role !== 'ADMIN' && (invitedRole === 'ADMIN' || existing?.role === 'ADMIN')) {
+      return res.status(403).json({ error: 'Only an ADMIN can grant or change the ADMIN role.' });
+    }
     const { error: upsertErr } = await supabaseServer
       .from('organization_members')
       .upsert([{ org_id: orgId, user_id: targetUserId, role: invitedRole }], { onConflict: 'org_id,user_id' });
@@ -168,7 +178,7 @@ export function createOrgsRouter(options: {
     }
     await supabaseServer.from('audit_logs').insert([
       {
-        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: crypto.randomUUID(),
         user: req.actor.email || 'admin',
         action: 'USER_ROLE_CHANGED',
         entity: `${orgId}:${email}`,
@@ -211,7 +221,7 @@ export function createOrgsRouter(options: {
     }
     await supabaseServer.from('audit_logs').insert([
       {
-        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: crypto.randomUUID(),
         user: req.actor.email || 'admin',
         action: 'USER_ROLE_CHANGED',
         entity: `${orgId}:${userId}`,

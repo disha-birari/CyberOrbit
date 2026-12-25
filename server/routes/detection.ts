@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -498,32 +497,6 @@ export function createDetectionRouter(options: {
       return safeErrorResponse(res, 500, 'Failed to load entity dossier.', err);
     }
   });
-
-  // Server-Sent Events (SSE) Real-Time Alert Stream & Wazuh Webhook
-  const alertStreamEmitter = new EventEmitter();
-  alertStreamEmitter.setMaxListeners(100);
-  const recentStreamAlerts: any[] = [];
-  const seenStreamAlertIds = new Set<string>();
-
-  function publishStreamAlerts(rows: any[]) {
-    for (const row of rows) {
-      if (!row || typeof row !== 'object') continue;
-      const key = String(row.id || '');
-      if (key && seenStreamAlertIds.has(key)) {
-        continue; // Idempotent replay: do not re-broadcast duplicate alert IDs over SSE
-      }
-      if (key) {
-        seenStreamAlertIds.add(key);
-        if (seenStreamAlertIds.size > 500) {
-          const oldest = seenStreamAlertIds.values().next().value;
-          if (oldest) seenStreamAlertIds.delete(oldest);
-        }
-      }
-      recentStreamAlerts.unshift(row);
-      if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
-      alertStreamEmitter.emit('alert', row);
-    }
-  }
 
   // Chronological Case Timeline for an Incident (alerts -> decisions -> actions)
   router.get(

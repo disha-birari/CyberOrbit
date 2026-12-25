@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events';
 import express from 'express';
 import path from 'path';
 import { GoogleGenAI } from '@google/genai';
@@ -23,6 +22,9 @@ import {
   MAX_PCAP_UPLOAD_BYTES,
   tenantScopedUuid,
 } from './server/lib/helpers';
+import { createAuthRouter } from './server/routes/auth';
+import { createAlertStream } from './server/lib/alertStream';
+import { createAuditPersister, VALID_AUDIT_ACTIONS } from './server/lib/auditLog';
 import { createHealthRouter } from './server/routes/health';
 import { createOrgsRouter } from './server/routes/orgs';
 import { createSensorsRouter } from './server/routes/sensors';
@@ -37,7 +39,6 @@ import { createSuppressionRouter } from './server/routes/suppression';
 import { DEFAULT_PROTECTED_ASSETS, type ProtectedAssetEntry } from './server/lib/cidr';
 import { isSuppressionRuleActive, type SuppressionRule } from './server/lib/suppression';
 import { LlmGateway } from './server/llm/gateway';
-import { computeAuditRowHash } from './server/policy/engine';
 
 dotenv.config();
 
@@ -124,20 +125,6 @@ export function createApiApp() {
 
   app.use('/api', apiRateLimiter, validateApiBaseline, verifySupabaseJwt);
 
-  // Authenticated Role & Tenant Scope Introspection
-  app.get('/api/auth/me', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const userId = req.actor?.userId ?? null;
-    const orgId = supabaseServer && userId ? await resolveActiveOrgId(supabaseServer, userId) : null;
-    return res.json({
-      authenticated: Boolean(req.actor),
-      user_id: userId,
-      email: req.actor?.email ?? null,
-      role: req.actor?.role ?? 'ANALYST',
-      org_id: orgId,
-      tenant_scoped: Boolean(userId),
-    });
-  });
-
   // Shared Response, Audit & SSE Stream State
   const memoryResponseActions: any[] = [];
   const memoryAuditLogs: any[] = [];
@@ -145,31 +132,6 @@ export function createApiApp() {
   const memorySuppressionRules: SuppressionRule[] = [];
   const soarWebhookUrl = (process.env.SOAR_WEBHOOK_URL || '').trim();
   const enableActiveContainment = process.env.ENABLE_ACTIVE_CONTAINMENT === 'true';
-
-  const alertStreamEmitter = new EventEmitter();
-  alertStreamEmitter.setMaxListeners(100);
-  const recentStreamAlerts: any[] = [];
-  const seenStreamAlertIds = new Set<string>();
-
-  function publishStreamAlerts(rows: any[]) {
-    for (const row of rows) {
-      if (!row || typeof row !== 'object') continue;
-      const key = String(row.id || '');
-      if (key && seenStreamAlertIds.has(key)) {
-        continue;
-      }
-      if (key) {
-        seenStreamAlertIds.add(key);
-        if (seenStreamAlertIds.size > 500) {
-          const oldest = seenStreamAlertIds.values().next().value;
-          if (oldest) seenStreamAlertIds.delete(oldest);
-        }
-      }
-      recentStreamAlerts.unshift(row);
-      if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
-      alertStreamEmitter.emit('alert', row);
-    }
-  }
 
   async function loadActiveSuppressionRules(
     ownerId?: string | null,
@@ -267,64 +229,11 @@ export function createApiApp() {
     }
   }
 
-  const VALID_AUDIT_ACTIONS = [
-    'LOGIN',
-    'ALERT_ACKNOWLEDGED',
-    'ALERT_STATUS_CHANGED',
-    'ALERT_NOTE_ADDED',
-    'INCIDENT_CREATED',
-    'INCIDENT_UPDATED',
-    'INCIDENT_RESOLVED',
-    'RULE_CREATED',
-    'RULE_UPDATED',
-    'AI_ANALYSIS_GENERATED',
-    'RESPONSE_REQUESTED',
-    'RESPONSE_APPROVED',
-    'RESPONSE_REJECTED',
-  ];
-
-  async function persistAuditEntry(entry: Record<string, any>) {
-    let prevHash: string | null = null;
-    if (supabaseServer) {
-      try {
-        let prevQ = supabaseServer
-          .from('audit_logs')
-          .select('row_hash')
-          .not('row_hash', 'is', null)
-          .order('timestamp', { ascending: false })
-          .limit(1);
-        if (entry.owner_id) prevQ = prevQ.eq('owner_id', entry.owner_id);
-        const { data: prevRows } = await prevQ;
-        if (Array.isArray(prevRows) && prevRows[0]?.row_hash) {
-          prevHash = String(prevRows[0].row_hash);
-        }
-      } catch {
-        // Non-fatal if migration 017 not yet applied
-      }
-    } else {
-      const prevMem = memoryAuditLogs.find(
-        (m) => (!entry.owner_id || m.owner_id === entry.owner_id) && m.row_hash
-      );
-      prevHash = prevMem?.row_hash ? String(prevMem.row_hash) : null;
-    }
-
-    const rowHash = computeAuditRowHash(entry, prevHash);
-    const chainedEntry = { ...entry, prev_hash: prevHash, row_hash: rowHash };
-
-    if (supabaseServer) {
-      try {
-        const { error } = await supabaseServer.from('audit_logs').insert([chainedEntry]);
-        if (!error) return;
-        await supabaseServer.from('audit_logs').insert([entry]);
-        return;
-      } catch {
-        // Fallback to memory buffer if offline
-      }
-    }
-    memoryAuditLogs.unshift(chainedEntry);
-  }
+  const { alertStreamEmitter, recentStreamAlerts, publishStreamAlerts } = createAlertStream();
+  const persistAuditEntry = createAuditPersister(supabaseServer, memoryAuditLogs);
 
   // Mount Domain Routers
+  app.use('/api', createAuthRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createAiRouter({ supabaseServer, requireApiAuth, ai, llmGateway, geminiModel, parseGeminiJson }));
   app.use('/api', createIngestRouter({
     supabaseServer,
@@ -404,8 +313,9 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  const HOST = process.env.HOST || '0.0.0.0';
+  app.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT}`);
   });
 }
 

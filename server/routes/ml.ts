@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -104,7 +105,7 @@ export function createMlRouter(options: {
     }
     await supabaseServer.from('audit_logs').insert([
       {
-        id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        id: crypto.randomUUID(),
         user: req.actor?.email || 'analyst',
         action: 'ALERT_STATUS_CHANGED',
         entity: alertId,

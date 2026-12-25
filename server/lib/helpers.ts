@@ -43,7 +43,8 @@ export function canStreamAlertToSubscriber(
   if (!subscriberUserId && !subscriberOrgId) {
     return !rowOwnerId && !rowOrgId;
   }
-  if (subscriberOrgId && rowOrgId) {
+  // A team alert goes only to that team, even if the subscriber originally created it.
+  if (rowOrgId) {
     return rowOrgId === subscriberOrgId;
   }
   if (subscriberUserId && rowOwnerId) {

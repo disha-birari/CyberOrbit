@@ -202,7 +202,7 @@ export function createPlaybooksRouter(options: {
       let protectedReason: string | null = null;
 
       if (pb.action_auto_create_incident && supabaseServer && req.actor?.userId) {
-        incidentId = `inc-pb-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        incidentId = crypto.randomUUID();
         await supabaseServer.from('incidents').insert([
           {
             id: incidentId,
