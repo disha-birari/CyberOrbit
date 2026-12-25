@@ -13,6 +13,7 @@ import {
   createRateLimiter,
   createSupabaseAuthMiddleware,
   embedResolvedIncident,
+  isOrgMember,
   requireRole,
   resolveActiveOrgId,
   resolveIngestOwnerId,
@@ -2711,6 +2712,13 @@ Return a JSON object with:
     const orgId = typeof req.body?.org_id === 'string' && req.body.org_id ? req.body.org_id : null;
     const nowIso = new Date().toISOString();
 
+    if (supabaseServer && ownerId && orgId) {
+      const member = await isOrgMember(supabaseServer, ownerId, orgId);
+      if (!member) {
+        return res.status(403).json({ error: 'Forbidden: not a member of the requested organization.' });
+      }
+    }
+
     let saved = {
       enabled,
       cadence,
@@ -2757,7 +2765,7 @@ Return a JSON object with:
       return res.status(400).json({ error: 'Invalid entity target.' });
     }
 
-    const orgId = typeof req.query.org_id === 'string' && req.query.org_id.trim()
+    const requestedOrgId = typeof req.query.org_id === 'string' && req.query.org_id.trim()
       ? req.query.org_id.trim()
       : null;
 
@@ -2773,8 +2781,18 @@ Return a JSON object with:
     }
 
     try {
+      const userId = req.actor?.userId ?? null;
+      if (requestedOrgId) {
+        const member = await isOrgMember(supabaseServer, userId, requestedOrgId);
+        if (!member) {
+          return res.status(403).json({ error: 'Forbidden: not a member of the requested organization.' });
+        }
+      }
+      const activeOrgId = requestedOrgId || (await resolveActiveOrgId(supabaseServer, userId));
       const scopeOrg = <T extends { eq: (col: string, val: string) => T }>(q: T): T =>
-        orgId ? q.eq('org_id', orgId) : q;
+        requestedOrgId
+          ? q.eq('org_id', requestedOrgId)
+          : applyTenantOrOrgFilter(q, userId, activeOrgId);
 
       const [evRes, alRes, incRes, intelRes, actRes] = await Promise.all([
         scopeOrg(

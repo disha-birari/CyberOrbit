@@ -388,19 +388,54 @@ export function stampTenantOwner<T extends Record<string, any>>(
     .map((r) => ({ ...r, owner_id: ownerId }));
 }
 
+export async function isOrgMember(
+  supabaseClient: any,
+  userId?: string | null,
+  orgId?: string | null
+): Promise<boolean> {
+  if (!supabaseClient || !userId || !orgId) return false;
+  try {
+    const { data } = await supabaseClient
+      .from('organization_members')
+      .select('org_id')
+      .eq('org_id', orgId)
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
+    return Boolean(data?.org_id);
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveActiveOrgId(
   supabaseClient: any,
   userId?: string | null
 ): Promise<string | null> {
   if (!supabaseClient || !userId) return null;
   try {
-    const { data } = await supabaseClient
+    const { data: profile } = await supabaseClient
       .from('user_profiles')
       .select('org_id')
       .or(`id.eq.${userId},user_id.eq.${userId}`)
       .limit(1)
       .maybeSingle();
-    return data?.org_id ? String(data.org_id) : null;
+
+    const preferredOrgId = profile?.org_id ? String(profile.org_id) : null;
+
+    if (preferredOrgId) {
+      const member = await isOrgMember(supabaseClient, userId, preferredOrgId);
+      return member ? preferredOrgId : null;
+    }
+
+    const { data: fallbackMembership } = await supabaseClient
+      .from('organization_members')
+      .select('org_id')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    return fallbackMembership?.org_id ? String(fallbackMembership.org_id) : null;
   } catch {
     return null;
   }

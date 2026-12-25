@@ -4,6 +4,8 @@ import express from 'express';
 import {
   applyTenantOrOrgFilter,
   hashCollectorToken,
+  isOrgMember,
+  resolveActiveOrgId,
   resolveIngestOwnerId,
   stampTenantOwner,
 } from '../serverSecurity';
@@ -252,4 +254,28 @@ test('5. ML router scopes ML alerts and feedback updates to authenticated tenant
     assert.equal(fbResp.status, 404);
     assert.equal(seed.alerts[1].status, 'OPEN');
   });
+});
+
+test('6. resolveActiveOrgId verifies real organization_members membership before returning org_id', async () => {
+  const db = createTenantMockSupabase({
+    user_profiles: [
+      { id: 'user-stale', user_id: 'user-stale', org_id: 'org-team-b' },
+      { id: 'user-valid', user_id: 'user-valid', org_id: 'org-team-a' },
+      { id: 'user-noprofileorg', user_id: 'user-noprofileorg', org_id: null },
+    ],
+    organization_members: [
+      { org_id: 'org-team-a', user_id: 'user-valid', role: 'ANALYST', created_at: '2026-01-01T00:00:00Z' },
+      { org_id: 'org-team-a', user_id: 'user-noprofileorg', role: 'ANALYST', created_at: '2026-01-02T00:00:00Z' },
+    ],
+  });
+
+  // Stale/forged user_profiles.org_id without organization_members row must return null
+  assert.equal(await resolveActiveOrgId(db, 'user-stale'), null);
+  // Verified member gets their active org_id
+  assert.equal(await resolveActiveOrgId(db, 'user-valid'), 'org-team-a');
+  // Member without user_profiles.org_id still resolves via organization_members
+  assert.equal(await resolveActiveOrgId(db, 'user-noprofileorg'), 'org-team-a');
+  // Direct membership check blocks cross-team org_id parameter spoofing
+  assert.equal(await isOrgMember(db, 'user-valid', 'org-team-a'), true);
+  assert.equal(await isOrgMember(db, 'user-stale', 'org-team-b'), false);
 });
