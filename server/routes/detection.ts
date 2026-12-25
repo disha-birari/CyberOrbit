@@ -21,6 +21,7 @@ import {
   verifySigmaRuleTestCase,
 } from '../lib/sigmaRegistry';
 import { computeDetectionCoverage } from '../lib/detectionCoverage';
+import { buildIncidentCaseTimeline } from '../lib/caseTimeline';
 import type { LlmGateway } from '../llm/gateway';
 import { runGroundedInvestigation } from '../llm/investigator';
 
@@ -468,6 +469,76 @@ export function createDetectionRouter(options: {
       alertStreamEmitter.emit('alert', row);
     }
   }
+
+  // Chronological Case Timeline for an Incident (alerts -> decisions -> actions)
+  router.get(
+    '/incidents/:id/timeline',
+    requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth),
+    async (req: AuthenticatedRequest, res) => {
+      const incidentId = String(req.params.id || '').trim();
+      if (!incidentId) {
+        return res.status(400).json({ error: 'Incident ID is required.' });
+      }
+      if (!supabaseServer) {
+        return res.json({ incident_id: incidentId, timeline: [] });
+      }
+
+      try {
+        const userId = req.actor?.userId ?? null;
+        const orgId = await resolveActiveOrgId(supabaseServer, userId);
+
+        let incQ = supabaseServer.from('incidents').select('*').eq('id', incidentId).limit(1);
+        incQ = applyTenantOrOrgFilter(incQ, userId, orgId);
+        const { data: incRows, error: incErr } = await incQ;
+        if (incErr) {
+          return safeErrorResponse(res, 500, 'Failed to fetch incident.', incErr);
+        }
+        const incident = Array.isArray(incRows) ? incRows[0] : null;
+        if (!incident) {
+          return res.status(404).json({ error: 'Incident not found.' });
+        }
+
+        const targets = [incident.source_ip, incident.target_asset].filter(Boolean);
+        let alQ = supabaseServer.from('alerts').select('*').order('timestamp', { ascending: true }).limit(50);
+        alQ = applyTenantOrOrgFilter(alQ, userId, orgId);
+        if (incident.alert_id) {
+          alQ = alQ.eq('id', incident.alert_id);
+        } else if (incident.source_ip) {
+          alQ = alQ.eq('ip', incident.source_ip);
+        }
+
+        let logQ = supabaseServer
+          .from('audit_logs')
+          .select('*')
+          .eq('entity', incidentId)
+          .order('timestamp', { ascending: true })
+          .limit(50);
+        logQ = applyTenantOrOrgFilter(logQ, userId, orgId);
+
+        let actQ = supabaseServer
+          .from('response_actions')
+          .select('*')
+          .order('timestamp', { ascending: true })
+          .limit(50);
+        actQ = applyTenantOrOrgFilter(actQ, userId, orgId);
+        if (targets.length > 0) {
+          actQ = actQ.in('target', targets);
+        }
+
+        const [alRes, logRes, actRes] = await Promise.all([alQ, logQ, actQ]);
+        const timeline = buildIncidentCaseTimeline({
+          incident,
+          alerts: Array.isArray(alRes.data) ? alRes.data : [],
+          auditLogs: Array.isArray(logRes.data) ? logRes.data : [],
+          responseActions: Array.isArray(actRes.data) ? actRes.data : [],
+        });
+
+        return res.json({ incident_id: incidentId, timeline });
+      } catch (err: any) {
+        return safeErrorResponse(res, 500, 'Failed to build case timeline.', err);
+      }
+    }
+  );
 
   return router;
 }

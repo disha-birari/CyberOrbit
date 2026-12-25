@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
+import { authorizedFetch } from '../lib/apiClient';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { buildIncidentCaseTimeline, type CaseTimelineEntry } from '../../server/lib/caseTimeline';
 import {
   X,
   Shield,
@@ -36,6 +38,24 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   const { profile, permissions } = useAuth();
   const [analysts, setAnalysts] = useState<string[]>(['Unassigned']);
   const [busy, setBusy] = useState(false);
+  const [caseTimeline, setCaseTimeline] = useState<CaseTimelineEntry[]>([]);
+
+  useEffect(() => {
+    if (!incident) return;
+    setCaseTimeline(buildIncidentCaseTimeline({ incident }));
+    let active = true;
+    authorizedFetch(`/api/incidents/${encodeURIComponent(incident.id)}/timeline`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.timeline) && data.timeline.length > 0) {
+          setCaseTimeline(data.timeline);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [incident]);
 
   useEffect(() => {
     if (!incident) return;
@@ -501,6 +521,50 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Chronological Case Timeline (Alerts -> Decisions -> Actions) */}
+          <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs">
+            <h3 className="text-xs font-bold text-[#6c8582] uppercase tracking-wider mb-3 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#2d9d78]" />
+              <span>Case Timeline — Alerts, Decisions & Actions ({caseTimeline.length})</span>
+            </h3>
+            {caseTimeline.length === 0 ? (
+              <p className="text-xs text-[#6c8582] m-0">No chronological events recorded for this incident yet.</p>
+            ) : (
+              <div className="space-y-2.5 border-l-2 border-[#d4deda] pl-4 ml-1.5">
+                {caseTimeline.map((item) => {
+                  const badgeStyle =
+                    item.kind === 'ALERT'
+                      ? 'bg-[#fde8e8] text-[#d94b4b]'
+                      : item.kind === 'ACTION'
+                        ? 'bg-[#f3e5f5] text-[#8e24aa]'
+                        : 'bg-[#e3f2fd] text-[#1976d2]';
+                  return (
+                    <div key={`${item.kind}-${item.id}`} className="bg-[#f7faf9] rounded-xl p-3 border border-[#e3ebe8]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase ${badgeStyle}`}>
+                            {item.kind}
+                          </span>
+                          <span className="text-xs font-bold text-[#253835]">{item.title}</span>
+                        </div>
+                        <span className="font-mono-code text-[11px] text-[#6c8582]">
+                          {new Date(item.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#6c8582] mt-1 mb-0 font-mono-code break-words">
+                        {item.detail}
+                      </p>
+                      <div className="text-[10px] text-[#6c8582] mt-1">
+                        Status: <span className="font-semibold text-[#334d4a]">{item.status_or_severity}</span>
+                        {item.actor ? ` · Actor: ${item.actor}` : ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>
