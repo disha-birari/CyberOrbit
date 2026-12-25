@@ -36,9 +36,11 @@ def compute_event_hash(record: Dict[str, Any]) -> str:
     replayed or redelivered events deduplicate cleanly.
     """
     key_obj = {
+        "owner_id": str(record.get("owner_id") or "").strip(),
         "source": str(record.get("source") or "unknown").strip().lower(),
         "ts": str(record.get("timestamp") or record.get("detected_at") or "").strip(),
         "src_ip": str(record.get("source_ip") or record.get("ip") or "").strip(),
+        "src_port": record.get("source_port"),
         "dst_ip": str(record.get("destination_ip") or record.get("dest_ip") or "").strip(),
         "dst_port": record.get("destination_port"),
         "event_type": str(

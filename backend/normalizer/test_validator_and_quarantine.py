@@ -115,6 +115,16 @@ class TestValidatorAndQuarantine(unittest.TestCase):
         self.assertEqual(res["quarantined"], 0)
         self.assertEqual(res["acked"], 1)
 
+    def test_event_hash_separates_tenants_and_source_ports(self):
+        base = self._valid_envelope()["data"]
+        other_tenant = {**base, "owner_id": "tenant-b"}
+        other_port = {**base, "source_port": 51235}
+
+        h_base = compute_event_hash(base)
+        self.assertNotEqual(h_base, compute_event_hash(other_tenant))
+        self.assertNotEqual(h_base, compute_event_hash(other_port))
+        self.assertEqual(h_base, compute_event_hash(dict(base)))
+
 
 if __name__ == "__main__":
     unittest.main()
