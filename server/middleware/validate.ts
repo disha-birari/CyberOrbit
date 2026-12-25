@@ -166,4 +166,11 @@ export const ApiSchemas = {
     cadence: z.enum(['daily', 'weekly']).optional(),
     org_id: z.string().trim().max(128).optional().nullable(),
   }),
+  suppressionRule: z.object({
+    rule_id: z.string().trim().max(128).optional().nullable(),
+    source_ip: z.string().trim().max(128).optional().nullable(),
+    asset: z.string().trim().max(128).optional().nullable(),
+    reason: z.string().trim().min(3, 'Suppression reason (min 3 chars) is required.').max(300),
+    expires_at: z.string().trim().min(1, 'expires_at ISO timestamp is required.').max(64),
+  }),
 };

@@ -33,7 +33,9 @@ import { createIngestRouter } from './server/routes/ingest';
 import { createResponseRouter } from './server/routes/response';
 import { createDetectionRouter } from './server/routes/detection';
 import { createReportsRouter } from './server/routes/reports';
+import { createSuppressionRouter } from './server/routes/suppression';
 import { DEFAULT_PROTECTED_ASSETS, type ProtectedAssetEntry } from './server/lib/cidr';
+import { isSuppressionRuleActive, type SuppressionRule } from './server/lib/suppression';
 import { LlmGateway } from './server/llm/gateway';
 import { computeAuditRowHash } from './server/policy/engine';
 
@@ -140,6 +142,7 @@ export function createApiApp() {
   const memoryResponseActions: any[] = [];
   const memoryAuditLogs: any[] = [];
   const memoryProtectedAssets: Array<ProtectedAssetEntry & { owner_id?: string | null }> = [];
+  const memorySuppressionRules: SuppressionRule[] = [];
   const soarWebhookUrl = (process.env.SOAR_WEBHOOK_URL || '').trim();
   const enableActiveContainment = process.env.ENABLE_ACTIVE_CONTAINMENT === 'true';
 
@@ -166,6 +169,35 @@ export function createApiApp() {
       if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
       alertStreamEmitter.emit('alert', row);
     }
+  }
+
+  async function loadActiveSuppressionRules(
+    ownerId?: string | null,
+    orgId?: string | null
+  ): Promise<SuppressionRule[]> {
+    const nowMs = Date.now();
+    if (supabaseServer) {
+      try {
+        let q = supabaseServer
+          .from('alert_suppression_rules')
+          .select('*')
+          .eq('is_active', true)
+          .gt('expires_at', new Date(nowMs).toISOString());
+        q = applyTenantOrOrgFilter(q, ownerId, orgId);
+        const { data } = await q;
+        if (Array.isArray(data)) {
+          return (data as SuppressionRule[]).filter((r) => isSuppressionRuleActive(r, nowMs));
+        }
+      } catch {
+        // Non-fatal if migration 019 not yet applied
+      }
+      return [];
+    }
+    return memorySuppressionRules.filter(
+      (r) =>
+        isSuppressionRuleActive(r, nowMs) &&
+        (!ownerId || r.owner_id === ownerId || (orgId && r.org_id === orgId))
+    );
   }
 
   async function loadProtectedAssets(ownerId?: string | null): Promise<ProtectedAssetEntry[]> {
@@ -304,6 +336,7 @@ export function createApiApp() {
     recentStreamAlerts,
     alertStreamEmitter,
     canStreamAlertToSubscriber,
+    loadActiveSuppressionRules,
   }));
   app.use('/api', createResponseRouter({
     supabaseServer,
@@ -321,6 +354,7 @@ export function createApiApp() {
   }));
   app.use('/api', createDetectionRouter({ supabaseServer, requireApiAuth, memoryResponseActions, llmGateway }));
   app.use('/api', createReportsRouter({ supabaseServer, requireApiAuth, ai, geminiModel, dispatchSoarWebhook }));
+  app.use('/api', createSuppressionRouter({ supabaseServer, requireApiAuth, memorySuppressionRules, persistAuditEntry }));
   app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createSensorsRouter({ supabaseServer, requireApiAuth }));

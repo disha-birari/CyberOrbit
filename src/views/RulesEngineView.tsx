@@ -61,6 +61,91 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   const [nlPrompt, setNlPrompt] = useState('');
   const [nlGenerating, setNlGenerating] = useState(false);
 
+  // Alert Suppression Rules state
+  interface SuppressionRuleItem {
+    id: string;
+    rule_id?: string | null;
+    source_ip?: string | null;
+    asset?: string | null;
+    reason: string;
+    expires_at: string;
+    created_by: string;
+  }
+  const [suppressionRules, setSuppressionRules] = useState<SuppressionRuleItem[]>([]);
+  const [supRuleId, setSupRuleId] = useState('');
+  const [supSourceIp, setSupSourceIp] = useState('');
+  const [supAsset, setSupAsset] = useState('');
+  const [supReason, setSupReason] = useState('');
+  const [supDays, setSupDays] = useState(7);
+  const [supError, setSupError] = useState<string | null>(null);
+  const [supSaving, setSupSaving] = useState(false);
+
+  const loadSuppressionRules = useCallback(async () => {
+    try {
+      const res = await authorizedFetch('/api/suppression-rules');
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.rules)) setSuppressionRules(data.rules);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSuppressionRules();
+  }, [loadSuppressionRules]);
+
+  const handleCreateSuppressionRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSupError(null);
+    if (!supRuleId.trim() && !supSourceIp.trim() && !supAsset.trim()) {
+      setSupError('Provide at least one matcher: Rule ID, Source IP, or Asset.');
+      return;
+    }
+    if (supReason.trim().length < 3) {
+      setSupError('Provide a reason (minimum 3 characters).');
+      return;
+    }
+    setSupSaving(true);
+    try {
+      const expiresAt = new Date(Date.now() + Math.max(1, supDays) * 86_400_000).toISOString();
+      const res = await authorizedFetch('/api/suppression-rules', {
+        method: 'POST',
+        body: JSON.stringify({
+          rule_id: supRuleId.trim() || null,
+          source_ip: supSourceIp.trim() || null,
+          asset: supAsset.trim() || null,
+          reason: supReason.trim(),
+          expires_at: expiresAt,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setSupRuleId('');
+      setSupSourceIp('');
+      setSupAsset('');
+      setSupReason('');
+      await loadSuppressionRules();
+    } catch (err: any) {
+      setSupError(err?.message || 'Failed to create suppression rule.');
+    } finally {
+      setSupSaving(false);
+    }
+  };
+
+  const handleDeleteSuppressionRule = async (id: string) => {
+    try {
+      const res = await authorizedFetch(`/api/suppression-rules/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setSuppressionRules((prev) => prev.filter((r) => r.id !== id));
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
   const handleGenerateRule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nlPrompt.trim()) return;
@@ -812,6 +897,110 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Alert Suppression Rules (Mute harmless alerts with reason & expiry) */}
+      <div className="bg-white rounded-[32px] p-6 border border-[#d4deda] shadow-sm space-y-4">
+        <div className="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h3 className="font-display text-base font-extrabold text-[#253835] m-0">
+              Alert Suppression Rules (Mute with Reason & Expiry)
+            </h3>
+            <p className="text-xs text-[#6c8582] mt-0.5 m-0">
+              Automatically mute known harmless alerts matching a Rule ID, Source IP, or Asset until the expiry date.
+            </p>
+          </div>
+          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#eef2f0] text-[#334d4a]">
+            {suppressionRules.length} active
+          </span>
+        </div>
+
+        <form onSubmit={handleCreateSuppressionRule} className="grid grid-cols-1 md:grid-cols-6 gap-2.5">
+          <input
+            type="text"
+            value={supRuleId}
+            onChange={(e) => setSupRuleId(e.target.value)}
+            placeholder="Rule ID (e.g. SIGMA-001)"
+            className="border border-[#d4deda] rounded-xl px-3 py-2 text-xs text-[#253835] outline-none"
+          />
+          <input
+            type="text"
+            value={supSourceIp}
+            onChange={(e) => setSupSourceIp(e.target.value)}
+            placeholder="Source IP (optional)"
+            className="border border-[#d4deda] rounded-xl px-3 py-2 text-xs text-[#253835] outline-none"
+          />
+          <input
+            type="text"
+            value={supAsset}
+            onChange={(e) => setSupAsset(e.target.value)}
+            placeholder="Asset (optional)"
+            className="border border-[#d4deda] rounded-xl px-3 py-2 text-xs text-[#253835] outline-none"
+          />
+          <input
+            type="text"
+            value={supReason}
+            onChange={(e) => setSupReason(e.target.value)}
+            placeholder="Reason (required)"
+            className="border border-[#d4deda] rounded-xl px-3 py-2 text-xs text-[#253835] outline-none md:col-span-2"
+          />
+          <div className="flex gap-2">
+            <select
+              value={supDays}
+              onChange={(e) => setSupDays(Number(e.target.value))}
+              className="border border-[#d4deda] rounded-xl px-2.5 py-2 text-xs text-[#253835] outline-none"
+            >
+              <option value={1}>1 day</option>
+              <option value={7}>7 days</option>
+              <option value={30}>30 days</option>
+              <option value={90}>90 days</option>
+            </select>
+            <button
+              type="submit"
+              disabled={supSaving}
+              className="bg-[#334d4a] hover:bg-[#253835] text-white font-bold px-3.5 py-2 rounded-xl text-xs border-none cursor-pointer disabled:opacity-50"
+            >
+              {supSaving ? 'Saving...' : 'Mute'}
+            </button>
+          </div>
+        </form>
+
+        {supError && <p className="text-xs font-semibold text-[#d94b4b] m-0">{supError}</p>}
+
+        {suppressionRules.length === 0 ? (
+          <p className="text-xs text-[#6c8582] m-0">No active alert suppression rules.</p>
+        ) : (
+          <div className="space-y-2">
+            {suppressionRules.map((sr) => (
+              <div
+                key={sr.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#f7faf9] border border-[#e3ebe8] text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="font-bold text-[#253835]">
+                    {[
+                      sr.rule_id ? `Rule: ${sr.rule_id}` : null,
+                      sr.source_ip ? `IP: ${sr.source_ip}` : null,
+                      sr.asset ? `Asset: ${sr.asset}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  <div className="text-[#6c8582]">
+                    Reason: {sr.reason} · Expires {new Date(sr.expires_at).toLocaleDateString()} · By {sr.created_by}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSuppressionRule(sr.id)}
+                  className="text-[#d94b4b] hover:underline font-bold bg-transparent border-none cursor-pointer text-xs"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -15,6 +15,7 @@ import { parsePcapBuffer } from '../../src/lib/pcapParser';
 import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';
+import { applySuppressionRules, type SuppressionRule } from '../lib/suppression';
 
 export function createIngestRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -26,6 +27,7 @@ export function createIngestRouter(options: {
   recentStreamAlerts: any[];
   alertStreamEmitter: EventEmitter;
   canStreamAlertToSubscriber: (alertRow: any, subscriberUserId: string | null, subscriberOrgId: string | null) => boolean;
+  loadActiveSuppressionRules: (ownerId?: string | null, orgId?: string | null) => Promise<SuppressionRule[]>;
 }) {
   const {
     supabaseServer,
@@ -37,6 +39,7 @@ export function createIngestRouter(options: {
     recentStreamAlerts,
     alertStreamEmitter,
     canStreamAlertToSubscriber,
+    loadActiveSuppressionRules,
   } = options;
   const router = Router();
 
@@ -231,22 +234,30 @@ Return a JSON object with:
 
       if (!supabaseServer) {
         if (process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true') {
+          let suppressedCount = 0;
           if (Array.isArray(alerts) && alerts.length > 0) {
-            const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
-            publishStreamAlerts(rows);
-            counts.alerts = rows.length;
+            const rawRows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
+            const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
+            const { liveAlerts, suppressedCount: sc } = applySuppressionRules(rawRows, activeRules);
+            suppressedCount = sc;
+            publishStreamAlerts(liveAlerts);
+            counts.alerts = rawRows.length;
           }
-          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, sse_broadcast: true, idempotent: true });
+          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, suppressed: suppressedCount, sse_broadcast: true, idempotent: true });
         }
         return res.status(503).json({ error: 'Supabase server client not configured.' });
       }
 
+      let suppressedCount = 0;
       if (Array.isArray(alerts) && alerts.length > 0) {
-        const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
-        const { error } = await supabaseServer.from('alerts').upsert(rows, { onConflict: 'id' });
+        const rawRows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
+        const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
+        const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(rawRows, activeRules);
+        suppressedCount = sc;
+        const { error } = await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
         if (error) throw error;
-        publishStreamAlerts(rows);
-        counts.alerts = rows.length;
+        publishStreamAlerts(liveAlerts);
+        counts.alerts = processed.length;
       }
 
       if (Array.isArray(network_events) && network_events.length > 0) {
@@ -351,8 +362,10 @@ Return a JSON object with:
 
         if (generatedAlerts.length > 0) {
           const ownedAlerts = ownerId ? stampTenantOwner(generatedAlerts, ownerId) : generatedAlerts;
-          await supabaseServer.from('alerts').upsert(ownedAlerts, { onConflict: 'id' });
-          publishStreamAlerts(ownedAlerts);
+          const activeRules = await loadActiveSuppressionRules(ownerId, null);
+          const { processed, liveAlerts } = applySuppressionRules(ownedAlerts, activeRules);
+          await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
+          publishStreamAlerts(liveAlerts);
         }
         if (correlatedIncidents.length > 0) {
           const ownedInc = ownerId ? stampTenantOwner(correlatedIncidents, ownerId) : correlatedIncidents;
@@ -484,15 +497,18 @@ Return a JSON object with:
         });
 
       const owned = stampTenantOwner(normalized, resolvedOwnerId);
-      if (supabaseServer && owned.length > 0) {
-        const { error } = await supabaseServer.from('alerts').upsert(owned, { onConflict: 'id' });
+      const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
+      const { processed, liveAlerts, suppressedCount } = applySuppressionRules(owned, activeRules);
+      if (supabaseServer && processed.length > 0) {
+        const { error } = await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
         if (error) throw error;
       }
-      publishStreamAlerts(owned);
+      publishStreamAlerts(liveAlerts);
       return res.json({
         ok: true,
-        ingested: owned.length,
-        ids: owned.map((o) => o.id),
+        ingested: processed.length,
+        suppressed: suppressedCount,
+        ids: processed.map((o) => o.id),
         sse_broadcast: true,
         idempotent: true,
       });
