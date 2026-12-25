@@ -12,7 +12,9 @@ process.env.VITE_SUPABASE_ANON_KEY = '';
 test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts', async () => {
   const { createApiApp } = await import('../../../server');
   const prevAuth = process.env.ALLOW_UNAUTH_LOCAL_DEV;
+  const prevReqAuth = process.env.REQUIRE_API_AUTH;
   process.env.ALLOW_UNAUTH_LOCAL_DEV = 'true';
+  process.env.REQUIRE_API_AUTH = 'false';
 
   const app = createApiApp();
   const server = http.createServer(app);
@@ -92,6 +94,8 @@ test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts',
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (prevAuth === undefined) delete process.env.ALLOW_UNAUTH_LOCAL_DEV;
     else process.env.ALLOW_UNAUTH_LOCAL_DEV = prevAuth;
+    if (prevReqAuth === undefined) delete process.env.REQUIRE_API_AUTH;
+    else process.env.REQUIRE_API_AUTH = prevReqAuth;
   }
 });
 

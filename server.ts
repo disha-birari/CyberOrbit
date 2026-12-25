@@ -178,7 +178,7 @@ export function createApiApp() {
   const supabaseServer =
     supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-  const requireApiAuth = process.env.REQUIRE_API_AUTH === 'true';
+  const requireApiAuth = process.env.REQUIRE_API_AUTH !== 'false';
   const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 120 });
   const verifySupabaseJwt = createSupabaseAuthMiddleware({
     supabaseClient: supabaseServer,
