@@ -61,6 +61,17 @@ class TestWorkerResilience(unittest.TestCase):
         self.assertEqual(bus.stream_lag(), 0)
         self.assertIn("worker-2", bus._memory_heartbeats)
 
+    def test_redis_connection_failure_logs_warning_and_falls_back_to_memory(self):
+        from unittest.mock import patch
+        with patch("backend.collector.stream_bus.HAS_REDIS", True), patch(
+            "backend.collector.stream_bus.redis", create=True
+        ) as mock_redis:
+            mock_redis.Redis.from_url.return_value.ping.side_effect = ConnectionError("Redis unreachable")
+            with self.assertLogs("backend.collector.stream_bus", level="WARNING") as cm:
+                bus = TelemetryStreamBus(redis_url="redis://localhost:6379/0")
+        self.assertEqual(bus.backend_mode, "memory")
+        self.assertTrue(any("falling back to in-memory stream mode" in msg for msg in cm.output))
+
 
 if __name__ == "__main__":
     unittest.main()

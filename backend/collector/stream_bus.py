@@ -1,8 +1,11 @@
 import json
+import logging
 import os
 import time
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 try:
     import redis  # type: ignore
@@ -33,12 +36,21 @@ class TelemetryStreamBus:
         self._memory_quarantine: Deque[Dict[str, Any]] = deque(maxlen=2000)
         self._memory_seq = 0
 
-        if self.redis_url and HAS_REDIS:
-            try:
-                self._client = redis.Redis.from_url(self.redis_url, decode_responses=True)
-                self._client.ping()
-            except Exception:
-                self._client = None
+        if self.redis_url:
+            if not HAS_REDIS:
+                logger.warning(
+                    "REDIS_URL is configured but the 'redis' package is not installed; falling back to in-memory stream mode."
+                )
+            else:
+                try:
+                    self._client = redis.Redis.from_url(self.redis_url, decode_responses=True)
+                    self._client.ping()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to connect to Redis configured via REDIS_URL (%s); falling back to in-memory stream mode.",
+                        exc,
+                    )
+                    self._client = None
 
     @property
     def backend_mode(self) -> str:
