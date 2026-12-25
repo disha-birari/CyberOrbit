@@ -31,6 +31,7 @@ test('runDemoSequence loads baseline telemetry, replays 4-stage attack, and retu
     assert.equal(summary.stagesReplayed, 4);
     assert.equal(summary.alertsIngested.alerts, 4);
     assert.ok(summary.accuracyReport);
+    assert.equal(summary.accuracyReport.total_events, 6);
     assert.equal(typeof summary.accuracyReport.attacks_caught, 'number');
   } finally {
     server.closeAllConnections();

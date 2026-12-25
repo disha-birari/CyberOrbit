@@ -23,6 +23,7 @@ import {
 import { computeDetectionCoverage } from '../lib/detectionCoverage';
 import { buildIncidentCaseTimeline } from '../lib/caseTimeline';
 import { buildAccuracyReport } from '../lib/accuracyReport';
+import { validateExternalTaxiiUrl } from '../lib/helpers';
 import type { LlmGateway } from '../llm/gateway';
 import { runGroundedInvestigation } from '../llm/investigator';
 
@@ -356,8 +357,13 @@ export function createDetectionRouter(options: {
       if (!collectionUrl) {
         return res.status(400).json({ error: 'Provide collection_url or set TAXII_COLLECTION_URL.' });
       }
-      const taxiiResp = await fetch(collectionUrl, {
+      const urlCheck = await validateExternalTaxiiUrl(collectionUrl);
+      if (urlCheck.ok === false) {
+        return res.status(400).json({ error: urlCheck.reason });
+      }
+      const taxiiResp = await fetch(urlCheck.url.toString(), {
         headers: { Accept: 'application/taxii+json;version=2.1, application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
       });
       if (!taxiiResp.ok) {
@@ -593,11 +599,14 @@ export function createDetectionRouter(options: {
         }
 
         const [alRes, logRes, actRes] = await Promise.all([alQ, logQ, actQ]);
+        const filteredActions = (Array.isArray(actRes.data) ? actRes.data : []).filter(
+          (act: any) => !act?.incident_id || String(act.incident_id) === incidentId
+        );
         const timeline = buildIncidentCaseTimeline({
           incident,
           alerts: Array.isArray(alRes.data) ? alRes.data : [],
           auditLogs: Array.isArray(logRes.data) ? logRes.data : [],
-          responseActions: Array.isArray(actRes.data) ? actRes.data : [],
+          responseActions: filteredActions,
         });
 
         return res.json({ incident_id: incidentId, timeline });

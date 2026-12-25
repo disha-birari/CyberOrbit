@@ -145,7 +145,9 @@ class StreamTelemetryWorker:
                 if exp and exp <= now_iso:
                     continue
                 r_owner = str(r.get("owner_id") or "")
-                if r_owner and a_owner and r_owner != a_owner:
+                r_org = str(r.get("org_id") or "")
+                a_org = str(alt.get("org_id") or "")
+                if r_owner and a_owner and r_owner != a_owner and not (r_org and a_org and r_org == a_org):
                     continue
                 r_rule = str(r.get("rule_id") or "").strip().lower()
                 r_ip = str(r.get("source_ip") or "").strip()

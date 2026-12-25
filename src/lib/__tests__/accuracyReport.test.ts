@@ -58,6 +58,14 @@ test('POST /api/eval/run returns accuracy_report with caught, missed, and false 
     assert.equal(typeof res.accuracy_report.attacks_missed, 'number');
     assert.equal(typeof res.accuracy_report.false_alarms, 'number');
     assert.equal(typeof res.accuracy_report.accuracy, 'number');
+
+    // SSRF protection blocks private/localhost/HTTP TAXII URLs
+    const ssrfRes = await fetch(`${baseUrl}/api/threat-intel/sync-taxii`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection_url: 'http://169.254.169.254/latest/meta-data/' }),
+    });
+    assert.equal(ssrfRes.status, 400);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

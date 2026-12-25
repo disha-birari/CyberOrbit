@@ -81,11 +81,31 @@ export async function runDemoSequence(baseUrl) {
   });
   const atkBody = await atkRes.json().catch(() => ({}));
 
-  // 4. Run evaluation harness accuracy report
+  // 4. Evaluate accuracy report against the demo's baseline + replayed attack events
+  const demoEvalLogs = [
+    ...SAMPLE_BASELINE_EVENTS.map((ev) => ({
+      id: ev.id,
+      label: 0,
+      source_ip: ev.source_ip,
+      destination_ip: ev.destination_ip,
+      destination_port: ev.destination_port,
+      protocol: ev.protocol,
+      event_type: ev.event_type,
+      query: ev.application,
+    })),
+    ...replayedAlerts.map((alt) => ({
+      id: alt.id,
+      label: 1,
+      source_ip: alt.ip,
+      event_type: alt.event,
+      payload: alt.payload_snippet,
+    })),
+  ];
+
   const evalRes = await fetch(`${baseUrl}/api/eval/run`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({}),
+    body: JSON.stringify({ logs: demoEvalLogs, dataset: 'demo_kill_chain_replay' }),
   });
   const evalBody = await evalRes.json().catch(() => ({}));
 

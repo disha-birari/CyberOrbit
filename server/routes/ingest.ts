@@ -42,6 +42,7 @@ export function createIngestRouter(options: {
     loadActiveSuppressionRules,
   } = options;
   const router = Router();
+  const memoryNetworkEvents: any[] = [];
 
   // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
   router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req, res) => {
@@ -248,7 +249,13 @@ Return a JSON object with:
             counts.alerts = rawRows.length;
           }
           if (Array.isArray(network_events) && network_events.length > 0) {
-            counts.network_events = network_events.slice(0, 500).map(ensureDeterministicEvent).length;
+            const evRows = stampTenantOwner(
+              network_events.slice(0, 500).map(ensureDeterministicEvent),
+              resolvedOwnerId
+            );
+            memoryNetworkEvents.unshift(...evRows);
+            if (memoryNetworkEvents.length > 500) memoryNetworkEvents.length = 500;
+            counts.network_events = evRows.length;
           }
           if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
             counts.traffic_metrics = traffic_metrics.slice(0, 200).map(ensureDeterministicMetric).length;

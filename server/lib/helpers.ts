@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 
 export function isSafeRegexPattern(pattern: string): { safe: boolean; reason?: string } {
   const raw = String(pattern || '').trim();
@@ -64,4 +66,68 @@ export function tenantScopedUuid(
   const raw = String(candidateId || '').trim();
   const scopedSeed = raw ? `${ownerId || ''}|id:${raw}` : `${ownerId || ''}|${fallbackSeed}`;
   return deterministicUuidFromSeed(scopedSeed);
+}
+
+function isPrivateOrBlockedIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean === '::1' || clean === '::' || clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) {
+    return true;
+  }
+  const v4 = clean.startsWith('::ffff:') ? clean.slice(7) : clean;
+  if (!net.isIPv4(v4)) return net.isIPv6(clean) ? false : true;
+  const parts = v4.split('.').map(Number);
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+export async function validateExternalTaxiiUrl(
+  rawUrl: string
+): Promise<{ ok: true; url: URL } | { ok: false; reason: string }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { ok: false, reason: 'Invalid TAXII collection URL.' };
+  }
+
+  const allowHttp = process.env.ALLOW_HTTP_TAXII_DEV === 'true';
+  if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
+    return { ok: false, reason: 'TAXII collection_url must use https://.' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    return { ok: false, reason: 'Blocked internal or localhost TAXII host.' };
+  }
+
+  const allowedHosts = (process.env.TAXII_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowedHosts.length > 0 && !allowedHosts.includes(host)) {
+    return { ok: false, reason: 'TAXII host is not in TAXII_ALLOWED_HOSTS.' };
+  }
+
+  if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+    if (isPrivateOrBlockedIp(host)) {
+      return { ok: false, reason: 'Blocked private or link-local TAXII IP.' };
+    }
+    return { ok: true, url: parsed };
+  }
+
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    if (!resolved.length || resolved.some((r) => isPrivateOrBlockedIp(r.address))) {
+      return { ok: false, reason: 'TAXII hostname resolves to a blocked private/internal IP.' };
+    }
+  } catch {
+    return { ok: false, reason: 'Unable to resolve TAXII hostname.' };
+  }
+
+  return { ok: true, url: parsed };
 }
