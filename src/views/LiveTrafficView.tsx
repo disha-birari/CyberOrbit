@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X, Upload } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X, Upload, Pause, Play } from 'lucide-react';
 import { useRealtimeNetworkEvents } from '../hooks/useRealtimeNetworkEvents';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 import { NetworkEvent } from '../types/network';
@@ -19,6 +19,8 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
   const [selectedEvent, setSelectedEvent] = useState<NetworkEvent | null>(null);
   const [pcapBusy, setPcapBusy] = useState(false);
   const [pcapStatus, setPcapStatus] = useState<string | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const [frozenEvents, setFrozenEvents] = useState<NetworkEvent[] | null>(null);
   const pageSize = 50;
 
   const handlePcapUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -74,6 +76,27 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
     },
   });
 
+  const displayedEvents = useMemo(
+    () => (isPaused && frozenEvents ? frozenEvents : networkEvents),
+    [isPaused, frozenEvents, networkEvents]
+  );
+
+  const bufferedWhilePaused = useMemo(() => {
+    if (!isPaused || !frozenEvents) return 0;
+    const frozenIds = new Set(frozenEvents.map((e) => e.id));
+    return networkEvents.filter((e) => !frozenIds.has(e.id)).length;
+  }, [isPaused, frozenEvents, networkEvents]);
+
+  const togglePause = () => {
+    if (isPaused) {
+      setIsPaused(false);
+      setFrozenEvents(null);
+    } else {
+      setFrozenEvents(networkEvents);
+      setIsPaused(true);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* Top Banner Control */}
@@ -115,6 +138,31 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
           </select>
 
           <RealtimeStatusBadge connectionState={connectionState} stale={stale} />
+
+          <button
+            type="button"
+            onClick={togglePause}
+            aria-pressed={isPaused}
+            className={`px-4 py-2 rounded-full text-xs font-bold border cursor-pointer flex items-center gap-1.5 transition-colors ${
+              isPaused
+                ? 'bg-[#fdf3e1] border-[#d49b28] text-[#9a6b0d]'
+                : 'bg-[#f0f5f3] border-[#d4deda] text-[#253835] hover:bg-[#e3ebe8]'
+            }`}
+          >
+            {isPaused ? (
+              <>
+                <Play className="w-3.5 h-3.5" />
+                <span>
+                  Resume Live{bufferedWhilePaused > 0 ? ` (${bufferedWhilePaused} new)` : ''}
+                </span>
+              </>
+            ) : (
+              <>
+                <Pause className="w-3.5 h-3.5" />
+                <span>Pause Feed</span>
+              </>
+            )}
+          </button>
 
           {permissions.canTriageAlerts && (
             <>
@@ -233,7 +281,7 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
                 </tr>
               </thead>
               <tbody>
-                {networkEvents.map((ev) => (
+                {displayedEvents.map((ev) => (
                   <tr
                     key={ev.id}
                     onClick={() => setSelectedEvent(ev)}
