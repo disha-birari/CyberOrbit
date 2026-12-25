@@ -1,0 +1,505 @@
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { Router } from 'express';
+import type { GoogleGenAI } from '@google/genai';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  AuthenticatedRequest,
+  requireRole,
+  resolveActiveOrgId,
+  resolveIngestOwnerId,
+  stampTenantOwner,
+} from '../../src/lib/serverSecurity';
+import { parsePcapBuffer } from '../../src/lib/pcapParser';
+import { safeErrorResponse } from '../lib/errors';
+import { ApiSchemas, validateRequest } from '../middleware/validate';
+import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';
+
+export function createIngestRouter(options: {
+  supabaseServer: SupabaseClient | null;
+  requireApiAuth: boolean;
+  ai: GoogleGenAI | null;
+  geminiModel: string;
+  parseGeminiJson: (rawText: string) => any;
+  publishStreamAlerts: (rows: any[]) => void;
+  recentStreamAlerts: any[];
+  alertStreamEmitter: EventEmitter;
+  canStreamAlertToSubscriber: (alertRow: any, subscriberUserId: string | null, subscriberOrgId: string | null) => boolean;
+}) {
+  const {
+    supabaseServer,
+    requireApiAuth,
+    ai,
+    geminiModel,
+    parseGeminiJson,
+    publishStreamAlerts,
+    recentStreamAlerts,
+    alertStreamEmitter,
+    canStreamAlertToSubscriber,
+  } = options;
+  const router = Router();
+
+  // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
+  router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req, res) => {
+    try {
+      const mode = req.body?.mode === 'kill_chain' ? 'kill_chain' : 'single';
+      if (mode === 'kill_chain') {
+        const campaignId = `camp-${Date.now()}`;
+        const attackerIp = '198.51.100.42'; // RFC 5737 TEST-NET-2 simulated address
+        const stages = [
+          {
+            stage: 1,
+            tactic: 'Reconnaissance',
+            mitre_id: 'T1046',
+            delayMs: 0,
+            scenarioName: 'Stage 1: External Port Scan',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 52 },
+            anomaly: {
+              severity: 'MEDIUM' as const,
+              event: 'SYN Port Scan Across Edge Ports (22, 80, 443, 5432)',
+              ip: attackerIp,
+              asset: 'edge-api-01',
+              payloadSnippet: `Nmap SYN Stealth Scan -> ${attackerIp} probing 10.0.1.10:22,80,443,5432`,
+              confidence: 86,
+              mitigationRule: 'Rate-limit SYN packets from scanner ASN',
+            },
+          },
+          {
+            stage: 2,
+            tactic: 'Credential Access',
+            mitre_id: 'T1110',
+            delayMs: 1500,
+            scenarioName: 'Stage 2: Credential Stuffing',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 74 },
+            anomaly: {
+              severity: 'HIGH' as const,
+              event: 'Automated Credential Stuffing Brute Force',
+              ip: attackerIp,
+              asset: 'auth-gateway-01',
+              payloadSnippet: 'POST /v1/auth/login HTTP/2.0 (420 failed logins/min, rotating User-Agent)',
+              confidence: 92,
+              mitigationRule: 'Enforce adaptive MFA & temporary IP throttle on auth-gateway-01',
+            },
+          },
+          {
+            stage: 3,
+            tactic: 'Initial Access',
+            mitre_id: 'T1190',
+            delayMs: 3000,
+            scenarioName: 'Stage 3: SQLi Probe',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 86 },
+            anomaly: {
+              severity: 'HIGH' as const,
+              event: 'SQL Injection Union-Select Probe on API Gateway',
+              ip: attackerIp,
+              asset: 'edge-api-01',
+              payloadSnippet: "GET /api/v2/users?id=1' UNION SELECT username,password_hash FROM users--",
+              confidence: 95,
+              mitigationRule: 'Block SQLi signature & isolate compromised session token',
+            },
+          },
+          {
+            stage: 4,
+            tactic: 'Exfiltration',
+            mitre_id: 'T1041',
+            delayMs: 4500,
+            scenarioName: 'Stage 4: Data Exfiltration',
+            vector: { origin: 'FRA / DE', target: 'BOM / IN', riskScore: 96 },
+            anomaly: {
+              severity: 'CRITICAL' as const,
+              event: 'Anomalous Outbound Bulk Transfer from Primary DB',
+              ip: attackerIp,
+              asset: 'db-cluster-primary',
+              payloadSnippet: '184.6 MB outbound TLS stream db-cluster-primary:5432 -> external C2',
+              confidence: 98,
+              mitigationRule: 'BLOCK_IP external C2 & ISOLATE_HOST db-cluster-primary',
+            },
+          },
+        ];
+        return res.json({
+          mode: 'kill_chain',
+          campaign_id: campaignId,
+          attacker_ip: attackerIp,
+          stages,
+          scenarioName: '4-Stage Correlated Kill-Chain Campaign',
+          vector: stages[3].vector,
+          anomaly: stages[3].anomaly,
+        });
+      }
+
+      if (!ai) {
+        return safeErrorResponse(res, 503, 'Simulation generator unavailable.');
+      }
+
+      const prompt = `Generate a realistic synthetic cybersecurity attack scenario for a SOC Command dashboard simulation.
+Return a JSON object with:
+1. scenarioName (string, e.g. "Credential Stuffing Campaign on Auth Cluster")
+2. vector: { origin: "CITY / CC", target: "CITY / CC", riskScore: number (50-98) }
+3. anomaly: {
+     severity: "CRITICAL" | "HIGH" | "MEDIUM",
+     event: string,
+     ip: string (IPv4),
+     asset: string,
+     payloadSnippet: string,
+     confidence: number (80-99),
+     mitigationRule: string
+   }`;
+
+      const response = await ai.models.generateContent({
+        model: geminiModel,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.9,
+        },
+      });
+
+      const text = response.text || '{}';
+      const data = parseGeminiJson(text);
+      res.json(data);
+    } catch (err: any) {
+      return safeErrorResponse(res, 503, 'Simulation generator unavailable.', err);
+    }
+  });
+
+  // Per-User Telemetry Ingestion Endpoint (accepts Bearer JWT or X-Collector-Token)
+  router.post('/ingest/telemetry', validateRequest({ body: ApiSchemas.ingestTelemetry }), async (req: AuthenticatedRequest, res) => {
+    try {
+      const tokenHeader = req.headers['x-collector-token'];
+      const collectorToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+
+      const ownerCheck = await resolveIngestOwnerId({
+        supabaseClient: supabaseServer,
+        actor: req.actor,
+        collectorToken,
+      });
+
+      if (ownerCheck.ok === false) {
+        if (!supabaseServer && process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true' && !collectorToken) {
+          // Local dev SSE-only mode without Supabase
+        } else {
+          return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+        }
+      }
+      const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
+      const resolvedOrgId =
+        supabaseServer && resolvedOwnerId ? await resolveActiveOrgId(supabaseServer, resolvedOwnerId) : null;
+
+      const { alerts = [], network_events = [], traffic_metrics = [], incidents = [] } = req.body || {};
+      const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
+
+      const ensureDeterministicAlert = (a: Record<string, any>) => {
+        const seed = `${resolvedOwnerId || ''}|${a.timestamp || ''}|${a.ip || ''}|${a.rule_id || ''}|${a.event || ''}|${a.payload_snippet || ''}`;
+        const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
+        return {
+          ...a,
+          id: tenantScopedUuid(resolvedOwnerId, a.id, seed),
+          event_hash: String(a.event_hash || hash),
+          ...(resolvedOrgId && !a.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      const ensureDeterministicEvent = (ev: Record<string, any>) => {
+        const seed = `${resolvedOwnerId || ''}|${ev.timestamp || ''}|${ev.source_ip || ''}|${ev.destination_ip || ''}|${ev.destination_port || ''}|${ev.protocol || ''}|${ev.event_type || ''}`;
+        const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
+        return {
+          ...ev,
+          id: tenantScopedUuid(resolvedOwnerId, ev.id, seed),
+          event_hash: String(ev.event_hash || hash),
+          ...(resolvedOrgId && !ev.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      const ensureDeterministicMetric = (m: Record<string, any>, idx: number) => {
+        const seed = `${resolvedOwnerId || ''}|metric|${m.timestamp || ''}|${m.source || ''}|${idx}`;
+        return {
+          ...m,
+          id: tenantScopedUuid(resolvedOwnerId, m.id, seed),
+          ...(resolvedOrgId && !m.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      const ensureDeterministicIncident = (inc: Record<string, any>, idx: number) => {
+        const seed = `${resolvedOwnerId || ''}|incident|${inc.title || ''}|${inc.source_ip || ''}|${inc.created_at || ''}|${idx}`;
+        return {
+          ...inc,
+          id: tenantScopedUuid(resolvedOwnerId, inc.id, seed),
+          ...(resolvedOrgId && !inc.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      if (!supabaseServer) {
+        if (process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true') {
+          if (Array.isArray(alerts) && alerts.length > 0) {
+            const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
+            publishStreamAlerts(rows);
+            counts.alerts = rows.length;
+          }
+          return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts, sse_broadcast: true, idempotent: true });
+        }
+        return res.status(503).json({ error: 'Supabase server client not configured.' });
+      }
+
+      if (Array.isArray(alerts) && alerts.length > 0) {
+        const rows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
+        const { error } = await supabaseServer.from('alerts').upsert(rows, { onConflict: 'id' });
+        if (error) throw error;
+        publishStreamAlerts(rows);
+        counts.alerts = rows.length;
+      }
+
+      if (Array.isArray(network_events) && network_events.length > 0) {
+        const rows = stampTenantOwner(network_events.slice(0, 500).map(ensureDeterministicEvent), resolvedOwnerId);
+        const { error } = await supabaseServer.from('network_events').upsert(rows, { onConflict: 'id' });
+        if (error) throw error;
+        counts.network_events = rows.length;
+      }
+
+      if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
+        const rows = stampTenantOwner(traffic_metrics.slice(0, 200).map(ensureDeterministicMetric), resolvedOwnerId);
+        const { error } = await supabaseServer.from('traffic_metrics').upsert(rows, { onConflict: 'id' });
+        if (error) throw error;
+        counts.traffic_metrics = rows.length;
+      }
+
+      if (Array.isArray(incidents) && incidents.length > 0) {
+        const rows = stampTenantOwner(incidents.slice(0, 100).map(ensureDeterministicIncident), resolvedOwnerId);
+        const { error } = await supabaseServer.from('incidents').upsert(rows, { onConflict: 'id' });
+        if (error) throw error;
+        counts.incidents = rows.length;
+      }
+
+      return res.json({ ok: true, owner_id: resolvedOwnerId, ingested: counts });
+    } catch (err: any) {
+      return safeErrorResponse(res, 500, 'Telemetry ingestion failed.', err);
+    }
+  });
+
+  // On-Demand PCAP Upload & StreamTelemetryWorker Evaluation
+  router.post('/ingest/pcap', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.ingestPcap }), async (req: AuthenticatedRequest, res) => {
+    try {
+      const { filename = 'upload.pcap', contentBase64 } = req.body || {};
+      if (!contentBase64 || typeof contentBase64 !== 'string') {
+        return res.status(400).json({ error: 'contentBase64 string is required.' });
+      }
+      if (contentBase64.length > Math.ceil((MAX_PCAP_UPLOAD_BYTES * 4) / 3) + 16) {
+        return res.status(413).json({ error: `PCAP exceeds maximum upload size of ${MAX_PCAP_UPLOAD_BYTES} bytes.` });
+      }
+      const buffer = Buffer.from(contentBase64, 'base64');
+      if (buffer.length > MAX_PCAP_UPLOAD_BYTES) {
+        return res.status(413).json({ error: `PCAP exceeds maximum upload size of ${MAX_PCAP_UPLOAD_BYTES} bytes.` });
+      }
+      const parsedEvents = parsePcapBuffer(buffer, String(filename), 200);
+      if (parsedEvents.length === 0) {
+        return res.status(400).json({ error: 'No IPv4 packets found in PCAP capture.' });
+      }
+
+      const ownerId = req.actor?.userId ?? null;
+      const ownedEvents = ownerId ? stampTenantOwner(parsedEvents, ownerId) : parsedEvents;
+
+      let generatedAlerts: any[] = [];
+      let correlatedIncidents: any[] = [];
+
+      // Evaluate parsed flows through Python StreamTelemetryWorker (Rules + MLDetector + ThreatIntel + IncidentCorrelator)
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyAnalyze = [
+        'import json, sys',
+        'from backend.collector.stream_worker import StreamTelemetryWorker',
+        'events = json.loads(sys.stdin.read() or "[]")',
+        'worker = StreamTelemetryWorker()',
+        'alerts, incs = [], {}',
+        'for ev in events:',
+        '    r = worker.process_record({"target_table": "network_events", "data": ev})',
+        '    alerts.extend(r.get("generated_alerts", []))',
+        '    for inc in r.get("correlated_incidents", []): incs[inc["id"]] = inc',
+        'print(json.dumps({"alerts": alerts, "incidents": list(incs.values())}))',
+      ].join('\n');
+
+      try {
+        const pyOut = await new Promise<string>((resolve, reject) => {
+          const proc = spawn(pythonBin, ['-c', pyAnalyze], {
+            cwd: process.cwd(),
+            stdio: ['pipe', 'pipe', 'pipe'],
+            timeout: 20_000,
+          });
+          let out = '';
+          let err = '';
+          proc.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+          proc.stderr.on('data', (c: Buffer) => { err += c.toString('utf8'); });
+          proc.on('error', reject);
+          proc.on('close', (code) => {
+            if (code !== 0) reject(new Error(err || `Python exited ${code}`));
+            else resolve(out);
+          });
+          proc.stdin.write(JSON.stringify(ownedEvents));
+          proc.stdin.end();
+        });
+        const parsedRes = JSON.parse(pyOut.trim() || '{}');
+        if (Array.isArray(parsedRes.alerts)) generatedAlerts = parsedRes.alerts;
+        if (Array.isArray(parsedRes.incidents)) correlatedIncidents = parsedRes.incidents;
+      } catch {
+        // Non-fatal if Python ML worker is unavailable; network_events are still persisted
+      }
+
+      if (supabaseServer) {
+        const { error: evErr } = await supabaseServer
+          .from('network_events')
+          .upsert(ownedEvents, { onConflict: 'id' });
+        if (evErr) throw evErr;
+
+        if (generatedAlerts.length > 0) {
+          const ownedAlerts = ownerId ? stampTenantOwner(generatedAlerts, ownerId) : generatedAlerts;
+          await supabaseServer.from('alerts').upsert(ownedAlerts, { onConflict: 'id' });
+          publishStreamAlerts(ownedAlerts);
+        }
+        if (correlatedIncidents.length > 0) {
+          const ownedInc = ownerId ? stampTenantOwner(correlatedIncidents, ownerId) : correlatedIncidents;
+          await supabaseServer.from('incidents').upsert(ownedInc, { onConflict: 'id' });
+        }
+      }
+
+      return res.json({
+        ok: true,
+        filename: String(filename),
+        packets_parsed: parsedEvents.length,
+        events_ingested: ownedEvents.length,
+        alerts_generated: generatedAlerts.length,
+        incidents_correlated: correlatedIncidents.length,
+      });
+    } catch (err: any) {
+      console.warn('[PCAP] Parse failed:', err);
+      return res.status(400).json({ error: 'Failed to parse PCAP capture.' });
+    }
+  });
+
+
+
+  router.get('/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const subscriberUserId = req.actor?.userId ? String(req.actor.userId) : null;
+    const subscriberOrgId =
+      supabaseServer && subscriberUserId ? await resolveActiveOrgId(supabaseServer, subscriberUserId) : null;
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const visibleBuffered = recentStreamAlerts.filter((item) =>
+      canStreamAlertToSubscriber(item, subscriberUserId, subscriberOrgId)
+    );
+    res.write(`event: connected\ndata: ${JSON.stringify({ status: 'connected', buffered: visibleBuffered.length })}\n\n`);
+
+    if (req.query.replay === '1') {
+      for (const item of [...visibleBuffered].reverse()) {
+        res.write(`id: ${String(item.id || '')}\nevent: alert\ndata: ${JSON.stringify(item)}\n\n`);
+      }
+    }
+
+    const onAlert = (alertRow: any) => {
+      if (!canStreamAlertToSubscriber(alertRow, subscriberUserId, subscriberOrgId)) {
+        return;
+      }
+      try {
+        res.write(`id: ${String(alertRow?.id || '')}\nevent: alert\ndata: ${JSON.stringify(alertRow)}\n\n`);
+      } catch {
+        // Ignore closed socket writes
+      }
+    };
+
+    alertStreamEmitter.on('alert', onAlert);
+    const keepalive = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        // Ignore closed socket writes
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(keepalive);
+      alertStreamEmitter.off('alert', onAlert);
+    });
+  });
+
+  router.post('/wazuh/alerts', async (req: AuthenticatedRequest, res) => {
+    try {
+      const tokenHeader = req.headers['x-collector-token'];
+      const collectorToken = Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader;
+      const ownerCheck = await resolveIngestOwnerId({
+        supabaseClient: supabaseServer,
+        actor: req.actor,
+        collectorToken,
+      });
+      if (ownerCheck.ok === false) {
+        if (!supabaseServer && process.env.ALLOW_UNAUTH_LOCAL_DEV === 'true' && !collectorToken) {
+          // Local dev SSE-only mode without Supabase
+        } else {
+          return res.status(ownerCheck.status).json({ error: ownerCheck.error });
+        }
+      }
+      const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
+      const resolvedOrgId =
+        supabaseServer && resolvedOwnerId ? await resolveActiveOrgId(supabaseServer, resolvedOwnerId) : null;
+
+      const rawItems = Array.isArray(req.body) ? req.body : Array.isArray(req.body?.alerts) ? req.body.alerts : [req.body];
+      const normalized = rawItems
+        .filter((item: any) => item && typeof item === 'object')
+        .slice(0, 100)
+        .map((raw: any) => {
+          const rule = raw.rule || {};
+          const agent = raw.agent || {};
+          const data = raw.data || {};
+          const level = Number(rule.level ?? 5);
+          const severity = level >= 12 ? 'CRITICAL' : level >= 8 ? 'HIGH' : level >= 5 ? 'MEDIUM' : 'LOW';
+          const ts = typeof raw.timestamp === 'string' && raw.timestamp ? raw.timestamp : '1970-01-01T00:00:00.000Z';
+          const srcIp = String(data.srcip || raw.srcip || agent.ip || '0.0.0.0');
+          const dstIp = String(data.dstip || raw.dstip || agent.ip || '127.0.0.1');
+          const seed = `${resolvedOwnerId || ''}|${raw.id || ''}|${ts}|${rule.id || ''}|${agent.id || agent.name || ''}|${srcIp}|${dstIp}|${String(raw.full_log || '').slice(0, 120)}`;
+          const eventHash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
+          return {
+            id: tenantScopedUuid(resolvedOwnerId, raw.id, seed),
+            event_hash: eventHash,
+            ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
+            severity,
+            event: String(rule.description || raw.event || 'Wazuh Security Alert'),
+            rule_id: String(rule.id || 'WAZUH-RULE'),
+            rule_name: String(rule.description || 'Wazuh Alert'),
+            ip: srcIp,
+            dest_ip: dstIp,
+            destination_port: data.dstport ? Number(data.dstport) : null,
+            protocol: String(data.protocol || 'WAZUH').toUpperCase(),
+            asset: String(agent.name || agent.ip || 'wazuh-agent'),
+            attack_vector: Array.isArray(rule.mitre?.id) && rule.mitre.id.length > 0 ? rule.mitre.id.join(', ') : 'Wazuh Telemetry',
+            status: 'UNREVIEWED',
+            confidence: Math.min(99, Math.max(45, level * 6 + 30)),
+            payload_snippet: String(raw.full_log || rule.description || '').slice(0, 400),
+            source: 'wazuh',
+            timestamp: ts,
+            detected_at: ts,
+            raw_event: raw,
+          };
+        });
+
+      const owned = stampTenantOwner(normalized, resolvedOwnerId);
+      if (supabaseServer && owned.length > 0) {
+        const { error } = await supabaseServer.from('alerts').upsert(owned, { onConflict: 'id' });
+        if (error) throw error;
+      }
+      publishStreamAlerts(owned);
+      return res.json({
+        ok: true,
+        ingested: owned.length,
+        ids: owned.map((o) => o.id),
+        sse_broadcast: true,
+        idempotent: true,
+      });
+    } catch (err: any) {
+      return safeErrorResponse(res, 500, 'Wazuh alert ingestion failed.', err);
+    }
+  });
+
+  return router;
+}

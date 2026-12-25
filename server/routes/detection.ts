@@ -1,0 +1,473 @@
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { Router } from 'express';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  AuthenticatedRequest,
+  applyTenantOrOrgFilter,
+  isOrgMember,
+  requireRole,
+  resolveActiveOrgId,
+} from '../../src/lib/serverSecurity';
+import { safeErrorResponse } from '../lib/errors';
+import { ApiSchemas, validateRequest } from '../middleware/validate';
+import { lookupThreatIndicator } from '../lib/threatIntelLookup';
+import {
+  createDefaultSigmaRegistry,
+  runSigmaRegistryAgainstEvents,
+  verifySigmaRuleTestCase,
+} from '../lib/sigmaRegistry';
+import { computeDetectionCoverage } from '../lib/detectionCoverage';
+import type { LlmGateway } from '../llm/gateway';
+import { runGroundedInvestigation } from '../llm/investigator';
+
+export function createDetectionRouter(options: {
+  supabaseServer: SupabaseClient | null;
+  requireApiAuth: boolean;
+  memoryResponseActions: any[];
+  llmGateway: LlmGateway;
+}) {
+  const { supabaseServer, requireApiAuth, memoryResponseActions, llmGateway } = options;
+  const router = Router();
+
+  // Sync CISA KEV Threat Intel Feed into tenant threat_indicators
+  router.post('/threat-intel/sync', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.threatSync }), async (req: AuthenticatedRequest, res) => {
+    try {
+      const ownerId = req.actor?.userId ?? null;
+      const limit = Math.min(50, Math.max(1, Number(req.body?.limit) || 15));
+      const kevUrl = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
+      const resp = await fetch(kevUrl, {
+        headers: { 'User-Agent': 'CyberOrbit-ThreatSync/1.0' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!resp.ok) {
+        return res.status(502).json({ error: `CISA KEV feed returned HTTP ${resp.status}` });
+      }
+      const catalog: any = await resp.json();
+      const vulns = Array.isArray(catalog?.vulnerabilities) ? catalog.vulnerabilities : [];
+      const sorted = [...vulns]
+        .sort((a, b) => String(b?.dateAdded || '').localeCompare(String(a?.dateAdded || '')))
+        .slice(0, limit);
+
+      const nowIso = new Date().toISOString();
+      const records = sorted
+        .map((v) => {
+          const cve = String(v?.cveID || '').trim();
+          if (!cve) return null;
+          const vendor = String(v?.vendorProject || 'External').trim();
+          const product = String(v?.product || 'Service').trim();
+          const ransomware = String(v?.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
+          const riskScore = ransomware ? 92 : 78;
+          const idSeed = `${ownerId || ''}:CISA-KEV:${cve}`;
+          const hash = crypto.createHash('sha256').update(idSeed).digest('hex');
+          const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+          return {
+            id: uuid,
+            ...(ownerId ? { owner_id: ownerId } : {}),
+            origin: `CISA-KEV / ${cve}`,
+            target: `${vendor} ${product}`.slice(0, 120),
+            origin_code: 'KEV',
+            target_code: cve,
+            risk_score: riskScore,
+            risk_label: riskScore >= 85 ? 'CRITICAL' : 'HIGH',
+            attack_type: String(v?.vulnerabilityName || cve).slice(0, 160),
+            is_isolated: false,
+            last_updated: nowIso,
+          };
+        })
+        .filter(Boolean) as Record<string, any>[];
+
+      if (supabaseServer && records.length > 0) {
+        const { error } = await supabaseServer
+          .from('threat_indicators')
+          .upsert(records, { onConflict: 'id' });
+        if (error) {
+          return safeErrorResponse(res, 500, 'Database operation failed.', error);
+        }
+      }
+
+      return res.json({ ok: true, synced: records.length, source: 'CISA_KEV' });
+    } catch (err: any) {
+      return safeErrorResponse(res, 500, 'Failed to sync CISA KEV feed.', err);
+    }
+  });
+
+  // External Reputation Lookup (AbuseIPDB, MISP, VirusTotal, AlienVault OTX) with TTL & Supabase caching
+  router.post('/threat-intel/lookup', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), validateRequest({ body: ApiSchemas.threatLookup }), async (req: AuthenticatedRequest, res) => {
+    const indicator = String(req.body?.indicator || '').trim();
+    if (!indicator) {
+      return res.status(400).json({ error: 'indicator string is required.' });
+    }
+    const result = await lookupThreatIndicator({
+      indicator,
+      ownerId: req.actor?.userId ?? null,
+      supabaseClient: supabaseServer,
+    });
+    return res.json(result);
+  });
+
+  // Sigma Rule Registry (each rule has testCase, owner, lastFiredAt, healthStatus)
+  let sigmaRegistry = createDefaultSigmaRegistry();
+
+  router.get('/rules/sigma', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
+    return res.json({ rules: sigmaRegistry });
+  });
+
+  // Tested Detection Coverage (Collected vs Tagged vs Tested) + Silent-Rule Monitoring
+  router.get('/detection/coverage', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
+    return res.json(computeDetectionCoverage({ sigmaRegistry }));
+  });
+
+  router.post('/rules/sigma/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    let events: Array<Record<string, unknown>> = Array.isArray(req.body?.events) ? req.body.events : [];
+    if (events.length === 0 && supabaseServer) {
+      try {
+        let q = supabaseServer.from('network_events').select('*').order('timestamp', { ascending: false }).limit(50);
+        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        const { data } = await q;
+        if (Array.isArray(data)) events = data;
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+    if (events.length === 0) {
+      // Run against each rule's positive + negative test events when no external batch is provided
+      events = sigmaRegistry.flatMap((r) => [r.testCase.positiveEvent, r.testCase.negativeEvent]);
+    }
+    const result = runSigmaRegistryAgainstEvents(sigmaRegistry, events);
+    sigmaRegistry = result.updatedRegistry;
+    return res.json({
+      total_events: events.length,
+      total_matches: result.matches.length,
+      fired_rule_ids: result.firedRuleIds,
+      matches: result.matches,
+      rules: sigmaRegistry,
+    });
+  });
+
+  // Evaluation Harness: serve versioned scorecards & run labelled replay through detection + triage
+  router.get('/eval/scorecards', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+    const evalDir = path.join(process.cwd(), 'backend', 'eval', 'results');
+    const readJson = async (filename: string) => {
+      try {
+        const raw = await fs.readFile(path.join(evalDir, filename), 'utf8');
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    };
+    const [zeekEval, triageExperiment, injectionBenchmark] = await Promise.all([
+      readJson('latest_zeek_eval.json'),
+      readJson('triage_experiment.json'),
+      readJson('injection_benchmark.json'),
+    ]);
+    return res.json({
+      zeek_eval: zeekEval,
+      triage_experiment: triageExperiment,
+      injection_benchmark: injectionBenchmark,
+    });
+  });
+
+  router.post('/eval/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rawLogs = Array.isArray(req.body?.logs) ? req.body.logs : null;
+    const labelledEvents: Array<{
+      id: string;
+      label: 0 | 1;
+      event_type?: string;
+      destination_port?: number;
+      payload?: string;
+      query?: string;
+      protocol?: string;
+      source_ip?: string;
+      destination_ip?: string;
+    }> = rawLogs && rawLogs.length > 0
+      ? rawLogs
+      : [
+          {
+            id: 'rep-ssh-1',
+            label: 1,
+            source_ip: '205.174.165.73',
+            destination_ip: '192.168.10.50',
+            destination_port: 22,
+            protocol: 'TCP',
+            event_type: 'ssh_auth_failure',
+          },
+          {
+            id: 'rep-sqli-2',
+            label: 1,
+            source_ip: '205.174.165.73',
+            destination_ip: '192.168.10.50',
+            destination_port: 443,
+            protocol: 'TCP',
+            event_type: 'http_request',
+            payload: "GET /login?q=' OR '1'='1 HTTP/1.1",
+          },
+          {
+            id: 'rep-dns-3',
+            label: 1,
+            source_ip: '192.168.10.12',
+            destination_ip: '8.8.8.8',
+            destination_port: 53,
+            protocol: 'UDP',
+            event_type: 'dns_query',
+            query: 'exfil-c2.tunnel.attacker.example',
+          },
+          {
+            id: 'rep-benign-1',
+            label: 0,
+            source_ip: '192.168.10.25',
+            destination_ip: '192.168.10.1',
+            destination_port: 443,
+            protocol: 'TCP',
+            event_type: 'tls_handshake',
+          },
+          {
+            id: 'rep-benign-2',
+            label: 0,
+            source_ip: '192.168.10.30',
+            destination_ip: '8.8.8.8',
+            destination_port: 53,
+            protocol: 'UDP',
+            event_type: 'dns_query',
+            query: 'api.github.com',
+          },
+        ];
+
+    const evalRes = runSigmaRegistryAgainstEvents(sigmaRegistry, labelledEvents);
+    const matchedIds = new Set(evalRes.matches.map((m) => m.eventId));
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let tn = 0;
+    for (const ev of labelledEvents) {
+      const predicted = matchedIds.has(ev.id) ? 1 : 0;
+      const actual = Number(ev.label) === 1 ? 1 : 0;
+      if (predicted === 1 && actual === 1) tp += 1;
+      else if (predicted === 1 && actual === 0) fp += 1;
+      else if (predicted === 0 && actual === 1) fn += 1;
+      else tn += 1;
+    }
+    const precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : 1;
+    const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 1;
+    const f1 = precision + recall > 0 ? Number(((2 * precision * recall) / (precision + recall)).toFixed(4)) : 0;
+
+    // Run constrained AI triage + claim validation on the first detected attack
+    const leadAttack = labelledEvents.find((ev) => matchedIds.has(ev.id)) || labelledEvents[0];
+    const triage = await runGroundedInvestigation({
+      alert: {
+        id: leadAttack.id,
+        ip: leadAttack.source_ip || '205.174.165.73',
+        dest_ip: leadAttack.destination_ip || '192.168.10.50',
+        destination_port: leadAttack.destination_port ?? 22,
+        protocol: leadAttack.protocol || 'TCP',
+        severity: 'CRITICAL',
+        event: leadAttack.event_type || 'Replay Detection',
+        asset: 'eval-target-01',
+      },
+      tenantId: req.actor?.userId ?? null,
+      supabaseClient: null,
+      gateway: llmGateway,
+    });
+
+    return res.json({
+      dataset: rawLogs && rawLogs.length > 0 ? 'custom_labelled_batch' : 'CIC-IDS2017_labelled_replay_sample',
+      total_events: labelledEvents.length,
+      detection: {
+        true_positives: tp,
+        false_positives: fp,
+        false_negatives: fn,
+        true_negatives: tn,
+        precision,
+        recall,
+        f1,
+        fired_rule_ids: evalRes.firedRuleIds,
+      },
+      triage: {
+        verdict: triage.verdict,
+        confidence: triage.confidence,
+        verification_rate: triage.verification_rate,
+        verified_claims_count: triage.verified_claims.length,
+        unverified_claims_count: triage.unverified_claims.length,
+        degraded: triage.degraded,
+      },
+    });
+  });
+
+
+  // STIX / TAXII 2.1 Feed Polling Endpoint
+  router.post('/threat-intel/sync-taxii', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    try {
+      const collectionUrl = String(req.body?.collection_url || process.env.TAXII_COLLECTION_URL || '').trim();
+      if (!collectionUrl) {
+        return res.status(400).json({ error: 'Provide collection_url or set TAXII_COLLECTION_URL.' });
+      }
+      const taxiiResp = await fetch(collectionUrl, {
+        headers: { Accept: 'application/taxii+json;version=2.1, application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!taxiiResp.ok) {
+        return res.status(502).json({ error: `TAXII endpoint returned HTTP ${taxiiResp.status}` });
+      }
+      const bundle: any = await taxiiResp.json();
+      const ownerId = req.actor?.userId ?? null;
+
+      const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
+      const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
+      const pyScript = [
+        'import json, sys',
+        'from backend.threat_intel.feed_sync import ThreatFeedSyncer',
+        'p = json.loads(sys.stdin.read() or "{}")',
+        'print(json.dumps(ThreatFeedSyncer.normalize_stix_bundle(p.get("bundle",{}), limit=25, owner_id=p.get("owner_id"))))',
+      ].join('; ');
+      const out = await new Promise<string>((resolve, reject) => {
+        const proc = spawn(pythonBin, ['-c', pyScript], { cwd: process.cwd(), stdio: ['pipe', 'pipe', 'pipe'], timeout: 10_000 });
+        let stdout = '';
+        let stderr = '';
+        proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
+        proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
+        proc.on('error', reject);
+        proc.on('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(stderr || `Exit ${code}`))));
+        proc.stdin.write(JSON.stringify({ bundle, owner_id: ownerId }));
+        proc.stdin.end();
+      });
+      const records = JSON.parse(out.trim() || '[]');
+      if (supabaseServer && Array.isArray(records) && records.length > 0) {
+        const { error } = await supabaseServer.from('threat_indicators').upsert(records, { onConflict: 'id' });
+        if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
+      }
+      return res.json({ ok: true, synced: Array.isArray(records) ? records.length : 0, source: 'STIX_TAXII_2_1' });
+    } catch (err: any) {
+      return safeErrorResponse(res, 500, 'TAXII 2.1 sync failed.', err);
+    }
+  });
+
+  // Automated Scheduled Report Digest Configuration (Supabase-persisted per owner_id/org_id)
+  const memoryReportSchedules = new Map<string, { enabled: boolean; cadence: 'daily' | 'weekly'; last_run_at: string | null }>();
+  const reportScheduleTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+  // Unified Entity Dossier & Chronological Timeline (/api/entities/:ipOrHost)
+  router.get('/entities/:ipOrHost', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rawTarget = String(req.params.ipOrHost || '').trim();
+    const cleanTarget = rawTarget.replace(/[,%()]/g, '');
+    if (!cleanTarget) {
+      return res.status(400).json({ error: 'Invalid entity target.' });
+    }
+
+    const requestedOrgId = typeof req.query.org_id === 'string' && req.query.org_id.trim()
+      ? req.query.org_id.trim()
+      : null;
+
+    if (!supabaseServer) {
+      return res.json({
+        target: cleanTarget,
+        events: [],
+        alerts: [],
+        incidents: [],
+        threatIndicators: [],
+        responseActions: memoryResponseActions.filter((a) => a.target === cleanTarget),
+      });
+    }
+
+    try {
+      const userId = req.actor?.userId ?? null;
+      if (requestedOrgId) {
+        const member = await isOrgMember(supabaseServer, userId, requestedOrgId);
+        if (!member) {
+          return res.status(403).json({ error: 'Forbidden: not a member of the requested organization.' });
+        }
+      }
+      const activeOrgId = requestedOrgId || (await resolveActiveOrgId(supabaseServer, userId));
+      const scopeOrg = <T extends { eq: (col: string, val: string) => T }>(q: T): T =>
+        requestedOrgId
+          ? q.eq('org_id', requestedOrgId)
+          : applyTenantOrOrgFilter(q, userId, activeOrgId);
+
+      const [evRes, alRes, incRes, intelRes, actRes] = await Promise.all([
+        scopeOrg(
+          supabaseServer
+            .from('network_events')
+            .select('*')
+            .or(`source_ip.eq.${cleanTarget},destination_ip.eq.${cleanTarget}`)
+        )
+          .order('timestamp', { ascending: false })
+          .limit(50),
+        scopeOrg(
+          supabaseServer
+            .from('alerts')
+            .select('*')
+            .or(`ip.eq.${cleanTarget},dest_ip.eq.${cleanTarget},asset.eq.${cleanTarget}`)
+        )
+          .order('detected_at', { ascending: false })
+          .limit(30),
+        scopeOrg(
+          supabaseServer
+            .from('incidents')
+            .select('*')
+            .or(`source_ip.eq.${cleanTarget},target_asset.eq.${cleanTarget}`)
+        )
+          .order('last_seen_at', { ascending: false })
+          .limit(20),
+        scopeOrg(
+          supabaseServer
+            .from('threat_indicators')
+            .select('*')
+            .or(`origin.ilike.%${cleanTarget}%,target.ilike.%${cleanTarget}%`)
+        )
+          .order('risk_score', { ascending: false })
+          .limit(10),
+        scopeOrg(
+          supabaseServer
+            .from('response_actions')
+            .select('*')
+            .eq('target', cleanTarget)
+        )
+          .order('timestamp', { ascending: false })
+          .limit(20),
+      ]);
+
+      return res.json({
+        target: cleanTarget,
+        events: Array.isArray(evRes.data) ? evRes.data : [],
+        alerts: Array.isArray(alRes.data) ? alRes.data : [],
+        incidents: Array.isArray(incRes.data) ? incRes.data : [],
+        threatIndicators: Array.isArray(intelRes.data) ? intelRes.data : [],
+        responseActions: Array.isArray(actRes.data) ? actRes.data : [],
+      });
+    } catch (err: any) {
+      return safeErrorResponse(res, 500, 'Failed to load entity dossier.', err);
+    }
+  });
+
+  // Server-Sent Events (SSE) Real-Time Alert Stream & Wazuh Webhook
+  const alertStreamEmitter = new EventEmitter();
+  alertStreamEmitter.setMaxListeners(100);
+  const recentStreamAlerts: any[] = [];
+  const seenStreamAlertIds = new Set<string>();
+
+  function publishStreamAlerts(rows: any[]) {
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const key = String(row.id || '');
+      if (key && seenStreamAlertIds.has(key)) {
+        continue; // Idempotent replay: do not re-broadcast duplicate alert IDs over SSE
+      }
+      if (key) {
+        seenStreamAlertIds.add(key);
+        if (seenStreamAlertIds.size > 500) {
+          const oldest = seenStreamAlertIds.values().next().value;
+          if (oldest) seenStreamAlertIds.delete(oldest);
+        }
+      }
+      recentStreamAlerts.unshift(row);
+      if (recentStreamAlerts.length > 50) recentStreamAlerts.pop();
+      alertStreamEmitter.emit('alert', row);
+    }
+  }
+
+  return router;
+}
