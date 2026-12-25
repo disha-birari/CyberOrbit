@@ -22,6 +22,7 @@ import { useRealtimeThreatIntel } from './hooks/useRealtimeThreatIntel';
 import { useRealtimeIncidents } from './hooks/useRealtimeIncidents';
 import { RealtimeStatusBanner } from './components/RealtimeStatusBanner';
 import { supabase } from './lib/supabase';
+import { parseShareableLocation } from './lib/shareableLinks';
 import { authorizedFetch } from './lib/apiClient';
 import { RealtimeConnectionState } from './lib/realtimeStream';
 import {
@@ -69,7 +70,10 @@ const ReportsView = lazy(() =>
 );
 
 function CyberOrbitApp() {
-  const [activeTab, setActiveTab] = useState<NavigationTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    return parseShareableLocation(window.location.search).tab || 'overview';
+  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);

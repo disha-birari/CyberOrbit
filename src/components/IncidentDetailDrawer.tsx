@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { logAuditAction } from '../lib/auditLogger';
 import { authorizedFetch } from '../lib/apiClient';
+import { buildShareableUrl } from '../lib/shareableLinks';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { buildIncidentCaseTimeline, type CaseTimelineEntry } from '../../server/lib/caseTimeline';
@@ -18,6 +19,7 @@ import {
   User,
   ArrowRight,
   ShieldAlert,
+  Link2,
 } from 'lucide-react';
 
 interface IncidentDetailDrawerProps {
@@ -217,12 +219,31 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={onClose}
-            className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer transition-all"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window === 'undefined' || !navigator?.clipboard) return;
+                const url = buildShareableUrl(window.location.origin, window.location.pathname, {
+                  tab: 'incidents',
+                  incidentId: incident.id,
+                });
+                void navigator.clipboard.writeText(url);
+                onTriggerToast('Shareable incident link copied to clipboard.');
+              }}
+              aria-label="Copy shareable incident link"
+              className="text-white/80 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Copy Link</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer transition-all"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content Body */}

@@ -60,7 +60,7 @@ Or push Wazuh alerts via webhook to `POST http://localhost:3000/api/wazuh/alerts
 | `npm run dev` | Run Express + Vite dev server (`http://localhost:3000`) |
 | `npm run health` | Run the 6-point pilot health checklist |
 | `npm run lint` | TypeScript type-check (`tsc --noEmit`) |
-| `npm test` | Run Node API, policy, SSE & security tests (`111/111`) |
+| `npm test` | Run Node API, policy, SSE & security tests (`112/112`) |
 | `npm run demo` | One-command demo: load sample telemetry, replay a 4-stage attack & print accuracy report |
 | `npm run test:e2e` | Run Playwright end-to-end tests |
 | `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests (`141/141`) |

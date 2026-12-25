@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { IncidentStatusType, SeverityLevel } from '../types';
+import React, { useEffect, useState } from 'react';
+import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
+import { parseShareableLocation, syncUrlQuery } from '../lib/shareableLinks';
+import { supabase } from '../lib/supabase';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer';
 import { HumanInTheLoopResponsePanel } from '../components/HumanInTheLoopResponsePanel';
 import { SoarPlaybooksPanel } from '../components/SoarPlaybooksPanel';
@@ -30,7 +32,10 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
   onInspectEntity,
 }) => {
   const { permissions } = useAuth();
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseShareableLocation(window.location.search).incidentId : null
+  );
+  const [deepLinkedIncident, setDeepLinkedIncident] = useState<CyberIncident | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [severityFilter, setSeverityFilter] = useState<string>('ALL');
@@ -108,6 +113,28 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
       Number((a as any).priority_score ?? a.risk_score ?? 0)
   );
   const selectedIncident = sortedIncidents.find((inc) => inc.id === selectedIncidentId) ?? null;
+
+  useEffect(() => {
+    syncUrlQuery({ tab: 'incidents', incidentId: selectedIncidentId });
+    if (!selectedIncidentId || !supabase) return;
+    if (sortedIncidents.some((inc) => inc.id === selectedIncidentId)) return;
+    let active = true;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('incidents')
+          .select('*')
+          .eq('id', selectedIncidentId)
+          .maybeSingle();
+        if (active && data) setDeepLinkedIncident(data as CyberIncident);
+      } catch {
+        // Non-fatal deep link lookup failure
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectedIncidentId, sortedIncidents]);
 
   // Calculate Metrics
   const totalCount = incidents.length;
@@ -512,10 +539,14 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
       </div>
 
       {/* Incident Detail Drawer */}
-      {selectedIncident && (
+      {(selectedIncident || deepLinkedIncident) && (
         <IncidentDetailDrawer
-          incident={selectedIncident}
-          onClose={() => setSelectedIncidentId(null)}
+          incident={(selectedIncident || deepLinkedIncident)!}
+          onClose={() => {
+            setSelectedIncidentId(null);
+            setDeepLinkedIncident(null);
+            syncUrlQuery({ tab: 'incidents', incidentId: null });
+          }}
           onUpdateStatus={updateIncidentStatus}
           onAssignAnalyst={assignAnalyst}
           onTriggerToast={onTriggerToast}

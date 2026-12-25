@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { supabase } from '../lib/supabase';
 import { authorizedFetch } from '../lib/apiClient';
+import { buildShareableUrl } from '../lib/shareableLinks';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
 import { SupabaseClientLike } from '../lib/realtimeStream';
@@ -407,13 +408,32 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={onClose}
-            aria-label="Close detail drawer"
-            className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer transition-all"
-          >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window === 'undefined' || !navigator?.clipboard) return;
+                const url = buildShareableUrl(window.location.origin, window.location.pathname, {
+                  tab: 'alerts',
+                  alertId: alert.id,
+                });
+                void navigator.clipboard.writeText(url);
+                onTriggerToast?.('Shareable alert link copied to clipboard.');
+              }}
+              aria-label="Copy shareable alert link"
+              className="text-white/80 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-full text-[11px] font-bold border-none cursor-pointer flex items-center gap-1.5 transition-all"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Copy Link</span>
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close detail drawer"
+              className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer transition-all"
+            >
             <X className="w-5 h-5" />
-          </button>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Drawer Body */}

@@ -30,6 +30,8 @@ import { SupabaseClientLike } from '../lib/realtimeStream';
 import { AlertTransitionResult, getAllowedNextAlertStatuses } from '../lib/alertWorkflow';
 import { getAccessibleSeverityMeta } from '../lib/socMetrics';
 import { groupAlertsIntoIncidentQueue, groupRepeatedAlerts } from '../lib/incidentQueue';
+import { parseShareableLocation, syncUrlQuery } from '../lib/shareableLinks';
+import { supabase } from '../lib/supabase';
 
 interface AlertsConsoleViewProps {
   anomalies?: AnomalyEvent[];
@@ -60,7 +62,9 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const [page, setPage] = useState(1);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseShareableLocation(window.location.search).alertId : null
+  );
   const [selectedAlertFallback, setSelectedAlertFallback] = useState<AnomalyEvent | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -107,6 +111,44 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
     },
     ...(client !== undefined ? { client } : {}),
   });
+
+  useEffect(() => {
+    syncUrlQuery({ tab: 'alerts', alertId: selectedAlertId });
+    if (!selectedAlertId || !supabase) return;
+    if (alerts.some((a) => a.id === selectedAlertId)) return;
+    let active = true;
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from('alerts')
+          .select('*')
+          .eq('id', selectedAlertId)
+          .maybeSingle();
+        if (!active || !data) return;
+        setSelectedAlertFallback({
+          id: String(data.id),
+          severity: data.severity || 'MEDIUM',
+          event: data.event || 'Security Alert',
+          ip: data.ip || '0.0.0.0',
+          destIp: data.dest_ip ?? undefined,
+          asset: data.asset || 'unknown-asset',
+          timestamp: data.timestamp || new Date().toISOString(),
+          status: data.status || 'UNREVIEWED',
+          confidence: Number(data.confidence ?? 80),
+          payloadSnippet: data.payload_snippet || '',
+          geoOrigin: data.geo_origin || 'UNKNOWN',
+          attackVector: data.attack_vector ?? undefined,
+          ruleId: data.rule_id ?? undefined,
+          version: Number(data.version ?? 1),
+        });
+      } catch {
+        // Ignore deep-link fetch errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectedAlertId, alerts]);
 
   const activeDetailAlert = selectedAlertId
     ? alerts.find((a) => a.id === selectedAlertId) ?? selectedAlertFallback
