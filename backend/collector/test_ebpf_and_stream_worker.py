@@ -117,6 +117,46 @@ class TestEbpfCliAndStreamWorker(unittest.TestCase):
             # Unresolved incident must not embed
             self.assertFalse(worker.embed_resolved_incident(correlated[0]))
 
+    def test_stream_worker_evaluates_sigma_rules(self):
+        from backend.detection.sigma_runner import SigmaRunner
+
+        bus = TelemetryStreamBus(stream_name="test.sigma.stream", redis_url="")
+        custom_sigma = SigmaRunner(
+            rules=[
+                {
+                    "id": "SIGMA-TEST-999",
+                    "title": "Suspicious Curl User-Agent",
+                    "level": "high",
+                    "tags": ["attack.t1071"],
+                    "detection": {
+                        "selection": {"application|contains": "curl-exfil"},
+                        "condition": "selection",
+                    },
+                }
+            ]
+        )
+        worker = StreamTelemetryWorker(stream_bus=bus, sigma_runner=custom_sigma)
+        res = worker.process_record(
+            {
+                "target_table": "network_events",
+                "data": {
+                    "event_type": "http",
+                    "source": "suricata",
+                    "source_ip": "198.51.100.77",
+                    "destination_ip": "10.0.0.5",
+                    "destination_port": 80,
+                    "protocol": "TCP",
+                    "application": "curl-exfil/1.0",
+                    "timestamp": "2026-12-25T10:00:00Z",
+                    "event_hash": "a" * 32,
+                },
+            }
+        )
+        sigma_alerts = [a for a in res["generated_alerts"] if a.get("rule_id") == "SIGMA-TEST-999"]
+        self.assertEqual(len(sigma_alerts), 1)
+        self.assertEqual(sigma_alerts[0]["source"], "stream-worker-rules")
+        self.assertEqual(sigma_alerts[0]["raw_event"]["mitre_technique_id"], "T1071")
+
 
 if __name__ == "__main__":
     unittest.main()

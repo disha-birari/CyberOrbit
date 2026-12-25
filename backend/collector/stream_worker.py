@@ -15,6 +15,7 @@ from backend.config.settings import settings
 from backend.detection.correlation import IncidentCorrelator
 from backend.detection.detectors import BehavioralDetectorSuite
 from backend.detection.rules import DetectionRules
+from backend.detection.sigma_runner import SigmaRunner
 from backend.ml.detector import MLDetector
 from backend.normalizer.ocsf import to_ocsf_detection_finding
 from backend.normalizer.validator import (
@@ -51,6 +52,7 @@ class StreamTelemetryWorker:
         threat_intel: Optional[ThreatIntelMatcher] = None,
         correlator: Optional[IncidentCorrelator] = None,
         supabase_client: Optional[Any] = None,
+        sigma_runner: Optional[SigmaRunner] = None,
     ):
         self.stream_bus = stream_bus or TelemetryStreamBus()
         self.group_name = group_name
@@ -59,6 +61,7 @@ class StreamTelemetryWorker:
         self.behavioral_detectors = BehavioralDetectorSuite(
             redis_client=getattr(self.stream_bus, "_client", None)
         )
+        self.sigma_runner = sigma_runner or SigmaRunner()
         self.ml_detector = MLDetector()
         self.threat_intel = threat_intel or ThreatIntelMatcher(
             providers=[InternalDatabaseProvider()]
@@ -248,8 +251,10 @@ class StreamTelemetryWorker:
             ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
             behav_matches = self.behavioral_detectors.evaluate_event(data)
-            for match in rule_matches + behav_matches:
+            sigma_matches = self.sigma_runner.evaluate_event(data)
+            for match in rule_matches + behav_matches + sigma_matches:
                 is_behav = str(match.get("rule_id") or "").startswith("BEHAV-")
+                is_sigma = str(match.get("rule_name") or "").startswith("[Sigma]")
                 base_conf = int(match.get("confidence", 85))
                 boosted_conf = min(100, base_conf + (15 if cached_ioc_matches else 0))
                 alert_rec = {
@@ -269,12 +274,16 @@ class StreamTelemetryWorker:
                     "attack_vector": match.get("category") or match.get("rule_name") or "Signature Match",
                     "rule_id": match.get("rule_id"),
                     "rule_name": match.get("rule_name"),
-                    "source": "stream-worker-behavioral" if is_behav else "stream-worker",
+                    "source": (
+                        "stream-worker-behavioral"
+                        if is_behav
+                        else ("stream-worker-rules" if is_sigma else "stream-worker")
+                    ),
                     "raw_event": {
                         "event": data,
                         "ioc_matches": cached_ioc_matches,
-                        "mitre_technique_id": match.get("mitre_technique_id"),
-                        "evidence_event_ids": match.get("evidence_event_ids", []),
+                        "mitre_technique_id": match.get("mitre_technique_id") or match.get("mitre_attack"),
+                        "evidence_event_ids": match.get("evidence_event_ids") or match.get("event_ids") or [],
                         "threshold_crossed": match.get("threshold_crossed"),
                     },
                 }
