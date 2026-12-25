@@ -164,11 +164,11 @@ class WazuhCollector:
             "source": "wazuh",
             "timestamp": ts_iso,
             "detected_at": ts_iso,
-            "event_hash": event_id,
             "raw_event": raw,
         }
         if self.owner_id:
             alert_record["owner_id"] = self.owner_id
+        alert_record["event_hash"] = compute_event_hash(alert_record)
 
         net_record = {
             "id": f"wazuh-ev-{event_id}",
@@ -188,9 +188,9 @@ class WazuhCollector:
             "source": "wazuh",
             "raw_event": raw,
         }
-        net_record["event_hash"] = compute_event_hash(net_record)
         if self.owner_id:
             net_record["owner_id"] = self.owner_id
+        net_record["event_hash"] = compute_event_hash(net_record)
 
         return {"alert": alert_record, "network_event": net_record}
 
