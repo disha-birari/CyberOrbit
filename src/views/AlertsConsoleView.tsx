@@ -23,6 +23,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { AlertDetailDrawer } from '../components/AlertDetailDrawer';
+import { IpHoverPreview } from '../components/IpHoverPreview';
 import { useRealtimeAlerts } from '../hooks/useRealtimeAlerts';
 import { useAuth } from '../context/AuthContext';
 import { authorizedFetch } from '../lib/apiClient';
@@ -756,15 +757,9 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                       <td className="py-3 px-3 font-mono-code text-[11px] text-[#334d4a]">
                         <div>
                           {onInspectEntity ? (
-                            <button
-                              data-testid="entity-ip-btn"
-                              onClick={() => onInspectEntity(item.ip)}
-                              className="font-mono-code text-[11px] font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
-                            >
-                              {item.ip}
-                            </button>
+                            <IpHoverPreview ip={item.ip} onInspect={onInspectEntity} />
                           ) : (
-                            item.ip
+                            <IpHoverPreview ip={item.ip} />
                           )}
                           {item.destIp ? ` → ${item.destIp}` : ''}
                         </div>

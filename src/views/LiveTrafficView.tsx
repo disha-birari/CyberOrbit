@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Activity, ShieldCheck, ChevronLeft, ChevronRight, X, Upload, Pause, Play } from 'lucide-react';
 import { useRealtimeNetworkEvents } from '../hooks/useRealtimeNetworkEvents';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
+import { IpHoverPreview } from '../components/IpHoverPreview';
 import { NetworkEvent } from '../types/network';
 import { authorizedFetch } from '../lib/apiClient';
 import { useAuth } from '../context/AuthContext';
@@ -291,18 +292,14 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
                       {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                     </td>
                     <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">
-                      {ev.source_ip && onInspectEntity ? (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInspectEntity(ev.source_ip!);
-                          }}
+                      {ev.source_ip ? (
+                        <IpHoverPreview
+                          ip={ev.source_ip}
+                          onInspect={onInspectEntity}
                           className="font-mono-code font-bold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
-                        >
-                          {ev.source_ip}
-                        </button>
+                        />
                       ) : (
-                        ev.source_ip || 'N/A'
+                        'N/A'
                       )}
                     </td>
                     <td className="py-3 px-3 font-mono-code text-[#253835]">

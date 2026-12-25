@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useRealtimeIncidents } from '../hooks/useRealtimeIncidents';
 import { parseShareableLocation, syncUrlQuery } from '../lib/shareableLinks';
 import { supabase } from '../lib/supabase';
+import { CyberIncident, IncidentStatusType, SeverityLevel } from '../types';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer';
+import { IpHoverPreview } from '../components/IpHoverPreview';
 import { HumanInTheLoopResponsePanel } from '../components/HumanInTheLoopResponsePanel';
 import { SoarPlaybooksPanel } from '../components/SoarPlaybooksPanel';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
@@ -119,7 +120,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
     if (!selectedIncidentId || !supabase) return;
     if (sortedIncidents.some((inc) => inc.id === selectedIncidentId)) return;
     let active = true;
-    (async () => {
+    void (async () => {
       try {
         const { data } = await supabase
           .from('incidents')
@@ -128,7 +129,7 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
           .maybeSingle();
         if (active && data) setDeepLinkedIncident(data as CyberIncident);
       } catch {
-        // Non-fatal deep link lookup failure
+        // Ignore deep-link fetch errors
       }
     })();
     return () => {
@@ -170,17 +171,17 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
   const avgMttrMinutes =
     resolvedSamples.length > 0
       ? Math.max(
-          1,
-          Math.round(
-            resolvedSamples.reduce(
-              (acc, i) =>
-                acc +
-                Math.max(0, new Date(i.updated_at).getTime() - new Date(i.created_at).getTime()) /
-                  60_000,
-              0
-            ) / resolvedSamples.length
-          )
+        1,
+        Math.round(
+          resolvedSamples.reduce(
+            (acc, i) =>
+              acc +
+              Math.max(0, new Date(i.updated_at).getTime() - new Date(i.created_at).getTime()) /
+              60_000,
+            0
+          ) / resolvedSamples.length
         )
+      )
       : null;
 
   return (
@@ -443,9 +444,8 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
                         {inc.status}
                       </span>
                       <span
-                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full border inline-block ml-1.5 ${
-                          getSlaBadge(inc).cls
-                        }`}
+                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full border inline-block ml-1.5 ${getSlaBadge(inc).cls
+                          }`}
                       >
                         SLA: {getSlaBadge(inc).text}
                       </span>
@@ -453,19 +453,11 @@ export const IncidentsView: React.FC<IncidentsViewProps> = ({
 
                     {/* Source IP */}
                     <td className="py-3.5 px-3 font-mono-code font-semibold text-[#334d4a]">
-                      {onInspectEntity ? (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInspectEntity(inc.source_ip);
-                          }}
-                          className="font-mono-code font-semibold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
-                        >
-                          {inc.source_ip}
-                        </button>
-                      ) : (
-                        inc.source_ip
-                      )}
+                      <IpHoverPreview
+                        ip={inc.source_ip}
+                        onInspect={onInspectEntity}
+                        className="font-mono-code font-semibold text-[#334d4a] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                      />
                     </td>
 
                     {/* Target Asset */}
