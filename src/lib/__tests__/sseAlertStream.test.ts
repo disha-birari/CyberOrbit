@@ -82,6 +82,8 @@ test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts',
     })).json();
     assert.deepEqual(r1.ids, r2.ids);
     assert.equal(r1.idempotent, true);
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    assert.match(r1.ids[0], UUID_RE);
 
     controller.abort();
     await reader.cancel().catch(() => {});
@@ -91,4 +93,39 @@ test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts',
     if (prevAuth === undefined) delete process.env.ALLOW_UNAUTH_LOCAL_DEV;
     else process.env.ALLOW_UNAUTH_LOCAL_DEV = prevAuth;
   }
+});
+
+test('ensureUuid produces deterministic valid UUIDs and preserves valid UUID inputs', async () => {
+  const { ensureUuid } = await import('../../../server');
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  const existing = '11111111-1111-4111-8111-111111111111';
+  assert.equal(ensureUuid(existing, 'seed-a'), existing);
+
+  const generated1 = ensureUuid('non-uuid-id', 'seed-a');
+  const generated2 = ensureUuid('non-uuid-id', 'seed-a');
+  assert.equal(generated1, generated2);
+  assert.match(generated1, UUID_RE);
+});
+
+test('SSE /api/alerts/stream isolates tenant-owned alerts from other teams', async () => {
+  const { canStreamAlertToSubscriber } = await import('../../../server');
+
+  const teamAAlert = { id: 'a1', owner_id: 'user-a1', org_id: 'org-alpha' };
+  const teamATeammateAlert = { id: 'a2', owner_id: 'user-a2', org_id: 'org-alpha' };
+  const teamBAlert = { id: 'b1', owner_id: 'user-b1', org_id: 'org-beta' };
+  const personalAAlert = { id: 'p1', owner_id: 'user-a1', org_id: null };
+  const unownedAlert = { id: 'u1', owner_id: null, org_id: null };
+
+  // Team A member sees Team A's alerts (including teammate's) and own personal alerts, never Team B's
+  assert.equal(canStreamAlertToSubscriber(teamAAlert, 'user-a1', 'org-alpha'), true);
+  assert.equal(canStreamAlertToSubscriber(teamATeammateAlert, 'user-a1', 'org-alpha'), true);
+  assert.equal(canStreamAlertToSubscriber(personalAAlert, 'user-a1', 'org-alpha'), true);
+  assert.equal(canStreamAlertToSubscriber(teamBAlert, 'user-a1', 'org-alpha'), false);
+  assert.equal(canStreamAlertToSubscriber(unownedAlert, 'user-a1', 'org-alpha'), false);
+
+  // Unauthenticated local dev sees only unowned alerts, never any team's alerts
+  assert.equal(canStreamAlertToSubscriber(unownedAlert, null, null), true);
+  assert.equal(canStreamAlertToSubscriber(teamAAlert, null, null), false);
+  assert.equal(canStreamAlertToSubscriber(teamBAlert, null, null), false);
 });

@@ -81,6 +81,44 @@ export function isSafeRegexPattern(pattern: string): { safe: boolean; reason?: s
 
 export const MAX_PCAP_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MiB
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function deterministicUuidFromSeed(seed: string): string {
+  const hex = crypto.createHash('sha256').update(seed).digest('hex');
+  const bytes = Buffer.from(hex.slice(0, 32), 'hex');
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const h = bytes.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+export function canStreamAlertToSubscriber(
+  alertRow: any,
+  subscriberUserId: string | null,
+  subscriberOrgId: string | null
+): boolean {
+  if (!alertRow || typeof alertRow !== 'object') return false;
+  const rowOwnerId = alertRow.owner_id ? String(alertRow.owner_id) : null;
+  const rowOrgId = alertRow.org_id ? String(alertRow.org_id) : null;
+
+  if (!subscriberUserId && !subscriberOrgId) {
+    return !rowOwnerId && !rowOrgId;
+  }
+  if (subscriberOrgId && rowOrgId) {
+    return rowOrgId === subscriberOrgId;
+  }
+  if (subscriberUserId && rowOwnerId) {
+    return rowOwnerId === subscriberUserId;
+  }
+  return false;
+}
+
+export function ensureUuid(candidate: unknown, seed: string): string {
+  const raw = String(candidate || '').trim();
+  if (UUID_RE.test(raw)) return raw;
+  return deterministicUuidFromSeed(raw ? `${seed}|${raw}` : seed);
+}
+
 export function createApiApp() {
   const app = express();
   const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
@@ -422,6 +460,8 @@ Return a JSON object with:
         }
       }
       const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
+      const resolvedOrgId =
+        supabaseServer && resolvedOwnerId ? await resolveActiveOrgId(supabaseServer, resolvedOwnerId) : null;
 
       const { alerts = [], network_events = [], traffic_metrics = [], incidents = [] } = req.body || {};
       const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
@@ -431,8 +471,9 @@ Return a JSON object with:
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
           ...a,
-          id: String(a.id || `ingest-${hash}`),
+          id: ensureUuid(a.id, seed),
           event_hash: String(a.event_hash || hash),
+          ...(resolvedOrgId && !a.org_id ? { org_id: resolvedOrgId } : {}),
         };
       };
 
@@ -441,8 +482,9 @@ Return a JSON object with:
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
           ...ev,
-          id: String(ev.id || `ev-${hash}`),
+          id: ensureUuid(ev.id, seed),
           event_hash: String(ev.event_hash || hash),
+          ...(resolvedOrgId && !ev.org_id ? { org_id: resolvedOrgId } : {}),
         };
       };
 
@@ -2816,22 +2858,32 @@ Return a JSON object with:
     }
   }
 
-  app.get('/api/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), (req, res) => {
+  app.get('/api/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const subscriberUserId = req.actor?.userId ? String(req.actor.userId) : null;
+    const subscriberOrgId =
+      supabaseServer && subscriberUserId ? await resolveActiveOrgId(supabaseServer, subscriberUserId) : null;
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    res.write(`event: connected\ndata: ${JSON.stringify({ status: 'connected', buffered: recentStreamAlerts.length })}\n\n`);
+    const visibleBuffered = recentStreamAlerts.filter((item) =>
+      canStreamAlertToSubscriber(item, subscriberUserId, subscriberOrgId)
+    );
+    res.write(`event: connected\ndata: ${JSON.stringify({ status: 'connected', buffered: visibleBuffered.length })}\n\n`);
 
     if (req.query.replay === '1') {
-      for (const item of [...recentStreamAlerts].reverse()) {
+      for (const item of [...visibleBuffered].reverse()) {
         res.write(`id: ${String(item.id || '')}\nevent: alert\ndata: ${JSON.stringify(item)}\n\n`);
       }
     }
 
     const onAlert = (alertRow: any) => {
+      if (!canStreamAlertToSubscriber(alertRow, subscriberUserId, subscriberOrgId)) {
+        return;
+      }
       try {
         res.write(`id: ${String(alertRow?.id || '')}\nevent: alert\ndata: ${JSON.stringify(alertRow)}\n\n`);
       } catch {
@@ -2871,6 +2923,8 @@ Return a JSON object with:
         }
       }
       const resolvedOwnerId = ownerCheck.ok ? ownerCheck.ownerId : null;
+      const resolvedOrgId =
+        supabaseServer && resolvedOwnerId ? await resolveActiveOrgId(supabaseServer, resolvedOwnerId) : null;
 
       const rawItems = Array.isArray(req.body) ? req.body : Array.isArray(req.body?.alerts) ? req.body.alerts : [req.body];
       const normalized = rawItems
@@ -2888,8 +2942,9 @@ Return a JSON object with:
           const seed = `${resolvedOwnerId || ''}|${raw.id || ''}|${ts}|${rule.id || ''}|${agent.id || agent.name || ''}|${srcIp}|${dstIp}|${String(raw.full_log || '').slice(0, 120)}`;
           const eventHash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
           return {
-            id: String(raw.id ? `wazuh-${raw.id}` : `wazuh-${eventHash}`),
+            id: ensureUuid(raw.id, seed),
             event_hash: eventHash,
+            ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
             severity,
             event: String(rule.description || raw.event || 'Wazuh Security Alert'),
             rule_id: String(rule.id || 'WAZUH-RULE'),
