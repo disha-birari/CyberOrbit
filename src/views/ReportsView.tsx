@@ -421,6 +421,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     : '—'}
                 </b>
               </div>
+              <div className="p-3.5 bg-[#edf2f0] rounded-xl sm:col-span-2 lg:col-span-4">
+                <span className="text-[10px] text-[#6c8582] font-bold uppercase block">
+                  Accuracy Breakdown (Attacks Caught · Missed · False Alarms)
+                </span>
+                <b className="font-mono-code text-sm text-[#253835]">
+                  Caught: {anomalies.filter((a) => a.status === 'CONFIRMED' || a.status === 'MITIGATED').length} ·
+                  False Alarms (Dismissed): {anomalies.filter((a) => a.status === 'DISMISSED').length} ·
+                  Recall ({measuredResults?.zeek_eval?.models?.calibrated_stack_v1?.prevalences?.original?.recall ?? '—'})
+                </b>
+              </div>
             </div>
           </div>
         </div>

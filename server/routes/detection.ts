@@ -22,6 +22,7 @@ import {
 } from '../lib/sigmaRegistry';
 import { computeDetectionCoverage } from '../lib/detectionCoverage';
 import { buildIncidentCaseTimeline } from '../lib/caseTimeline';
+import { buildAccuracyReport } from '../lib/accuracyReport';
 import type { LlmGateway } from '../llm/gateway';
 import { runGroundedInvestigation } from '../llm/investigator';
 
@@ -241,21 +242,8 @@ export function createDetectionRouter(options: {
 
     const evalRes = runSigmaRegistryAgainstEvents(sigmaRegistry, labelledEvents);
     const matchedIds = new Set(evalRes.matches.map((m) => m.eventId));
-    let tp = 0;
-    let fp = 0;
-    let fn = 0;
-    let tn = 0;
-    for (const ev of labelledEvents) {
-      const predicted = matchedIds.has(ev.id) ? 1 : 0;
-      const actual = Number(ev.label) === 1 ? 1 : 0;
-      if (predicted === 1 && actual === 1) tp += 1;
-      else if (predicted === 1 && actual === 0) fp += 1;
-      else if (predicted === 0 && actual === 1) fn += 1;
-      else tn += 1;
-    }
-    const precision = tp + fp > 0 ? Number((tp / (tp + fp)).toFixed(4)) : 1;
-    const recall = tp + fn > 0 ? Number((tp / (tp + fn)).toFixed(4)) : 1;
-    const f1 = precision + recall > 0 ? Number(((2 * precision * recall) / (precision + recall)).toFixed(4)) : 0;
+    const report = buildAccuracyReport(labelledEvents, matchedIds);
+    const { attacks_caught: tp, false_alarms: fp, attacks_missed: fn, benign_cleared: tn, precision, recall, f1 } = report;
 
     // Run constrained AI triage + claim validation on the first detected attack
     const leadAttack = labelledEvents.find((ev) => matchedIds.has(ev.id)) || labelledEvents[0];
@@ -288,6 +276,7 @@ export function createDetectionRouter(options: {
         f1,
         fired_rule_ids: evalRes.firedRuleIds,
       },
+      accuracy_report: report,
       triage: {
         verdict: triage.verdict,
         confidence: triage.confidence,

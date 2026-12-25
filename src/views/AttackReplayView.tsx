@@ -176,27 +176,56 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
       )}
 
       {evalRunResult && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-2 border-t border-[#edf2f0]">
-          <div className="rounded-xl bg-[#f0f5f3] p-3.5">
-            <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
-              Detection Results ({evalRunResult.total_events} events)
+        <div className="space-y-3 pt-2 border-t border-[#edf2f0] text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl bg-[#e8f5e9] border border-[#a5d6a7] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-[#2d9d78]">Attacks Caught</div>
+              <div className="text-lg font-extrabold text-[#1b5e20] mt-0.5">
+                {evalRunResult.accuracy_report?.attacks_caught ?? evalRunResult.detection?.true_positives ?? 0}
+              </div>
             </div>
-            <div className="font-mono-code font-bold text-[#253835] mt-1">
-              Precision {evalRunResult.detection?.precision} · Recall {evalRunResult.detection?.recall} · F1 {evalRunResult.detection?.f1}
+            <div className="rounded-xl bg-[#fde8e8] border border-[#f8b4b4] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-[#d94b4b]">Attacks Missed</div>
+              <div className="text-lg font-extrabold text-[#b71c1c] mt-0.5">
+                {evalRunResult.accuracy_report?.attacks_missed ?? evalRunResult.detection?.false_negatives ?? 0}
+              </div>
             </div>
-            <div className="text-[11px] text-[#6c8582] mt-1">
-              TP {evalRunResult.detection?.true_positives} / FP {evalRunResult.detection?.false_positives} / FN {evalRunResult.detection?.false_negatives}
+            <div className="rounded-xl bg-[#fdf3e1] border border-[#f6d79b] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-[#b8821a]">False Alarms</div>
+              <div className="text-lg font-extrabold text-[#9a6b0d] mt-0.5">
+                {evalRunResult.accuracy_report?.false_alarms ?? evalRunResult.detection?.false_positives ?? 0}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#f0f5f3] border border-[#d4deda] p-3">
+              <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">Accuracy</div>
+              <div className="text-lg font-extrabold text-[#253835] mt-0.5">
+                {Math.round((evalRunResult.accuracy_report?.accuracy ?? 0) * 100)}%
+              </div>
             </div>
           </div>
-          <div className="rounded-xl bg-[#f0f5f3] p-3.5">
-            <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
-              Constrained Triage Results
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="rounded-xl bg-[#f0f5f3] p-3.5">
+              <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
+                Detection Results ({evalRunResult.total_events} events)
+              </div>
+              <div className="font-mono-code font-bold text-[#253835] mt-1">
+                Precision {evalRunResult.detection?.precision} · Recall {evalRunResult.detection?.recall} · F1 {evalRunResult.detection?.f1}
+              </div>
+              <div className="text-[11px] text-[#6c8582] mt-1">
+                TP {evalRunResult.detection?.true_positives} / FP {evalRunResult.detection?.false_positives} / FN {evalRunResult.detection?.false_negatives}
+              </div>
             </div>
-            <div className="font-mono-code font-bold text-[#253835] mt-1">
-              Verdict: {evalRunResult.triage?.verdict} ({Math.round((evalRunResult.triage?.confidence ?? 0) * 100)}%)
-            </div>
-            <div className="text-[11px] text-[#2d9d78] font-semibold mt-1">
-              Claim Verification: {Math.round((evalRunResult.triage?.verification_rate ?? 0) * 100)}% ({evalRunResult.triage?.verified_claims_count} verified, {evalRunResult.triage?.unverified_claims_count} unverified)
+            <div className="rounded-xl bg-[#f0f5f3] p-3.5">
+              <div className="text-[10px] font-extrabold uppercase text-[#334d4a]">
+                Constrained Triage Results
+              </div>
+              <div className="font-mono-code font-bold text-[#253835] mt-1">
+                Verdict: {evalRunResult.triage?.verdict} ({Math.round((evalRunResult.triage?.confidence ?? 0) * 100)}%)
+              </div>
+              <div className="text-[11px] text-[#2d9d78] font-semibold mt-1">
+                Claim Verification: {Math.round((evalRunResult.triage?.verification_rate ?? 0) * 100)}% ({evalRunResult.triage?.verified_claims_count} verified, {evalRunResult.triage?.unverified_claims_count} unverified)
+              </div>
             </div>
           </div>
         </div>
