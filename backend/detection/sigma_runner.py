@@ -178,7 +178,54 @@ def _eval_condition(condition: str, eval_map: Dict[str, bool]) -> bool:
         else:
             py_tokens.append("True" if eval_map.get(tok, False) else "False")
     try:
-        return bool(eval(" ".join(py_tokens), {"__builtins__": {}}, {}))
+        idx = 0
+
+        def parse_or() -> bool:
+            nonlocal idx
+            val = parse_and()
+            while idx < len(py_tokens) and py_tokens[idx] == "or":
+                idx += 1
+                rhs = parse_and()
+                val = val or rhs
+            return val
+
+        def parse_and() -> bool:
+            nonlocal idx
+            val = parse_not()
+            while idx < len(py_tokens) and py_tokens[idx] == "and":
+                idx += 1
+                rhs = parse_not()
+                val = val and rhs
+            return val
+
+        def parse_not() -> bool:
+            nonlocal idx
+            if idx < len(py_tokens) and py_tokens[idx] == "not":
+                idx += 1
+                return not parse_not()
+            return parse_primary()
+
+        def parse_primary() -> bool:
+            nonlocal idx
+            if idx >= len(py_tokens):
+                raise ValueError("Unexpected end of condition")
+            tok = py_tokens[idx]
+            if tok == "(":
+                idx += 1
+                val = parse_or()
+                if idx >= len(py_tokens) or py_tokens[idx] != ")":
+                    raise ValueError("Unclosed parenthesis")
+                idx += 1
+                return val
+            if tok in ("True", "False"):
+                idx += 1
+                return tok == "True"
+            raise ValueError(f"Unexpected token: {tok}")
+
+        result = parse_or()
+        if idx != len(py_tokens):
+            raise ValueError("Trailing tokens in condition")
+        return result
     except Exception:
         return False
 

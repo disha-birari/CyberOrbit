@@ -79,6 +79,21 @@ class TestSigmaRunnerAndGrouping(unittest.TestCase):
         self.assertEqual(len(incidents), 1)
         self.assertEqual(incidents[0]["source_ip"], attacker)
 
+    def test_eval_condition_recursive_descent_without_eval(self):
+        from backend.detection.sigma_runner import _eval_condition
+
+        env = {"sel_a": True, "sel_b": False, "filter_ok": True, "selection_1": False, "selection_2": True}
+        self.assertTrue(_eval_condition("sel_a and not sel_b", env))
+        self.assertFalse(_eval_condition("sel_a and (sel_b or not filter_ok)", env))
+        self.assertTrue(_eval_condition("not (sel_b and filter_ok) and (sel_a or sel_b)", env))
+        self.assertTrue(_eval_condition("1 of selection* and not sel_b", env))
+        self.assertFalse(_eval_condition("all of selection*", env))
+        # Precedence: `and` binds tighter than `or`
+        self.assertTrue(_eval_condition("sel_a or sel_b and filter_ok", {"sel_a": True, "sel_b": False, "filter_ok": False}))
+        # Malformed conditions fail closed
+        self.assertFalse(_eval_condition("(sel_a and sel_b", env))
+        self.assertFalse(_eval_condition("sel_a sel_b", env))
+
 
 if __name__ == "__main__":
     unittest.main()
