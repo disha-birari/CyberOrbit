@@ -16,6 +16,22 @@ except ImportError:
     pass
 
 
+_PLACEHOLDER_VALUES = {
+    "https://your-project-ref.supabase.co",
+    "your-supabase-service-role-key",
+    "your-supabase-anon-key",
+    "your-gemini-api-key",
+}
+
+
+def _clean_env(*names: str) -> str:
+    for name in names:
+        val = (os.getenv(name) or "").strip()
+        if val and val not in _PLACEHOLDER_VALUES:
+            return val
+    return ""
+
+
 def _load_json_env(var_name: str, default: Dict) -> Dict:
     raw = os.getenv(var_name, "").strip()
     if not raw:
@@ -47,16 +63,15 @@ class Settings:
     MODEL_DIR: Path = BASE_DIR / "backend" / "ml" / "models"
 
     # Supabase Credentials (Backend prefers service_role key before falling back to anon key)
-    SUPABASE_URL: str = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")
-    SUPABASE_KEY: str = (
-        os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-        or os.getenv("SUPABASE_KEY")
-        or os.getenv("VITE_SUPABASE_ANON_KEY")
-        or ""
+    SUPABASE_URL: str = _clean_env("SUPABASE_URL", "VITE_SUPABASE_URL")
+    SUPABASE_KEY: str = _clean_env(
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "SUPABASE_KEY",
+        "VITE_SUPABASE_ANON_KEY",
     )
 
     # Gemini AI Settings
-    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_API_KEY: str = _clean_env("GEMINI_API_KEY")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     # Configurable Asset Inventory & Criticality Weights (overridable via JSON env vars)

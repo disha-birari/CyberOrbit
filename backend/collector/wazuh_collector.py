@@ -199,28 +199,18 @@ class WazuhCollector:
         if not normalized_items:
             return counts
 
-        if self.stream_bus is not None:
-            bus_records: List[Dict[str, Any]] = []
-            for item in normalized_items:
-                bus_records.append({"target_table": "alerts", "data": item["alert"]})
-                bus_records.append({"target_table": "network_events", "data": item["network_event"]})
-            published = self.stream_bus.publish_batch(bus_records)
-            counts["alerts"] = len(normalized_items)
-            counts["network_events"] = len(normalized_items)
-            logger.info(f"Published {published} Wazuh records to Redis StreamBus.")
-            return counts
-
         payload = {
             "alerts": [i["alert"] for i in normalized_items],
             "network_events": [i["network_event"] for i in normalized_items],
         }
 
-        if self.ingest_url:
+        if self.ingest_url and self.collector_token:
             try:
                 import requests
-                headers = {"Content-Type": "application/json"}
-                if self.collector_token:
-                    headers["X-Collector-Token"] = self.collector_token
+                headers = {
+                    "Content-Type": "application/json",
+                    "X-Collector-Token": self.collector_token,
+                }
                 resp = requests.post(self.ingest_url, headers=headers, json=payload, timeout=10)
                 if resp.status_code in (200, 201):
                     ing = resp.json().get("ingested", {})
@@ -234,6 +224,17 @@ class WazuhCollector:
                 logger.error(f"Wazuh ingest request failed: {err}")
                 counts["errors"] += len(normalized_items)
                 return counts
+
+        if self.stream_bus is not None:
+            bus_records: List[Dict[str, Any]] = []
+            for item in normalized_items:
+                bus_records.append({"target_table": "alerts", "data": item["alert"]})
+                bus_records.append({"target_table": "network_events", "data": item["network_event"]})
+            published = self.stream_bus.publish_batch(bus_records)
+            counts["alerts"] = len(normalized_items)
+            counts["network_events"] = len(normalized_items)
+            logger.info(f"Published {published} Wazuh records to Redis StreamBus.")
+            return counts
 
         if self.supabase_client is not None:
             try:
