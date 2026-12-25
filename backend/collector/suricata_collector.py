@@ -6,9 +6,10 @@ import uuid
 import hashlib
 import logging
 import argparse
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Generator, Optional, Set
+from typing import List, Dict, Any, Generator, Optional
 try:
     from dotenv import load_dotenv
     HAS_DOTENV = True
@@ -99,13 +100,19 @@ class SuricataCollector:
         else:
             logger.warning("Supabase credentials not configured. Operating in DRY-RUN mode.")
 
-        # Deduplication cache (stores SHA256 event signatures)
-        self.seen_event_ids: Set[str] = set()
+        # Bounded FIFO deduplication cache (stores SHA256 event signatures, capped at 50,000)
+        self.max_seen_event_ids = 50_000
+        self.seen_event_ids: OrderedDict[str, float] = OrderedDict()
         self._last_stats: Optional[Dict[str, int]] = None
 
         # Detection & Scoring engines for real-time pipeline evaluation
         self.rules_engine = DetectionRules()
         self.scorer = RiskScorer()
+
+    def _record_seen_event_id(self, event_id: str) -> None:
+        self.seen_event_ids[event_id] = time.time()
+        if len(self.seen_event_ids) > self.max_seen_event_ids:
+            self.seen_event_ids.popitem(last=False)
 
     @staticmethod
     def normalize_timestamp(ts_raw: Any) -> Optional[str]:
@@ -502,7 +509,7 @@ class SuricataCollector:
                 if event_id in self.seen_event_ids:
                     skipped_duplicates += 1
                     continue
-                self.seen_event_ids.add(event_id)
+                self._record_seen_event_id(event_id)
 
                 norm = self.normalize_event(raw_event)
                 if norm:
@@ -572,7 +579,7 @@ class SuricataCollector:
                 event_id = self.generate_event_id(raw_event, owner_id=self.owner_id)
                 if event_id in self.seen_event_ids:
                     continue
-                self.seen_event_ids.add(event_id)
+                self._record_seen_event_id(event_id)
 
                 norm = self.normalize_event(raw_event)
                 if norm:

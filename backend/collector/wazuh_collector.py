@@ -6,9 +6,10 @@ import logging
 import os
 import sys
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
 from backend.collector.stream_bus import TelemetryStreamBus
 from backend.detection.scoring import RiskScorer
@@ -57,8 +58,14 @@ class WazuhCollector:
         self.collector_token = (collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or "").strip() or None
         self.stream_bus = stream_bus or (TelemetryStreamBus() if os.getenv("REDIS_URL") else None)
         self.supabase_client = supabase_client
-        self.seen_event_ids: Set[str] = set()
+        self.max_seen_event_ids = 50_000
+        self.seen_event_ids: OrderedDict[str, float] = OrderedDict()
         self.scorer = RiskScorer()
+
+    def _record_seen_event_id(self, event_id: str) -> None:
+        self.seen_event_ids[event_id] = time.time()
+        if len(self.seen_event_ids) > self.max_seen_event_ids:
+            self.seen_event_ids.popitem(last=False)
 
     @staticmethod
     def map_severity(level: Any) -> str:
@@ -272,7 +279,7 @@ class WazuhCollector:
                 if ev_id in self.seen_event_ids:
                     skipped_duplicates += 1
                     continue
-                self.seen_event_ids.add(ev_id)
+                self._record_seen_event_id(ev_id)
 
                 norm = self.normalize_alert(raw)
                 if norm:
@@ -325,7 +332,7 @@ class WazuhCollector:
                 ev_id = self.generate_event_id(raw, owner_id=self.owner_id)
                 if ev_id in self.seen_event_ids:
                     continue
-                self.seen_event_ids.add(ev_id)
+                self._record_seen_event_id(ev_id)
                 norm = self.normalize_alert(raw)
                 if norm:
                     batch.append(norm)

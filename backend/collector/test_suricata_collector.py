@@ -215,6 +215,26 @@ class TestCyberOrbitSuricataCollector(unittest.TestCase):
         self.assertEqual(summary["skipped_duplicates"], 1)
         self.assertEqual(summary["ingested"], 1)
 
+    def test_collectors_cap_seen_event_ids_cache(self):
+        from backend.collector.wazuh_collector import WazuhCollector
+
+        self.assertEqual(self.collector.max_seen_event_ids, 50_000)
+        self.collector.max_seen_event_ids = 3
+        for i in range(5):
+            self.collector._record_seen_event_id(f"sur-{i}")
+        self.assertEqual(len(self.collector.seen_event_ids), 3)
+        self.assertNotIn("sur-0", self.collector.seen_event_ids)
+        self.assertIn("sur-4", self.collector.seen_event_ids)
+
+        wc = WazuhCollector(log_path=str(self.eve_path))
+        self.assertEqual(wc.max_seen_event_ids, 50_000)
+        wc.max_seen_event_ids = 3
+        for i in range(5):
+            wc._record_seen_event_id(f"waz-{i}")
+        self.assertEqual(len(wc.seen_event_ids), 3)
+        self.assertNotIn("waz-0", wc.seen_event_ids)
+        self.assertIn("waz-4", wc.seen_event_ids)
+
 
 if __name__ == "__main__":
     unittest.main()
