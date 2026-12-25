@@ -402,6 +402,8 @@ class StreamTelemetryWorker:
         incidents_by_id: Dict[str, Dict[str, Any]] = {}
         msg_ids: List[str] = []
         quarantined_ids: List[str] = []
+        batch_dedupe_keys: List[str] = []
+        batch_dedupe_set: set = set()
         quarantined_count = 0
         deduped_count = 0
 
@@ -424,14 +426,13 @@ class StreamTelemetryWorker:
             ev_data = validated["data"]
             ev_hash = ev_data.get("event_hash") or compute_event_hash(ev_data)
             dedupe_key = f"{ev_data.get('owner_id') or ''}:{validated['target_table']}:{ev_hash}"
-            if dedupe_key in self._seen_event_hashes:
+            if dedupe_key in self._seen_event_hashes or dedupe_key in batch_dedupe_set:
                 deduped_count += 1
                 self.metrics["deduplicated_total"] += 1
                 msg_ids.append(msg_id)
                 continue
-            self._seen_event_hashes[dedupe_key] = time.time()
-            if len(self._seen_event_hashes) > 50_000:
-                self._seen_event_hashes.popitem(last=False)
+            batch_dedupe_set.add(dedupe_key)
+            batch_dedupe_keys.append(dedupe_key)
 
             msg_ids.append(msg_id)
             res = self.process_record(validated)
@@ -507,6 +508,13 @@ class StreamTelemetryWorker:
                     "deduplicated": deduped_count,
                     "acked": len(quarantined_ids),
                 }
+
+        # Record dedupe keys only after HTTP/DB delivery succeeds so failed batches retry cleanly
+        now_ts = time.time()
+        for dk in batch_dedupe_keys:
+            self._seen_event_hashes[dk] = now_ts
+            if len(self._seen_event_hashes) > 50_000:
+                self._seen_event_hashes.popitem(last=False)
 
         acked = self.stream_bus.ack(self.group_name, msg_ids)
         self.metrics["processed_total"] += len(entries)

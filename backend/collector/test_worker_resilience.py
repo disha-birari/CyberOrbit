@@ -72,6 +72,35 @@ class TestWorkerResilience(unittest.TestCase):
         self.assertEqual(bus.backend_mode, "memory")
         self.assertTrue(any("falling back to in-memory stream mode" in msg for msg in cm.output))
 
+    def test_same_worker_retry_after_db_failure_does_not_drop_uncommitted_events(self):
+        bus = TelemetryStreamBus(redis_url="")
+        ev = self._make_event(99)
+        bus.publish_batch([ev])
+
+        failing_sb = MagicMock()
+        failing_sb.from_.return_value.upsert.return_value.execute.side_effect = RuntimeError("Transient DB error")
+        worker = StreamTelemetryWorker(stream_bus=bus, consumer_name="worker-retry", supabase_client=failing_sb)
+
+        # First attempt fails before DB commit: must not record dedupe key or ack
+        res_fail = worker.process_once(count=10)
+        self.assertEqual(res_fail["acked"], 0)
+        self.assertEqual(len(worker._seen_event_hashes), 0)
+
+        # Same worker retries after DB recovers: must actually commit and NOT drop as duplicate
+        healthy_sb = MagicMock()
+        worker.supabase_client = healthy_sb
+        worker._last_reclaim_check = 0.0
+        res_retry = worker.process_once(count=10, reclaim_idle_ms=0)
+        self.assertEqual(res_retry["acked"], 1)
+        self.assertEqual(res_retry["deduplicated"], 0)
+        upsert_calls = [c for c in healthy_sb.from_.call_args_list if c.args and c.args[0] == "network_events"]
+        self.assertEqual(len(upsert_calls), 1)
+
+        # Subsequent replay of already-committed event IS deduplicated
+        bus.publish_batch([ev])
+        res_dup = worker.process_once(count=10)
+        self.assertEqual(res_dup["deduplicated"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
