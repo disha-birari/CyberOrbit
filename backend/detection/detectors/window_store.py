@@ -80,6 +80,22 @@ class SlidingWindowStore:
         return is_new
 
     def record_failure(self, key: str, event_id: str, ttl_sec: int = 300, ts: Optional[float] = None) -> Tuple[int, List[str]]:
+        if self._redis is not None:
+            try:
+                pipe = self._redis.pipeline()
+                cnt_key = f"cyberorbit:failcnt:{key}"
+                ev_key = f"cyberorbit:failev:{key}"
+                pipe.incr(cnt_key)
+                pipe.expire(cnt_key, ttl_sec)
+                pipe.rpush(ev_key, event_id)
+                pipe.ltrim(ev_key, -15, -1)
+                pipe.expire(ev_key, ttl_sec)
+                pipe.lrange(ev_key, -15, -1)
+                res = pipe.execute()
+                return int(res[0] or 0), [str(x) for x in (res[5] or [])]
+            except Exception:
+                pass
+
         now = float(ts if ts is not None else time.time())
         exp, cnt, evs = self._mem_flags.get(key, (now + ttl_sec, 0, []))
         if now > exp:
@@ -90,6 +106,18 @@ class SlidingWindowStore:
         return cnt, evs
 
     def get_failure_state(self, key: str, ts: Optional[float] = None) -> Tuple[int, List[str]]:
+        if self._redis is not None:
+            try:
+                pipe = self._redis.pipeline()
+                pipe.get(f"cyberorbit:failcnt:{key}")
+                pipe.lrange(f"cyberorbit:failev:{key}", -15, -1)
+                res = pipe.execute()
+                cnt = int(res[0] or 0)
+                evs = [str(x) for x in (res[1] or [])]
+                return cnt, evs
+            except Exception:
+                pass
+
         now = float(ts if ts is not None else time.time())
         exp, cnt, evs = self._mem_flags.get(key, (0.0, 0, []))
         if now > exp:

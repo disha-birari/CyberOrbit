@@ -141,6 +141,73 @@ class TestBehavioralDetectors(unittest.TestCase):
         self.assertEqual(summary["processed"], 11)
         self.assertGreaterEqual(summary["alerts_generated"], 1)
 
+    def test_failure_state_shared_across_workers_when_redis_configured(self):
+        from backend.detection.detectors.window_store import SlidingWindowStore
+
+        class _FakeRedis:
+            def __init__(self):
+                self.kv = {}
+                self.lists = {}
+
+            def pipeline(self):
+                ops = []
+                parent = self
+
+                class _Pipe:
+                    def incr(self, k):
+                        ops.append(("incr", k))
+
+                    def expire(self, k, ttl):
+                        ops.append(("expire", k, ttl))
+
+                    def rpush(self, k, v):
+                        ops.append(("rpush", k, v))
+
+                    def ltrim(self, k, s, e):
+                        ops.append(("ltrim", k, s, e))
+
+                    def lrange(self, k, s, e):
+                        ops.append(("lrange", k, s, e))
+
+                    def get(self, k):
+                        ops.append(("get", k))
+
+                    def execute(self):
+                        out = []
+                        for op in ops:
+                            if op[0] == "incr":
+                                parent.kv[op[1]] = int(parent.kv.get(op[1], 0)) + 1
+                                out.append(parent.kv[op[1]])
+                            elif op[0] == "expire":
+                                out.append(True)
+                            elif op[0] == "rpush":
+                                parent.lists.setdefault(op[1], []).append(op[2])
+                                out.append(len(parent.lists[op[1]]))
+                            elif op[0] == "ltrim":
+                                lst = parent.lists.get(op[1], [])
+                                parent.lists[op[1]] = lst[op[2]:] if op[3] == -1 else lst[op[2]:op[3] + 1]
+                                out.append(True)
+                            elif op[0] == "lrange":
+                                lst = parent.lists.get(op[1], [])
+                                out.append(lst[op[2]:] if op[3] == -1 else lst[op[2]:op[3] + 1])
+                            elif op[0] == "get":
+                                out.append(parent.kv.get(op[1]))
+                        return out
+
+                return _Pipe()
+
+        shared_redis = _FakeRedis()
+        store1 = SlidingWindowStore(redis_client=shared_redis)
+        store2 = SlidingWindowStore(redis_client=shared_redis)
+
+        cnt1, evs1 = store1.record_failure("tenant-a:203.0.113.5:10.0.0.1:ssh", "ev-f1")
+        self.assertEqual(cnt1, 1)
+        self.assertEqual(evs1, ["ev-f1"])
+
+        cnt2, evs2 = store2.get_failure_state("tenant-a:203.0.113.5:10.0.0.1:ssh")
+        self.assertEqual(cnt2, 1)
+        self.assertEqual(evs2, ["ev-f1"])
+
 
 if __name__ == "__main__":
     unittest.main()
