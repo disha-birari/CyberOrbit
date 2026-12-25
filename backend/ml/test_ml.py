@@ -108,6 +108,36 @@ class TestCyberOrbitMLAnomalyDetection(unittest.TestCase):
         self.assertIn("is_anomaly", res)
         self.assertIn("model_version", res)
 
+    def test_retrain_fallback_refreshes_model_version_from_meta(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from backend.ml.detector import MLDetector
+        from backend.ml.train import ModelTrainer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            (tmp_path / "isolation_forest.pkl").write_bytes(b"corrupt-pickle")
+            (tmp_path / "scaler.pkl").write_bytes(b"corrupt-scaler")
+            (tmp_path / "model_meta.json").write_text(json.dumps({"model_version": "v0.0.1-stale"}))
+
+            orig_train = ModelTrainer.train_and_save
+
+            def _train_and_bump_version(trainer_self, *args, **kwargs):
+                orig_train(trainer_self, *args, **kwargs)
+                meta_file = tmp_path / "model_meta.json"
+                meta = json.loads(meta_file.read_text())
+                meta["model_version"] = "v2.5.0-retrained"
+                meta_file.write_text(json.dumps(meta))
+
+            with patch.object(ModelTrainer, "train_and_save", _train_and_bump_version):
+                detector = MLDetector(model_dir=tmp_path)
+
+            self.assertEqual(detector.model_version, "v2.5.0-retrained")
+            self.assertIsNotNone(detector.model)
+            self.assertIsNotNone(detector.scaler)
+
 
 if __name__ == "__main__":
     unittest.main()

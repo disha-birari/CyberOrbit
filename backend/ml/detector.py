@@ -41,6 +41,14 @@ class MLDetector:
 
         self._ensure_and_load_artifacts()
 
+    def _load_artifacts(self) -> None:
+        self.model = joblib.load(self.model_path)
+        self.scaler = joblib.load(self.scaler_path)
+        if self.meta_path.exists():
+            with open(self.meta_path, "r") as f:
+                meta = json.load(f)
+                self.model_version = meta.get("model_version", MODEL_VERSION)
+
     def _ensure_and_load_artifacts(self):
         """Loads model artifacts from disk, training a fresh model if missing."""
         if not HAS_SKLEARN:
@@ -55,22 +63,14 @@ class MLDetector:
 
         if self.model_path.exists() and self.scaler_path.exists():
             try:
-                self.model = joblib.load(self.model_path)
-                self.scaler = joblib.load(self.scaler_path)
-
-                if self.meta_path.exists():
-                    with open(self.meta_path, "r") as f:
-                        meta = json.load(f)
-                        self.model_version = meta.get("model_version", MODEL_VERSION)
-
+                self._load_artifacts()
                 print(f"[MLDetector] Loaded IsolationForest model {self.model_version} from {self.model_path}")
             except Exception as err:
                 print(f"[MLDetector Warning] Failed to load ML artifacts ({err}); retraining for current environment...")
                 try:
                     trainer = ModelTrainer(model_dir=self.model_dir)
                     trainer.train_and_save()
-                    self.model = joblib.load(self.model_path)
-                    self.scaler = joblib.load(self.scaler_path)
+                    self._load_artifacts()
                     print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version}")
                 except Exception as retrain_err:
                     print(f"[MLDetector Warning] Retrain fallback failed: {retrain_err}")
