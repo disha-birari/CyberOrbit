@@ -119,26 +119,37 @@ class DetectionEngine:
             now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
             for alt in alerts:
+                effective_owner = owner_id or alt.get("owner_id") or ""
+                src_ip = alt.get("source_ip") or alt.get("ip") or "0.0.0.0"
+                dest_ip = alt.get("destination_ip") or alt.get("dest_ip")
+                event_ts = alt.get("timestamp") or alt.get("detected_at") or ""
+                ev_ids = ",".join(str(x) for x in (alt.get("evidence_event_ids") or []))
+                det_key = (
+                    f"{effective_owner}:{alt.get('rule_id') or ''}:{src_ip}:{dest_ip or ''}:"
+                    f"{event_ts}:{ev_ids or alt.get('evidence') or ''}"
+                )
+                alert_id = str(alt.get("id") or uuid.uuid5(uuid.NAMESPACE_DNS, det_key))
+                ts_val = event_ts or now_iso
                 rec = {
-                    "id": str(uuid.uuid4()),
+                    "id": alert_id,
                     "severity": alt.get("severity", "MEDIUM"),
                     "event": alt.get("rule_name", "CyberOrbit Security Alert"),
-                    "ip": alt.get("source_ip", "0.0.0.0"),
-                    "dest_ip": alt.get("destination_ip"),
-                    "asset": EventNormalizer.resolve_asset(alt.get("destination_ip", "0.0.0.0"), None),
-                    "timestamp": now_iso,
-                    "detected_at": now_iso,
+                    "ip": src_ip,
+                    "dest_ip": dest_ip,
+                    "asset": EventNormalizer.resolve_asset(dest_ip or "0.0.0.0", None),
+                    "timestamp": ts_val,
+                    "detected_at": alt.get("detected_at") or ts_val,
                     "status": "UNREVIEWED",
                     "confidence": alt.get("confidence", 80),
                     "payload_snippet": alt.get("evidence", ""),
-                    "geo_origin": EventNormalizer.resolve_geo(alt.get("source_ip", "0.0.0.0")),
+                    "geo_origin": EventNormalizer.resolve_geo(src_ip),
                     "attack_vector": alt.get("rule_id", "RL-GENERIC"),
                     "rule_id": alt.get("rule_id"),
                     "rule_name": alt.get("rule_name"),
                     "source": "detection-engine",
                 }
-                if owner_id:
-                    rec["owner_id"] = owner_id
+                if effective_owner:
+                    rec["owner_id"] = effective_owner
                 db_records.append(rec)
 
             self.supabase_client.from_("alerts").upsert(db_records).execute()

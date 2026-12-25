@@ -157,6 +157,49 @@ class TestDetectionEngine(unittest.TestCase):
         self.assertIn("incident_id", first_alert)
         self.assertIn("alerts", first_alert)
 
+    def test_sync_to_supabase_uses_deterministic_alert_ids(self):
+        import uuid
+
+        captured = []
+
+        class _FakeTable:
+            def upsert(self, records):
+                captured.append(records)
+                return self
+
+            def execute(self):
+                return None
+
+        class _FakeSupabase:
+            def from_(self, table):
+                self.table = table
+                return _FakeTable()
+
+        self.engine.supabase_client = _FakeSupabase()
+        sample_alerts = [
+            {
+                "rule_id": "BEHAV-SCAN-001",
+                "rule_name": "Port Scan Detected",
+                "severity": "HIGH",
+                "source_ip": "198.51.100.42",
+                "destination_ip": "10.0.0.5",
+                "confidence": 90,
+                "evidence": "Scanned 25 ports in 60s",
+                "evidence_event_ids": ["ev-1", "ev-2"],
+                "timestamp": "2026-10-03T12:00:00Z",
+            }
+        ]
+
+        self.assertTrue(self.engine.sync_to_supabase(sample_alerts, owner_id="tenant-a"))
+        self.assertTrue(self.engine.sync_to_supabase(sample_alerts, owner_id="tenant-a"))
+        self.assertEqual(len(captured), 2)
+        first_id = captured[0][0]["id"]
+        second_id = captured[1][0]["id"]
+        self.assertEqual(first_id, second_id)
+        self.assertEqual(uuid.UUID(first_id).version, 5)
+
+        self.assertTrue(self.engine.sync_to_supabase(sample_alerts, owner_id="tenant-b"))
+        self.assertNotEqual(captured[2][0]["id"], first_id)
 
 
 if __name__ == "__main__":
