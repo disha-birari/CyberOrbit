@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Search, ChevronDown, UserCheck, Bell, Check, Building2, Menu, Volume2, VolumeX } from 'lucide-react';
+import { Search, ChevronDown, UserCheck, Bell, Check, Building2, Menu, Volume2, VolumeX, Clock } from 'lucide-react';
 import { NavigationTab } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useTimezone } from '../context/TimezoneContext';
 import { authorizedFetch } from '../lib/apiClient';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
 import type { NotificationRecord } from '../hooks/useRealtimeIncidents';
@@ -32,6 +33,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenMobileMenu,
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
+  const { timezoneMode, toggleTimezoneMode } = useTimezone();
   const [notifOpen, setNotifOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [orgs, setOrgs] = useState<Array<{ org_id: string; role: string; organizations?: { name?: string } }>>([]);
@@ -146,6 +148,22 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             SSE LIVE
           </span>
         </div>
+
+        {/* Local / UTC Timezone Toggle */}
+        <button
+          type="button"
+          onClick={toggleTimezoneMode}
+          aria-label="Toggle Local and UTC timestamps"
+          title="Switch between Local time and UTC for log comparison"
+          className={`px-3 py-2 rounded-full text-[11px] font-mono-code font-bold border cursor-pointer flex items-center gap-1.5 transition-colors shadow-xs ${
+            timezoneMode === 'utc'
+              ? 'bg-[#334d4a] text-white border-[#334d4a]'
+              : 'bg-white text-[#253835] border-[#d4deda]/60 hover:bg-[#f0f5f3]'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{timezoneMode === 'utc' ? 'UTC' : 'LOCAL'}</span>
+        </button>
 
         {/* Live System Indicator */}
         <div className="bg-white px-3.5 py-2 rounded-full text-xs font-bold text-[#253835] shadow-xs flex items-center gap-2 border border-[#d4deda]/60 select-none">

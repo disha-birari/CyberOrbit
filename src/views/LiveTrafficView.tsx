@@ -6,6 +6,7 @@ import { IpHoverPreview } from '../components/IpHoverPreview';
 import { NetworkEvent } from '../types/network';
 import { authorizedFetch } from '../lib/apiClient';
 import { useAuth } from '../context/AuthContext';
+import { useTimezone } from '../context/TimezoneContext';
 
 interface LiveTrafficViewProps {
   onInspectEntity?: (target: string) => void;
@@ -13,6 +14,7 @@ interface LiveTrafficViewProps {
 
 export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntity }) => {
   const { permissions } = useAuth();
+  const { formatTimestamp } = useTimezone();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [page, setPage] = useState(1);
   const [protocolFilter, setProtocolFilter] = useState('ALL');
@@ -289,7 +291,7 @@ export const LiveTrafficView: React.FC<LiveTrafficViewProps> = ({ onInspectEntit
                     className="border-b border-[#edf2f0] hover:bg-[#f0f5f3] cursor-pointer"
                   >
                     <td className="py-3 px-3 font-mono-code text-[11px] text-[#6c8582]">
-                      {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      {formatTimestamp(ev.timestamp, false)}
                     </td>
                     <td className="py-3 px-3 font-mono-code font-bold text-[#334d4a]">
                       {ev.source_ip ? (

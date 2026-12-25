@@ -6,6 +6,7 @@ import { LoginFormModal } from './components/LoginFormModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { EntityDossierDrawer } from './components/EntityDossierDrawer';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { TimezoneProvider } from './context/TimezoneContext';
 import {
   NavigationTab,
   AnomalyEvent,
@@ -821,7 +822,9 @@ function CyberOrbitApp() {
 export default function App() {
   return (
     <AuthProvider>
-      <CyberOrbitApp />
+      <TimezoneProvider>
+        <CyberOrbitApp />
+      </TimezoneProvider>
     </AuthProvider>
   );
 }

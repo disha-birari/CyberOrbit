@@ -4,6 +4,7 @@ import { logAuditAction } from '../lib/auditLogger';
 import { authorizedFetch } from '../lib/apiClient';
 import { buildShareableUrl } from '../lib/shareableLinks';
 import { useAuth } from '../context/AuthContext';
+import { useTimezone } from '../context/TimezoneContext';
 import { supabase } from '../lib/supabase';
 import { buildIncidentCaseTimeline, type CaseTimelineEntry } from '../../server/lib/caseTimeline';
 import {
@@ -38,6 +39,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   onTriggerToast,
 }) => {
   const { profile, permissions } = useAuth();
+  const { formatTimestamp } = useTimezone();
   const [analysts, setAnalysts] = useState<string[]>(['Unassigned']);
   const [busy, setBusy] = useState(false);
   const [caseTimeline, setCaseTimeline] = useState<CaseTimelineEntry[]>([]);
@@ -571,7 +573,7 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                           <span className="text-xs font-bold text-[#253835]">{item.title}</span>
                         </div>
                         <span className="font-mono-code text-[11px] text-[#6c8582]">
-                          {new Date(item.timestamp).toLocaleString()}
+                          {formatTimestamp(item.timestamp)}
                         </span>
                       </div>
                       <p className="text-xs text-[#6c8582] mt-1 mb-0 font-mono-code break-words">

@@ -26,6 +26,7 @@ import { AlertDetailDrawer } from '../components/AlertDetailDrawer';
 import { IpHoverPreview } from '../components/IpHoverPreview';
 import { useRealtimeAlerts } from '../hooks/useRealtimeAlerts';
 import { useAuth } from '../context/AuthContext';
+import { useTimezone } from '../context/TimezoneContext';
 import { authorizedFetch } from '../lib/apiClient';
 import { SupabaseClientLike } from '../lib/realtimeStream';
 import { AlertTransitionResult, getAllowedNextAlertStatuses } from '../lib/alertWorkflow';
@@ -53,6 +54,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   client,
 }) => {
   const { profile, permissions, role } = useAuth();
+  const { formatTimestamp } = useTimezone();
 
   const [filterSeverity, setFilterSeverity] = useState<SeverityLevel | 'ALL'>('ALL');
   const [filterStatus, setFilterStatus] = useState<AlertStatusType | 'ALL'>('ALL');
@@ -766,7 +768,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                         <small className="text-[#6c8582] text-[10px]">{item.asset}</small>
                       </td>
                       <td className="py-3 px-3 font-mono-code text-[11px] text-[#6c8582]">
-                        {item.timestamp}
+                        {formatTimestamp(item.timestamp)}
                       </td>
                       <td className="py-3 px-3">
                         <span
