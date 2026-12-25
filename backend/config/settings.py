@@ -1,7 +1,10 @@
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Dict
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 try:
@@ -21,8 +24,17 @@ def _load_json_env(var_name: str, default: Dict) -> Dict:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):
             return parsed
-    except Exception:
-        pass
+        logger.warning(
+            "Environment variable %s must decode to a JSON object, got %s; using default.",
+            var_name,
+            type(parsed).__name__,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        logger.warning(
+            "Malformed JSON in environment variable %s (%s); falling back to default.",
+            var_name,
+            exc,
+        )
     return dict(default)
 
 
