@@ -120,6 +120,16 @@ export function ensureUuid(candidate: unknown, seed: string): string {
   return deterministicUuidFromSeed(raw ? `${seed}|${raw}` : seed);
 }
 
+export function tenantScopedUuid(
+  ownerId: string | null | undefined,
+  candidateId: unknown,
+  fallbackSeed: string
+): string {
+  const raw = String(candidateId || '').trim();
+  const scopedSeed = raw ? `${ownerId || ''}|id:${raw}` : `${ownerId || ''}|${fallbackSeed}`;
+  return deterministicUuidFromSeed(scopedSeed);
+}
+
 export function createApiApp() {
   const app = express();
   const geminiModel = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
@@ -472,7 +482,7 @@ Return a JSON object with:
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
           ...a,
-          id: ensureUuid(a.id, seed),
+          id: tenantScopedUuid(resolvedOwnerId, a.id, seed),
           event_hash: String(a.event_hash || hash),
           ...(resolvedOrgId && !a.org_id ? { org_id: resolvedOrgId } : {}),
         };
@@ -483,9 +493,27 @@ Return a JSON object with:
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
           ...ev,
-          id: ensureUuid(ev.id, seed),
+          id: tenantScopedUuid(resolvedOwnerId, ev.id, seed),
           event_hash: String(ev.event_hash || hash),
           ...(resolvedOrgId && !ev.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      const ensureDeterministicMetric = (m: Record<string, any>, idx: number) => {
+        const seed = `${resolvedOwnerId || ''}|metric|${m.timestamp || ''}|${m.source || ''}|${idx}`;
+        return {
+          ...m,
+          id: tenantScopedUuid(resolvedOwnerId, m.id, seed),
+          ...(resolvedOrgId && !m.org_id ? { org_id: resolvedOrgId } : {}),
+        };
+      };
+
+      const ensureDeterministicIncident = (inc: Record<string, any>, idx: number) => {
+        const seed = `${resolvedOwnerId || ''}|incident|${inc.title || ''}|${inc.source_ip || ''}|${inc.created_at || ''}|${idx}`;
+        return {
+          ...inc,
+          id: tenantScopedUuid(resolvedOwnerId, inc.id, seed),
+          ...(resolvedOrgId && !inc.org_id ? { org_id: resolvedOrgId } : {}),
         };
       };
 
@@ -517,14 +545,14 @@ Return a JSON object with:
       }
 
       if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
-        const rows = stampTenantOwner(traffic_metrics.slice(0, 200), resolvedOwnerId);
+        const rows = stampTenantOwner(traffic_metrics.slice(0, 200).map(ensureDeterministicMetric), resolvedOwnerId);
         const { error } = await supabaseServer.from('traffic_metrics').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.traffic_metrics = rows.length;
       }
 
       if (Array.isArray(incidents) && incidents.length > 0) {
-        const rows = stampTenantOwner(incidents.slice(0, 100), resolvedOwnerId);
+        const rows = stampTenantOwner(incidents.slice(0, 100).map(ensureDeterministicIncident), resolvedOwnerId);
         const { error } = await supabaseServer.from('incidents').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.incidents = rows.length;
@@ -1377,7 +1405,7 @@ Return a JSON object with:
         if (oldStatus !== 'PENDING_SECOND_APPROVAL') {
           const firstApprover = actorName;
           if (supabaseServer) {
-            await supabaseServer
+            let pendingUpd = supabaseServer
               .from('response_actions')
               .update({
                 approved_by: firstApprover,
@@ -1387,6 +1415,8 @@ Return a JSON object with:
                 timestamp: nowIso,
               })
               .eq('id', action_id);
+            if (req.actor?.userId) pendingUpd = pendingUpd.eq('owner_id', req.actor.userId);
+            await pendingUpd;
           } else {
             record.approved_by = firstApprover;
             record.status = 'PENDING_SECOND_APPROVAL';
@@ -1533,7 +1563,7 @@ Return a JSON object with:
         if (oldStatus !== 'PENDING_SECOND_APPROVAL') {
           const firstApprover = actorName;
           if (supabaseServer) {
-            await supabaseServer
+            let pendingUpd = supabaseServer
               .from('response_actions')
               .update({
                 approved_by: firstApprover,
@@ -1543,6 +1573,8 @@ Return a JSON object with:
                 timestamp: nowIso,
               })
               .eq('id', action_id);
+            if (req.actor?.userId) pendingUpd = pendingUpd.eq('owner_id', req.actor.userId);
+            await pendingUpd;
           } else {
             record.approved_by = firstApprover;
             record.status = 'PENDING_SECOND_APPROVAL';
@@ -2960,7 +2992,7 @@ Return a JSON object with:
           const seed = `${resolvedOwnerId || ''}|${raw.id || ''}|${ts}|${rule.id || ''}|${agent.id || agent.name || ''}|${srcIp}|${dstIp}|${String(raw.full_log || '').slice(0, 120)}`;
           const eventHash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
           return {
-            id: ensureUuid(raw.id, seed),
+            id: tenantScopedUuid(resolvedOwnerId, raw.id, seed),
             event_hash: eventHash,
             ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
             severity,

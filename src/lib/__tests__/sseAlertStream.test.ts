@@ -96,7 +96,7 @@ test('SSE /api/alerts/stream receives live Wazuh alerts from /api/wazuh/alerts',
 });
 
 test('ensureUuid produces deterministic valid UUIDs and preserves valid UUID inputs', async () => {
-  const { ensureUuid } = await import('../../../server');
+  const { ensureUuid, tenantScopedUuid } = await import('../../../server');
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
   const existing = '11111111-1111-4111-8111-111111111111';
@@ -106,6 +106,14 @@ test('ensureUuid produces deterministic valid UUIDs and preserves valid UUID inp
   const generated2 = ensureUuid('non-uuid-id', 'seed-a');
   assert.equal(generated1, generated2);
   assert.match(generated1, UUID_RE);
+
+  // Two different owners submitting the same candidate UUID get distinct tenant-scoped UUIDs
+  const tenantAId = tenantScopedUuid('owner-a', existing, 'seed');
+  const tenantBId = tenantScopedUuid('owner-b', existing, 'seed');
+  assert.match(tenantAId, UUID_RE);
+  assert.match(tenantBId, UUID_RE);
+  assert.notEqual(tenantAId, tenantBId);
+  assert.equal(tenantScopedUuid('owner-a', existing, 'seed'), tenantAId);
 });
 
 test('SSE /api/alerts/stream isolates tenant-owned alerts from other teams', async () => {
