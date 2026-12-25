@@ -141,3 +141,59 @@ test('SSE /api/alerts/stream isolates tenant-owned alerts from other teams', asy
   assert.equal(canStreamAlertToSubscriber(teamAAlert, null, null), false);
   assert.equal(canStreamAlertToSubscriber(teamBAlert, null, null), false);
 });
+
+test('POST /api/ingest/telemetry ignores spoofed caller org_id and never broadcasts to victim org', async () => {
+  const { createApiApp, canStreamAlertToSubscriber } = await import('../../../server');
+  const prevAuth = process.env.REQUIRE_API_AUTH;
+  const prevLocal = process.env.ALLOW_UNAUTH_LOCAL_DEV;
+  process.env.REQUIRE_API_AUTH = 'false';
+  process.env.ALLOW_UNAUTH_LOCAL_DEV = 'true';
+
+  const app = createApiApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const controller = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/alerts/stream`, { signal: controller.signal });
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    await reader.read(); // connected
+
+    const res = await fetch(`${baseUrl}/api/ingest/telemetry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        alerts: [
+          {
+            org_id: 'victim-org-999',
+            severity: 'CRITICAL',
+            event: 'Spoofed Org Alert',
+            ip: '198.51.100.123',
+            asset: 'victim-db',
+            timestamp: '2026-12-26T01:00:00Z',
+          },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+
+    const chunk = await reader.read();
+    const frame = decoder.decode(chunk.value || new Uint8Array());
+    assert.match(frame, /Spoofed Org Alert/);
+    assert.doesNotMatch(frame, /victim-org-999/);
+    assert.equal(canStreamAlertToSubscriber({ id: 'x', owner_id: null, org_id: null }, 'victim-user', 'victim-org-999'), false);
+
+    controller.abort();
+    await reader.cancel().catch(() => {});
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevAuth === undefined) delete process.env.REQUIRE_API_AUTH;
+    else process.env.REQUIRE_API_AUTH = prevAuth;
+    if (prevLocal === undefined) delete process.env.ALLOW_UNAUTH_LOCAL_DEV;
+    else process.env.ALLOW_UNAUTH_LOCAL_DEV = prevLocal;
+  }
+});

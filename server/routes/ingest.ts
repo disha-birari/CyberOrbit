@@ -193,42 +193,46 @@ Return a JSON object with:
       const counts = { alerts: 0, network_events: 0, traffic_metrics: 0, incidents: 0 };
 
       const ensureDeterministicAlert = (a: Record<string, any>) => {
-        const seed = `${resolvedOwnerId || ''}|${a.timestamp || ''}|${a.ip || ''}|${a.rule_id || ''}|${a.event || ''}|${a.payload_snippet || ''}`;
+        const { org_id: _spoofedOrgId, ...safeAlert } = a;
+        const seed = `${resolvedOwnerId || ''}|${safeAlert.timestamp || ''}|${safeAlert.ip || ''}|${safeAlert.rule_id || ''}|${safeAlert.event || ''}|${safeAlert.payload_snippet || ''}`;
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
-          ...a,
-          id: tenantScopedUuid(resolvedOwnerId, a.id, seed),
-          event_hash: String(a.event_hash || hash),
-          ...(resolvedOrgId && !a.org_id ? { org_id: resolvedOrgId } : {}),
+          ...safeAlert,
+          id: tenantScopedUuid(resolvedOwnerId, safeAlert.id, seed),
+          event_hash: String(safeAlert.event_hash || hash),
+          org_id: resolvedOrgId ?? null,
         };
       };
 
       const ensureDeterministicEvent = (ev: Record<string, any>) => {
-        const seed = `${resolvedOwnerId || ''}|${ev.timestamp || ''}|${ev.source_ip || ''}|${ev.destination_ip || ''}|${ev.destination_port || ''}|${ev.protocol || ''}|${ev.event_type || ''}`;
+        const { org_id: _spoofedOrgId, ...safeEvent } = ev;
+        const seed = `${resolvedOwnerId || ''}|${safeEvent.timestamp || ''}|${safeEvent.source_ip || ''}|${safeEvent.destination_ip || ''}|${safeEvent.destination_port || ''}|${safeEvent.protocol || ''}|${safeEvent.event_type || ''}`;
         const hash = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 32);
         return {
-          ...ev,
-          id: tenantScopedUuid(resolvedOwnerId, ev.id, seed),
-          event_hash: String(ev.event_hash || hash),
-          ...(resolvedOrgId && !ev.org_id ? { org_id: resolvedOrgId } : {}),
+          ...safeEvent,
+          id: tenantScopedUuid(resolvedOwnerId, safeEvent.id, seed),
+          event_hash: String(safeEvent.event_hash || hash),
+          org_id: resolvedOrgId ?? null,
         };
       };
 
       const ensureDeterministicMetric = (m: Record<string, any>, idx: number) => {
-        const seed = `${resolvedOwnerId || ''}|metric|${m.timestamp || ''}|${m.source || ''}|${idx}`;
+        const { org_id: _spoofedOrgId, ...safeMetric } = m;
+        const seed = `${resolvedOwnerId || ''}|metric|${safeMetric.timestamp || ''}|${safeMetric.source || ''}|${idx}`;
         return {
-          ...m,
-          id: tenantScopedUuid(resolvedOwnerId, m.id, seed),
-          ...(resolvedOrgId && !m.org_id ? { org_id: resolvedOrgId } : {}),
+          ...safeMetric,
+          id: tenantScopedUuid(resolvedOwnerId, safeMetric.id, seed),
+          org_id: resolvedOrgId ?? null,
         };
       };
 
       const ensureDeterministicIncident = (inc: Record<string, any>, idx: number) => {
-        const seed = `${resolvedOwnerId || ''}|incident|${inc.title || ''}|${inc.source_ip || ''}|${inc.created_at || ''}|${idx}`;
+        const { org_id: _spoofedOrgId, ...safeInc } = inc;
+        const seed = `${resolvedOwnerId || ''}|incident|${safeInc.title || ''}|${safeInc.source_ip || ''}|${safeInc.created_at || ''}|${idx}`;
         return {
-          ...inc,
-          id: tenantScopedUuid(resolvedOwnerId, inc.id, seed),
-          ...(resolvedOrgId && !inc.org_id ? { org_id: resolvedOrgId } : {}),
+          ...safeInc,
+          id: tenantScopedUuid(resolvedOwnerId, safeInc.id, seed),
+          org_id: resolvedOrgId ?? null,
         };
       };
 
