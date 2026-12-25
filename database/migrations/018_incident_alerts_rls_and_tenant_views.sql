@@ -10,7 +10,7 @@ CREATE POLICY "incident_alerts_tenant_select"
     auth.role() = 'service_role'
     OR EXISTS (
       SELECT 1 FROM public.incidents i
-      WHERE i.id = incident_alerts.incident_id
+      WHERE i.id::text = incident_alerts.incident_id
         AND (
           i.owner_id = auth.uid()
           OR (i.org_id IS NOT NULL AND i.org_id IN (SELECT public.user_org_ids()))
@@ -25,7 +25,7 @@ CREATE POLICY "incident_alerts_tenant_write"
     auth.role() = 'service_role'
     OR EXISTS (
       SELECT 1 FROM public.incidents i
-      WHERE i.id = incident_alerts.incident_id
+      WHERE i.id::text = incident_alerts.incident_id
         AND (
           i.owner_id = auth.uid()
           OR (i.org_id IS NOT NULL AND i.org_id IN (SELECT public.user_org_ids()))
@@ -36,7 +36,7 @@ CREATE POLICY "incident_alerts_tenant_write"
     auth.role() = 'service_role'
     OR EXISTS (
       SELECT 1 FROM public.incidents i
-      WHERE i.id = incident_alerts.incident_id
+      WHERE i.id::text = incident_alerts.incident_id
         AND (
           i.owner_id = auth.uid()
           OR (i.org_id IS NOT NULL AND i.org_id IN (SELECT public.user_org_ids()))
