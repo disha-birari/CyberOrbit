@@ -86,6 +86,29 @@ class TestValidatorAndQuarantine(unittest.TestCase):
         self.assertEqual(worker.metrics["quarantined_total"], 20)
         self.assertEqual(bus.quarantine_count(), 20)
 
+    def test_wazuh_source_is_accepted_and_not_quarantined(self):
+        wazuh_env = {
+            "target_table": "alerts",
+            "data": {
+                "id": "wazuh-al-1",
+                "source": "wazuh",
+                "ip": "203.0.113.55",
+                "severity": "HIGH",
+                "event": "PAM: Login session opened for user root",
+                "timestamp": "2026-12-25T15:00:00Z",
+            },
+        }
+        validated = validate_telemetry_envelope(wazuh_env)
+        self.assertEqual(validated["data"]["source"], "wazuh")
+        self.assertEqual(len(validated["data"]["event_hash"]), 64)
+
+        bus = TelemetryStreamBus(redis_url="")
+        worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=None)
+        bus.publish_batch([wazuh_env])
+        res = worker.process_once(count=10)
+        self.assertEqual(res["quarantined"], 0)
+        self.assertEqual(res["acked"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

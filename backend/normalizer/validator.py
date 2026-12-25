@@ -8,6 +8,7 @@ VALID_TARGET_TABLES = {"network_events", "alerts", "traffic_metrics"}
 VALID_SOURCES = {
     "suricata",
     "zeek",
+    "wazuh",
     "tetragon",
     "ebpf",
     "ebpf-tetragon",
