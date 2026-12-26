@@ -426,6 +426,12 @@ export function createResponseRouter(options: {
   });
 
   router.post('/response-actions/decide', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (process.env.EMERGENCY_STOP === 'true') {
+      return res.status(423).json({
+        error: 'Emergency stop is active. Automated and manual response actions are locked.',
+        code: 'EMERGENCY_STOP_ACTIVE',
+      });
+    }
     const { action_id, decision, ttl_minutes, dry_run = false } = req.body || {};
     if (decision !== 'APPROVED' && decision !== 'REJECTED') {
       return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
@@ -857,6 +863,12 @@ export function createResponseRouter(options: {
 
   // Execute Direct Simulated Response Action Endpoint (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST, INVESTIGATE_HOST)
   router.post('/response-actions/execute-simulated', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (process.env.EMERGENCY_STOP === 'true') {
+      return res.status(423).json({
+        error: 'Emergency stop is active. Automated and manual response actions are locked.',
+        code: 'EMERGENCY_STOP_ACTIVE',
+      });
+    }
     const { action, target, reason, incident_id } = req.body || {};
     const dbAction = normalizeDbResponseAction(action);
     const actionUpper = dbAction.toUpperCase();

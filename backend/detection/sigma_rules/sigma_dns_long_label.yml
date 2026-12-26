@@ -1,0 +1,13 @@
+title: Suspicious Long DNS Label (Potential Tunneling)
+id: sigma-dns-long-label-001
+status: stable
+level: high
+tags:
+  - attack.command_and_control
+  - attack.t1071.004
+logsource:
+  category: dns
+detection:
+  selection:
+    query|re: "^[a-zA-Z0-9_-]{35,}\\."
+  condition: selection

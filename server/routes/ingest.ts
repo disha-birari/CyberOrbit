@@ -6,6 +6,7 @@ import type { GoogleGenAI } from '@google/genai';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   AuthenticatedRequest,
+  applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
   resolveIngestOwnerId,
@@ -16,6 +17,7 @@ import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';
 import { applySuppressionRules, type SuppressionRule } from '../lib/suppression';
+import { raiseForAsset, type AssetRecord } from '../lib/assetPriority';
 import { RealtimeNetworkAnomalyDetector } from '../lib/networkAnomalyDetector';
 
 /** Apply the same tenant scoping to alert references as to the alerts themselves. */
@@ -56,6 +58,22 @@ export function createIngestRouter(options: {
   const router = Router();
   const memoryNetworkEvents: any[] = [];
   const networkAnomalyDetector = new RealtimeNetworkAnomalyDetector();
+
+  const loadTeamAssets = async (ownerId?: string | null, orgId?: string | null): Promise<AssetRecord[]> => {
+    if (!supabaseServer) return [];
+    try {
+      let query = supabaseServer
+        .from('assets')
+        .select('id, org_id, owner_id, ip, hostname, owner, importance')
+        .limit(500);
+      query = applyTenantOrOrgFilter(query, ownerId ?? null, orgId ?? null);
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) return [];
+      return data as AssetRecord[];
+    } catch {
+      return [];
+    }
+  };
 
   // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
   router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req: AuthenticatedRequest, res) => {
@@ -340,8 +358,10 @@ Return a JSON object with:
       let suppressedCount = 0;
       if (Array.isArray(alerts) && alerts.length > 0) {
         const rawRows = stampTenantOwner(alerts.slice(0, 200).map(ensureDeterministicAlert), resolvedOwnerId);
+        const teamAssets = await loadTeamAssets(resolvedOwnerId, resolvedOrgId);
+        const boostedRows = rawRows.map((a) => raiseForAsset(a, teamAssets));
         const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
-        const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(rawRows, activeRules);
+        const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(boostedRows, activeRules);
         suppressedCount = sc;
         const { error } = await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
         if (error) throw error;
@@ -357,8 +377,10 @@ Return a JSON object with:
 
         const anomalyAlerts = networkAnomalyDetector.detectBatch(rows, resolvedOwnerId, resolvedOrgId);
         if (anomalyAlerts.length > 0) {
+          const teamAssets = await loadTeamAssets(resolvedOwnerId, resolvedOrgId);
+          const boostedAnomalyAlerts = anomalyAlerts.map((a) => raiseForAsset(a, teamAssets));
           const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
-          const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(anomalyAlerts, activeRules);
+          const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(boostedAnomalyAlerts, activeRules);
           suppressedCount += sc;
           const { error: alertErr } = await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
           if (alertErr) throw alertErr;

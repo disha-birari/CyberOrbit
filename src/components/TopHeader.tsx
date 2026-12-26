@@ -86,6 +86,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     alerts: { breadcrumb: 'SOC COMMAND / TRIAGE', main: 'Alerts & Incidents Console' },
     rules: { breadcrumb: 'OPERATIONS / FIREWALL', main: 'WAF & Rules Engine' },
     sensors: { breadcrumb: 'OPERATIONS / TELEMETRY', main: 'Sensor Onboarding & Heartbeat' },
+    assets: { breadcrumb: 'OPERATIONS / INVENTORY', main: 'Critical Asset Inventory' },
     mlops: { breadcrumb: 'OPERATIONS / AI & ML', main: 'ML Model Ops & Explainability' },
     replay: { breadcrumb: 'OPERATIONS / FORENSICS', main: 'Attack Sequence Replay' },
     audit: { breadcrumb: 'OPERATIONS / COMPLIANCE', main: 'SOC Audit Trail Ledger' },

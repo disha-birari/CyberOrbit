@@ -69,6 +69,9 @@ const AuditLogsView = lazy(() =>
 const ReportsView = lazy(() =>
   import('./views/ReportsView').then((m) => ({ default: m.ReportsView }))
 );
+const AssetsView = lazy(() =>
+  import('./views/AssetsView').then((m) => ({ default: m.AssetsView }))
+);
 
 function CyberOrbitApp() {
   const [activeTab, setActiveTab] = useState<NavigationTab>(() => {
@@ -137,6 +140,7 @@ function CyberOrbitApp() {
       alerts: 'Alerts Console',
       rules: 'Rules Engine',
       sensors: 'Sensors & Heartbeat',
+      assets: 'Asset Inventory',
       mlops: 'ML Model Ops',
       replay: 'Attack Replay',
       audit: 'Audit Trail',
@@ -769,6 +773,8 @@ function CyberOrbitApp() {
           )}
 
           {activeTab === 'sensors' && <SensorsView onTriggerToast={triggerToast} />}
+
+          {activeTab === 'assets' && <AssetsView onTriggerToast={triggerToast} />}
 
           {activeTab === 'mlops' && <MlOpsView onTriggerToast={triggerToast} />}
 

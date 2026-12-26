@@ -1093,7 +1093,13 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                           analysis.investigation?.claims ||
                           (debate as any).claims ||
                           [];
-                        if (claims.length === 0) return null;
+                        if (claims.length === 0) {
+                          return (
+                            <div className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3 text-[11px] font-semibold text-[#5a6b68]">
+                              Not enough evidence
+                            </div>
+                          );
+                        }
                         const rate =
                           analysis.investigation?.verification_rate ??
                           (debate as any).verification_rate ??
@@ -1126,7 +1132,7 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                                   <div className="min-w-0 flex-1">
                                     <div className="font-semibold text-[#253835]">{c.text}</div>
                                     <div className="text-[10px] opacity-80 font-mono-code mt-0.5">
-                                      {c.verified ? 'Verified' : 'Unverified'}: {c.reason} · IDs: {c.eventIds.join(', ')}
+                                      {c.verified ? 'Verified' : 'Not verified'}: {c.reason} · IDs: {c.eventIds.join(', ')}
                                     </div>
                                   </div>
                                 </li>

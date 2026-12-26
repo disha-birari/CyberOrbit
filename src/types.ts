@@ -6,6 +6,7 @@ export type NavigationTab =
   | 'incidents'
   | 'rules'
   | 'sensors'
+  | 'assets'
   | 'mlops'
   | 'replay'
   | 'audit'

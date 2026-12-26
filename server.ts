@@ -34,6 +34,8 @@ import { createAiRouter } from './server/routes/ai';
 import { createIngestRouter } from './server/routes/ingest';
 import { createIdentityRouter } from './server/routes/identity';
 import { createInvestigationsRouter } from './server/routes/investigations';
+import { createAssetsRouter } from './server/routes/assets';
+import { createEvidenceRouter } from './server/routes/evidence';
 import { createResponseRouter } from './server/routes/response';
 import { createDetectionRouter } from './server/routes/detection';
 import { createReportsRouter } from './server/routes/reports';
@@ -270,6 +272,8 @@ export function createApiApp() {
   app.use('/api', createSuppressionRouter({ supabaseServer, requireApiAuth, memorySuppressionRules, persistAuditEntry }));
   app.use('/api', createIdentityRouter({ supabaseServer, requireApiAuth, memoryAuditLogs }));
   app.use('/api', createInvestigationsRouter({ supabaseServer, requireApiAuth }));
+  app.use('/api', createAssetsRouter({ supabaseServer, requireApiAuth }));
+  app.use('/api', createEvidenceRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createSensorsRouter({ supabaseServer, requireApiAuth }));

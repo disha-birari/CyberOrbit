@@ -43,10 +43,25 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
   const [analysts, setAnalysts] = useState<string[]>(['Unassigned']);
   const [busy, setBusy] = useState(false);
   const [caseTimeline, setCaseTimeline] = useState<CaseTimelineEntry[]>([]);
+  const [evidenceItems, setEvidenceItems] = useState<
+    Array<{
+      id: string;
+      kind: string;
+      summary: string;
+      reference?: string;
+      added_by?: string;
+      created_at: string;
+    }>
+  >([]);
+  const [evidenceKind, setEvidenceKind] = useState<'note' | 'ioc' | 'pcap_ref' | 'screenshot_ref' | 'command_output'>('note');
+  const [evidenceSummary, setEvidenceSummary] = useState('');
+  const [evidenceRef, setEvidenceRef] = useState('');
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
 
   useEffect(() => {
     if (!incident) return;
     setCaseTimeline(buildIncidentCaseTimeline({ incident }));
+    setEvidenceItems([]);
     let active = true;
     authorizedFetch(`/api/incidents/${encodeURIComponent(incident.id)}/timeline`)
       .then((res) => (res.ok ? res.json() : null))
@@ -56,10 +71,50 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
         }
       })
       .catch(() => {});
+    authorizedFetch(`/api/incidents/${encodeURIComponent(incident.id)}/evidence`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.evidence)) {
+          setEvidenceItems(data.evidence);
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, [incident]);
+
+  const handleAddEvidence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!incident || !evidenceSummary.trim()) return;
+    setEvidenceBusy(true);
+    try {
+      const res = await authorizedFetch(`/api/incidents/${encodeURIComponent(incident.id)}/evidence`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: evidenceKind,
+          summary: evidenceSummary.trim(),
+          reference: evidenceRef.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onTriggerToast(body.error || 'Failed to add evidence');
+        return;
+      }
+      if (body.item) {
+        setEvidenceItems((prev) => [...prev, body.item]);
+      }
+      setEvidenceSummary('');
+      setEvidenceRef('');
+      onTriggerToast('Evidence attached to incident');
+    } catch {
+      onTriggerToast('Network error adding evidence');
+    } finally {
+      setEvidenceBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!incident) return;
@@ -588,6 +643,81 @@ export const IncidentDetailDrawer: React.FC<IncidentDetailDrawerProps> = ({
                 })}
               </div>
             )}
+          </div>
+
+          {/* Append-only Incident Evidence Trail */}
+          <div className="bg-white p-5 rounded-2xl border border-[#d4deda] shadow-xs space-y-4">
+            <h3 className="text-xs font-bold text-[#6c8582] uppercase tracking-wider m-0 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-[#2d9d78]" />
+              <span>Incident Evidence Trail ({evidenceItems.length})</span>
+            </h3>
+            {evidenceItems.length === 0 ? (
+              <p className="text-xs text-[#6c8582] m-0">No analyst evidence attached yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {evidenceItems.map((ev) => (
+                  <div key={ev.id} className="bg-[#f7faf9] rounded-xl p-3 border border-[#e3ebe8]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase bg-[#e8f5e9] text-[#1b5e20]">
+                        {ev.kind}
+                      </span>
+                      <span className="font-mono-code text-[10px] text-[#6c8582]">
+                        {formatTimestamp(ev.created_at)}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-[#253835] mt-1.5 mb-0">{ev.summary}</p>
+                    {ev.reference && (
+                      <p className="text-[11px] font-mono-code text-[#6c8582] mt-1 mb-0 break-all">
+                        Ref: {ev.reference}
+                      </p>
+                    )}
+                    {ev.added_by && (
+                      <div className="text-[10px] text-[#6c8582] mt-1">Added by: {ev.added_by}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleAddEvidence} className="pt-2 border-t border-[#edf2f0] space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={evidenceKind}
+                  onChange={(e) => setEvidenceKind(e.target.value as any)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#d4deda] text-xs bg-white focus:outline-none focus:border-[#2d9d78]"
+                >
+                  <option value="note">Note</option>
+                  <option value="ioc">IOC</option>
+                  <option value="pcap_ref">PCAP Ref</option>
+                  <option value="screenshot_ref">Screenshot Ref</option>
+                  <option value="command_output">Command Output</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Optional reference (hash, URL, ticket)..."
+                  value={evidenceRef}
+                  onChange={(e) => setEvidenceRef(e.target.value)}
+                  className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-[#d4deda] text-xs font-mono-code focus:outline-none focus:border-[#2d9d78]"
+                />
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  placeholder="Append immutable investigation evidence..."
+                  value={evidenceSummary}
+                  onChange={(e) => setEvidenceSummary(e.target.value)}
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-[#d4deda] text-xs focus:outline-none focus:border-[#2d9d78]"
+                />
+                <button
+                  type="submit"
+                  disabled={evidenceBusy || !evidenceSummary.trim()}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#2d9d78] text-white text-xs font-bold hover:bg-[#248263] disabled:opacity-50"
+                >
+                  {evidenceBusy ? 'Saving...' : 'Add Evidence'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </div>

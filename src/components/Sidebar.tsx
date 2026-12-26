@@ -14,6 +14,7 @@ import {
   ChevronUp,
   ClipboardList,
   Radio,
+  Server,
   Cpu,
   X
 } from 'lucide-react';
@@ -56,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const opsNav = [
     { id: 'rules', label: 'Rules Engine', icon: SlidersHorizontal },
     { id: 'sensors', label: 'Sensors', icon: Radio },
+    { id: 'assets', label: 'Assets', icon: Server },
     { id: 'mlops', label: 'ML Ops', icon: Cpu },
     { id: 'replay', label: 'Attack Replay', icon: RotateCcw },
     { id: 'audit', label: 'Audit Trail', icon: ClipboardList },

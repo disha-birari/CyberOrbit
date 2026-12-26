@@ -1,0 +1,20 @@
+{
+  "split": {
+    "seed": 42,
+    "train_ratio": 0.7,
+    "train_size": 140,
+    "test_size": 60
+  },
+  "confusion_matrix": {
+    "tp": 24,
+    "fn": 0,
+    "fp": 1,
+    "tn": 35
+  },
+  "metrics": {
+    "precision": 0.96,
+    "recall": 1.0,
+    "f1": 0.9796,
+    "false_positive_rate": 0.0278
+  }
+}
