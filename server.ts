@@ -64,6 +64,8 @@ export function createApiApp() {
   }
 
   app.set('trust proxy', 1);
+  // Set TRUST_PROXY=1 behind one reverse proxy so rate limits apply per client
+  if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
   app.use(express.json({ limit: '12mb' }));
   app.use(securityHeadersAndCorsMiddleware);
 

@@ -350,6 +350,7 @@ Return a JSON object with:
 
       let generatedAlerts: any[] = [];
       let correlatedIncidents: any[] = [];
+      let analysisError: string | null = null;
 
       // Evaluate parsed flows through Python StreamTelemetryWorker (Rules + MLDetector + ThreatIntel + IncidentCorrelator)
       const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
@@ -389,8 +390,10 @@ Return a JSON object with:
         const parsedRes = JSON.parse(pyOut.trim() || '{}');
         if (Array.isArray(parsedRes.alerts)) generatedAlerts = parsedRes.alerts;
         if (Array.isArray(parsedRes.incidents)) correlatedIncidents = parsedRes.incidents;
-      } catch {
-        // Non-fatal if Python ML worker is unavailable; network_events are still persisted
+      } catch (err: any) {
+        // Events are still persisted, but tell the caller that no detection ran
+        console.warn('[PCAP] Detection failed:', err?.message || err);
+        analysisError = 'Detection did not run. Events were saved without alerts.';
       }
 
       if (supabaseServer) {
@@ -430,6 +433,7 @@ Return a JSON object with:
         events_ingested: ownedEvents.length,
         alerts_generated: generatedAlerts.length,
         incidents_correlated: correlatedIncidents.length,
+        ...(analysisError ? { analysis_error: analysisError } : {}),
       });
     } catch (err: any) {
       console.warn('[PCAP] Parse failed:', err);

@@ -14,6 +14,7 @@ import {
   executeAlertStatusTransition,
   normalizeAlertRow,
 } from '../lib/alertWorkflow';
+import { openAlertStream } from '../lib/alertEventStream';
 
 export interface AlertsFilter {
   severity?: SeverityLevel | 'ALL';
@@ -121,30 +122,29 @@ export function useRealtimeAlerts(options: UseRealtimeAlertsOptions = {}) {
   });
 
   useEffect(() => {
-    if (!enabled || typeof EventSource === 'undefined') {
+    if (!enabled || typeof window === 'undefined') {
       setSseConnected(false);
       return;
     }
 
-    const source = new EventSource('/api/alerts/stream');
-    source.addEventListener('connected', () => setSseConnected(true));
-    source.addEventListener('alert', (evt) => {
-      try {
-        const raw = JSON.parse((evt as MessageEvent).data);
-        const normalized = normalizeAlertRecord(raw);
-        if (!matchesAlertFilter(normalized, normalizedFilters)) return;
-        stream.applyLocalMutation((prev) =>
-          [normalized, ...prev.filter((item) => item.id !== normalized.id)].slice(0, pageSize)
-        );
-      } catch {
-        // Ignore malformed SSE frames
-      }
+    const stop = openAlertStream({
+      onConnected: setSseConnected,
+      onAlert: (data) => {
+        try {
+          const normalized = normalizeAlertRecord(JSON.parse(data));
+          if (!matchesAlertFilter(normalized, normalizedFilters)) return;
+          stream.applyLocalMutation((prev) =>
+            [normalized, ...prev.filter((item) => item.id !== normalized.id)].slice(0, pageSize)
+          );
+        } catch {
+          // Ignore malformed SSE frames
+        }
+      },
     });
-    source.onerror = () => setSseConnected(false);
 
     return () => {
       setSseConnected(false);
-      source.close();
+      stop();
     };
   }, [enabled, normalizedFilters, pageSize, stream.applyLocalMutation]);
 

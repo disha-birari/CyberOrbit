@@ -58,7 +58,11 @@ export function createHealthRouter(options: {
     }
   });
 
-  router.get('/metrics', async (_req, res) => {
+  router.get('/metrics', async (req, res) => {
+    const token = process.env.METRICS_TOKEN;
+    if (token && req.headers.authorization !== `Bearer ${token}`) {
+      return res.status(401).json({ error: 'Metrics token required.' });
+    }
     const { totalHttpRequests, totalApiErrors } = getMetrics();
     const redis = await probeRedis();
     const lines = [

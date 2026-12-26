@@ -253,8 +253,8 @@ export function createResponseRouter(options: {
       collateralRisk === 'HIGH'
         ? `Use RATE_LIMIT or targeted WAF rule instead of full ${actionUpper} on ${targetStr}`
         : collateralRisk === 'MEDIUM'
-        ? `Apply short-TTL (15m) rate limit or scoped ACL before full ${actionUpper}`
-        : null;
+          ? `Apply short-TTL (15m) rate limit or scoped ACL before full ${actionUpper}`
+          : null;
 
     return {
       target: targetStr,
@@ -860,6 +860,33 @@ export function createResponseRouter(options: {
     const { action, target, reason, incident_id } = req.body || {};
     const dbAction = normalizeDbResponseAction(action);
     const actionUpper = dbAction.toUpperCase();
+    const targetStr = String(target || '').trim();
+    if (!targetStr) return res.status(400).json({ error: 'Target is required.' });
+    // Same protected-asset and approval rules as the recommend/decide flow.
+    const blast = await computeBlastRadius({ target: targetStr, action: dbAction, ownerId: req.actor?.userId ?? null });
+    const policy = decidePolicy(
+      {
+        kind: ['BLOCK_IP', 'RATE_LIMIT', 'ISOLATE_HOST', 'UNBLOCK_IP'].includes(actionUpper) ? actionUpper : 'MONITOR_HOST',
+        target: targetStr,
+        ttlMinutes: 60,
+        collateralRisk: blast.collateral_risk,
+      },
+      {
+        protectedTargets: await loadProtectedAssets(req.actor?.userId ?? null),
+        autonomy: 'approve',
+        actionsLastHour: 0,
+        rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
+      }
+    );
+    if (!policy.allowed) {
+      return res.status(403).json({ error: policy.reasons[0], policy_decision: policy });
+    }
+    if (policy.requiredApprovals === 2) {
+      return res.status(409).json({
+        error: 'This action needs two approvers. Create a recommendation and approve it instead.',
+        policy_decision: policy,
+      });
+    }
     const prefix = enableActiveContainment ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[SIMULATED]';
 
     let cmd = `${prefix} iptables -A INPUT -s ${target} -j DROP`;

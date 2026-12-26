@@ -8,8 +8,7 @@ def main() -> None:
     zeek_scorecard = evaluate_zeek_log(
         conn_log_path=DEFAULT_CICIDS_LOG,
         dataset_name="CIC-IDS2017 (Corrected Labels - Friday Subset)",
-        windows=DEFAULT_CICIDS_WINDOWS,
-        save=True,
+        attack_windows=DEFAULT_CICIDS_WINDOWS,
     )
     injection_scorecard = run_injection_benchmark(save=True)
     print(json.dumps({"zeek_eval": zeek_scorecard["split"], "injection": injection_scorecard}, indent=2))

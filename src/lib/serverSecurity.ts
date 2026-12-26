@@ -127,7 +127,7 @@ export function createSupabaseAuthMiddleware(options: {
         });
       }
 
-      let resolvedRole: ApiActorRole = 'ANALYST';
+      let resolvedRole: ApiActorRole = 'VIEWER';
       try {
         const profileRes = await supabaseClient
           .from('user_profiles')
@@ -139,8 +139,10 @@ export function createSupabaseAuthMiddleware(options: {
           resolvedRole = row.role as ApiActorRole;
         }
       } catch {
-        // Default to ANALYST if user_profiles lookup fails for an authenticated user
+        // Stay VIEWER if the user_profiles lookup fails
       }
+
+      resolvedRole = await capRoleByTeam(supabaseClient, data.user.id, resolvedRole);
 
       req.actor = {
         userId: data.user.id,
@@ -154,6 +156,30 @@ export function createSupabaseAuthMiddleware(options: {
       });
     }
   };
+}
+
+const ROLE_RANK: Record<ApiActorRole, number> = { VIEWER: 0, ANALYST: 1, SOC_LEAD: 2, ADMIN: 3 };
+
+/** Inside a team, the lower of the account role and the team role applies. */
+export async function capRoleByTeam(client: any, userId: string, accountRole: ApiActorRole): Promise<ApiActorRole> {
+  const orgId = await resolveActiveOrgId(client, userId);
+  if (!orgId) return accountRole;
+  try {
+    const { data } = await client
+      .from('organization_members')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
+    const teamRole = data?.role as ApiActorRole | undefined;
+    if (teamRole && ROLE_RANK[teamRole] !== undefined) {
+      return ROLE_RANK[teamRole] < ROLE_RANK[accountRole] ? teamRole : accountRole;
+    }
+    return accountRole;
+  } catch {
+    return 'VIEWER';
+  }
 }
 
 export function requireRole(allowedRoles: ApiActorRole[], enforceWhenAnonymous = false) {

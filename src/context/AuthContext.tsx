@@ -261,7 +261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.session) {
           setUser(data.user);
           setSession(data.session);
-          const { error: profileErr } = await supabase.from('user_profiles').insert([
+          const { error: profileErr } = await supabase.from('user_profiles').upsert([
             {
               id: data.user.id,
               user_id: data.user.id,
@@ -269,7 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               name,
               role: assignedRole,
             },
-          ]);
+          ], { onConflict: 'id', ignoreDuplicates: true });
           if (profileErr) {
             throw new Error(profileErr.message || 'Failed to provision user profile.');
           }
