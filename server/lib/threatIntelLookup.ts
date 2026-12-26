@@ -6,15 +6,22 @@ export interface ThreatFinding {
   risk_score: number;
   attack_type: string;
   evidence: string;
+  reference?: string;
 }
 
 export interface ThreatLookupResult {
   indicator: string;
   status: 'hit' | 'no_data';
+  reputation_status: 'malicious' | 'suspicious' | 'clean' | 'unknown';
+  threat_category: string | null;
+  provider: string | null;
+  last_checked: string;
+  reference: string | null;
   risk_score: number | null;
   risk_label: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | null;
   configured_providers: string[];
   findings: ThreatFinding[];
+  provider_errors?: Array<{ provider: string; reason: string }>;
   cached: boolean;
   message: string;
 }
@@ -88,8 +95,11 @@ export async function lookupThreatIndicator(params: {
   }
 
   const isIp = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(indicator);
-  const isHash = /^[a-fA-F0-9]{32,64}$/.test(indicator);
+  const isHash = /^[a-fA-F0-9]{32,128}$/.test(indicator);
   const findings: ThreatFinding[] = [];
+  const cleanProviders: string[] = [];
+  const providerErrors: Array<{ provider: string; reason: string }> = [];
+  const lastChecked = new Date().toISOString();
 
   // 1. Check tenant-scoped local threat_indicators vault first
   if (params.supabaseClient) {
@@ -131,17 +141,29 @@ export async function lookupThreatIndicator(params: {
       if (r.ok) {
         const body = await r.json();
         const score = Number(body?.data?.abuseConfidenceScore || 0);
+        const ref = `https://www.abuseipdb.com/check/${encodeURIComponent(indicator)}`;
         if (score > 0) {
           findings.push({
             provider: 'AbuseIPDB',
             risk_score: Math.min(100, Math.max(0, score)),
             attack_type: body?.data?.usageType || 'AbuseIPDB Reported IP',
             evidence: `${body?.data?.totalReports || 0} abuse reports (${score}% confidence)`,
+            reference: ref,
           });
+        } else {
+          cleanProviders.push('AbuseIPDB');
         }
+      } else {
+        providerErrors.push({
+          provider: 'AbuseIPDB',
+          reason: r.status === 429 ? 'rate_limited' : `http_${r.status}`,
+        });
       }
-    } catch {
-      /* non-fatal */
+    } catch (err: any) {
+      providerErrors.push({
+        provider: 'AbuseIPDB',
+        reason: err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'unavailable',
+      });
     }
   }
 
@@ -198,17 +220,31 @@ export async function lookupThreatIndicator(params: {
         const stats = body?.data?.attributes?.last_analysis_stats || {};
         const mal = Number(stats.malicious || 0);
         const susp = Number(stats.suspicious || 0);
+        const harmless = Number(stats.harmless || 0);
+        const vtGuiPath = isIp ? `ip-address/${encodeURIComponent(indicator)}` : isHash ? `file/${encodeURIComponent(indicator)}` : `domain/${encodeURIComponent(indicator)}`;
+        const ref = `https://www.virustotal.com/gui/${vtGuiPath}`;
         if (mal + susp > 0) {
           findings.push({
             provider: 'VirusTotal',
             risk_score: Math.min(100, mal * 15 + susp * 5),
             attack_type: 'VirusTotal Malicious Indicator',
             evidence: `${mal} malicious / ${susp} suspicious engines`,
+            reference: ref,
           });
+        } else if (harmless > 0 || Object.keys(stats).length > 0) {
+          cleanProviders.push('VirusTotal');
         }
+      } else {
+        providerErrors.push({
+          provider: 'VirusTotal',
+          reason: r.status === 429 ? 'rate_limited' : `http_${r.status}`,
+        });
       }
-    } catch {
-      /* non-fatal */
+    } catch (err: any) {
+      providerErrors.push({
+        provider: 'VirusTotal',
+        reason: err?.name === 'TimeoutError' || err?.name === 'AbortError' ? 'timeout' : 'unavailable',
+      });
     }
   }
 
@@ -282,13 +318,21 @@ export async function lookupThreatIndicator(params: {
       }
     }
 
+    const reputationStatus: 'malicious' | 'suspicious' =
+      riskScore >= 60 ? 'malicious' : 'suspicious';
     const result: ThreatLookupResult = {
       indicator,
       status: 'hit',
+      reputation_status: reputationStatus,
+      threat_category: top.attack_type,
+      provider: top.provider,
+      last_checked: lastChecked,
+      reference: top.reference || null,
       risk_score: riskScore,
       risk_label: riskLabel,
       configured_providers: configuredProviders,
       findings: sorted,
+      ...(providerErrors.length > 0 ? { provider_errors: providerErrors } : {}),
       cached: false,
       message: `Matched ${sorted.length} threat intel finding(s) for "${indicator}".`,
     };
@@ -296,17 +340,29 @@ export async function lookupThreatIndicator(params: {
     return result;
   }
 
-  // Unknown IP / no hits: explicit "no_data" with null risk_score (never a random score)
+  // Distinguish explicit CLEAN (provider returned 0 threats) from UNKNOWN (unconfigured / error / rate-limited)
+  const isClean = cleanProviders.length > 0 && providerErrors.length === 0;
   const noDataResult: ThreatLookupResult = {
     indicator,
     status: 'no_data',
-    risk_score: null,
-    risk_label: null,
+    reputation_status: isClean ? 'clean' : 'unknown',
+    threat_category: null,
+    provider: isClean ? cleanProviders.join(', ') : null,
+    last_checked: lastChecked,
+    reference: isClean && isIp
+      ? `https://www.abuseipdb.com/check/${encodeURIComponent(indicator)}`
+      : isClean && !isHash
+        ? `https://www.virustotal.com/gui/domain/${encodeURIComponent(indicator)}`
+        : null,
+    risk_score: isClean ? 0 : null,
+    risk_label: isClean ? 'LOW' : null,
     configured_providers: configuredProviders,
     findings: [],
+    ...(providerErrors.length > 0 ? { provider_errors: providerErrors } : {}),
     cached: false,
-    message:
-      configuredProviders.length > 0
+    message: isClean
+      ? `Clean reputation: ${cleanProviders.join(', ')} returned 0 malicious reports for "${indicator}".`
+      : configuredProviders.length > 0
         ? `No data: ${configuredProviders.join(', ')} returned 0 threat hits for "${indicator}".`
         : `No data: no external threat intel providers configured and "${indicator}" is not in the local vault.`,
   };

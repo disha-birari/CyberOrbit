@@ -139,6 +139,24 @@ class Settings:
     BRUTE_FORCE_DISTRIBUTED_IP_THRESHOLD: int = int(os.getenv("BRUTE_FORCE_DISTRIBUTED_IP_THRESHOLD", "4"))
     BRUTE_FORCE_WINDOW_SEC: int = int(os.getenv("BRUTE_FORCE_WINDOW_SEC", "120"))
 
+    # DNS Tunnelling Detection Thresholds (MITRE T1071.004)
+    DNS_MAX_QUERY_LEN: int = int(os.getenv("DNS_MAX_QUERY_LEN", "80"))
+    DNS_MAX_LABEL_LEN: int = int(os.getenv("DNS_MAX_LABEL_LEN", "40"))
+    DNS_MIN_ENTROPY: float = float(os.getenv("DNS_MIN_ENTROPY", "3.6"))
+    DNS_QUERY_FREQ_THRESHOLD: int = int(os.getenv("DNS_QUERY_FREQ_THRESHOLD", "30"))
+    DNS_UNIQUE_SUBDOMAIN_THRESHOLD: int = int(os.getenv("DNS_UNIQUE_SUBDOMAIN_THRESHOLD", "12"))
+    DNS_LARGE_RESPONSE_BYTES: int = int(os.getenv("DNS_LARGE_RESPONSE_BYTES", "512"))
+    DNS_NXDOMAIN_THRESHOLD: int = int(os.getenv("DNS_NXDOMAIN_THRESHOLD", "10"))
+    DNS_WINDOW_SEC: int = int(os.getenv("DNS_WINDOW_SEC", "60"))
+
+    # Suspicious Outbound Traffic Thresholds (MITRE T1041 / T1071)
+    OUTBOUND_MIN_EXFIL_BYTES: int = int(os.getenv("OUTBOUND_MIN_EXFIL_BYTES", "50000"))
+    OUTBOUND_MIN_BYTE_RATIO: float = float(os.getenv("OUTBOUND_MIN_BYTE_RATIO", "5.0"))
+    OUTBOUND_REPEAT_CONN_THRESHOLD: int = int(os.getenv("OUTBOUND_REPEAT_CONN_THRESHOLD", "15"))
+    OUTBOUND_BEACON_MIN_SAMPLES: int = int(os.getenv("OUTBOUND_BEACON_MIN_SAMPLES", "5"))
+    OUTBOUND_BEACON_MAX_CV: float = float(os.getenv("OUTBOUND_BEACON_MAX_CV", "0.25"))
+    OUTBOUND_WINDOW_SEC: int = int(os.getenv("OUTBOUND_WINDOW_SEC", "300"))
+
     def __init__(self):
         pass
 

@@ -1,0 +1,170 @@
+{
+  "framework": "MITRE ATT&CK Enterprise",
+  "version": "16.1",
+  "techniques": {
+    "T1046": {
+      "technique_id": "T1046",
+      "technique_name": "Network Service Discovery",
+      "tactic": "Discovery",
+      "url": "https://attack.mitre.org/techniques/T1046/"
+    },
+    "T1595": {
+      "technique_id": "T1595",
+      "technique_name": "Active Scanning",
+      "tactic": "Reconnaissance",
+      "url": "https://attack.mitre.org/techniques/T1595/"
+    },
+    "T1110": {
+      "technique_id": "T1110",
+      "technique_name": "Brute Force",
+      "tactic": "Credential Access",
+      "url": "https://attack.mitre.org/techniques/T1110/"
+    },
+    "T1110.001": {
+      "technique_id": "T1110.001",
+      "technique_name": "Password Guessing",
+      "tactic": "Credential Access",
+      "url": "https://attack.mitre.org/techniques/T1110/001/"
+    },
+    "T1110.003": {
+      "technique_id": "T1110.003",
+      "technique_name": "Password Spraying",
+      "tactic": "Credential Access",
+      "url": "https://attack.mitre.org/techniques/T1110/003/"
+    },
+    "T1071": {
+      "technique_id": "T1071",
+      "technique_name": "Application Layer Protocol",
+      "tactic": "Command and Control",
+      "url": "https://attack.mitre.org/techniques/T1071/"
+    },
+    "T1071.004": {
+      "technique_id": "T1071.004",
+      "technique_name": "DNS",
+      "tactic": "Command and Control",
+      "url": "https://attack.mitre.org/techniques/T1071/004/"
+    },
+    "T1568.002": {
+      "technique_id": "T1568.002",
+      "technique_name": "Domain Generation Algorithms",
+      "tactic": "Command and Control",
+      "url": "https://attack.mitre.org/techniques/T1568/002/"
+    },
+    "T1041": {
+      "technique_id": "T1041",
+      "technique_name": "Exfiltration Over C2 Channel",
+      "tactic": "Exfiltration",
+      "url": "https://attack.mitre.org/techniques/T1041/"
+    },
+    "T1048": {
+      "technique_id": "T1048",
+      "technique_name": "Exfiltration Over Alternative Protocol",
+      "tactic": "Exfiltration",
+      "url": "https://attack.mitre.org/techniques/T1048/"
+    },
+    "T1190": {
+      "technique_id": "T1190",
+      "technique_name": "Exploit Public-Facing Application",
+      "tactic": "Initial Access",
+      "url": "https://attack.mitre.org/techniques/T1190/"
+    },
+    "T1059": {
+      "technique_id": "T1059",
+      "technique_name": "Command and Scripting Interpreter",
+      "tactic": "Execution",
+      "url": "https://attack.mitre.org/techniques/T1059/"
+    },
+    "T1021": {
+      "technique_id": "T1021",
+      "technique_name": "Remote Services",
+      "tactic": "Lateral Movement",
+      "url": "https://attack.mitre.org/techniques/T1021/"
+    },
+    "T1498": {
+      "technique_id": "T1498",
+      "technique_name": "Network Denial of Service",
+      "tactic": "Impact",
+      "url": "https://attack.mitre.org/techniques/T1498/"
+    }
+  },
+  "rule_mappings": {
+    "BEHAV-SCAN-001": [
+      {
+        "technique_id": "T1046",
+        "rationale": "Multiple distinct destination ports or hosts probed within a short window (TCP SYN / rejected probes)."
+      }
+    ],
+    "BEHAV-SCAN-002": [
+      {
+        "technique_id": "T1046",
+        "rationale": "High-volume sweep across non-ephemeral service ports indicating network service discovery."
+      }
+    ],
+    "BEHAV-BRUTE-001": [
+      {
+        "technique_id": "T1110",
+        "rationale": "Repeated failed authentication attempts from a single source IP within the configured window."
+      }
+    ],
+    "BEHAV-BRUTE-002": [
+      {
+        "technique_id": "T1110.001",
+        "rationale": "Successful authentication immediately following multiple failed password attempts."
+      },
+      {
+        "technique_id": "T1110",
+        "rationale": "Credential brute-force campaign preceding account access."
+      }
+    ],
+    "BEHAV-BRUTE-003": [
+      {
+        "technique_id": "T1110.003",
+        "rationale": "Single source IP targeting multiple distinct accounts (password spraying)."
+      },
+      {
+        "technique_id": "T1110",
+        "rationale": "Automated credential guessing across multiple accounts."
+      }
+    ],
+    "BEHAV-BRUTE-004": [
+      {
+        "technique_id": "T1110",
+        "rationale": "Distributed authentication failures from multiple source IPs targeting the same account or service."
+      }
+    ],
+    "BEHAV-DNS-001": [
+      {
+        "technique_id": "T1071.004",
+        "rationale": "High-entropy/long DNS queries, excessive unique subdomains, or unusual TXT/large responses indicating DNS C2."
+      }
+    ],
+    "BEHAV-DNS-002": [
+      {
+        "technique_id": "T1568.002",
+        "rationale": "High NXDOMAIN burst rate consistent with Domain Generation Algorithm (DGA) resolution."
+      }
+    ],
+    "BEHAV-EXFIL-001": [
+      {
+        "technique_id": "T1041",
+        "rationale": "Abnormal outbound byte ratio or rare-port C2 communication to an external destination."
+      }
+    ],
+    "BEHAV-EXFIL-IND-001": [
+      {
+        "technique_id": "T1041",
+        "rationale": "Corroborated high outbound volume, upload ratio, and unfamiliar external destination."
+      }
+    ],
+    "BEHAV-EXFIL-ALT-001": [
+      {
+        "technique_id": "T1048",
+        "rationale": "Data transfer indicators observed over DNS or an alternative non-C2 protocol."
+      },
+      {
+        "technique_id": "T1071.004",
+        "rationale": "Encoded DNS payload or high-volume DNS queries supporting alternative-protocol exfiltration."
+      }
+    ]
+  }
+}

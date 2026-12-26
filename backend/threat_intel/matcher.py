@@ -204,35 +204,57 @@ class AbuseIPDBProvider(ThreatIntelProvider):
         return "AbuseIPDB"
 
     def lookup_ip(self, ip: str) -> Optional[ThreatIndicatorMatch]:
-        if not self.api_key or not ip:
-            return None
-        try:
-            import requests
-
-            resp = requests.get(
-                "https://api.abuseipdb.com/api/v2/check",
-                headers={"Key": self.api_key, "Accept": "application/json"},
-                params={"ipAddress": ip, "maxAgeInDays": 90},
-                timeout=self.timeout_sec,
-            )
-            if not resp.ok:
-                return None
-            data = resp.json().get("data") or {}
-            score = int(data.get("abuseConfidenceScore") or 0)
-            if score < 25:
-                return None
+        rep = self.check_reputation(ip, "IP")
+        if rep["reputation_status"] in {"malicious", "suspicious"} and rep["confidence_score"] is not None:
+            score = int(rep["confidence_score"])
             label = "CRITICAL" if score >= 85 else ("HIGH" if score >= 60 else "MEDIUM")
             return ThreatIndicatorMatch(
                 indicator=ip,
                 indicator_type="IP",
                 risk_score=score,
                 risk_label=label,
-                attack_type=data.get("usageType") or "AbuseIPDB Reported IP",
+                attack_type=rep["threat_category"] or "AbuseIPDB Reported IP",
                 provider_name=self.provider_name,
-                evidence=f"AbuseIPDB confidence {score}% ({data.get('totalReports', 0)} reports)",
+                evidence=f"AbuseIPDB confidence {score}%",
             )
-        except Exception:
-            return None
+        return None
+
+    def check_reputation(self, indicator: str, ind_type: str = "IP") -> Dict[str, Any]:
+        if not self.api_key or not indicator or ind_type != "IP":
+            return {"reputation_status": "unknown", "provider": self.provider_name, "error": "unconfigured_or_unsupported"}
+        ref = f"https://www.abuseipdb.com/check/{indicator}"
+        try:
+            import requests
+
+            resp = requests.get(
+                "https://api.abuseipdb.com/api/v2/check",
+                headers={"Key": self.api_key, "Accept": "application/json"},
+                params={"ipAddress": indicator, "maxAgeInDays": 90},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code == 429:
+                return {"reputation_status": "unknown", "provider": self.provider_name, "error": "rate_limited"}
+            if not resp.ok:
+                return {"reputation_status": "unknown", "provider": self.provider_name, "error": f"http_{resp.status_code}"}
+            data = resp.json().get("data") or {}
+            score = int(data.get("abuseConfidenceScore") or 0)
+            if score >= 60:
+                status = "malicious"
+            elif score >= 25:
+                status = "suspicious"
+            else:
+                status = "clean"
+            return {
+                "reputation_status": status,
+                "provider": self.provider_name,
+                "threat_category": (data.get("usageType") or "AbuseIPDB Reported IP") if score >= 25 else None,
+                "confidence_score": score,
+                "reference": ref,
+                "error": None,
+            }
+        except Exception as err:
+            reason = "timeout" if "timeout" in str(err).lower() else "unavailable"
+            return {"reputation_status": "unknown", "provider": self.provider_name, "error": reason}
 
     def lookup_domain(self, domain: str) -> Optional[ThreatIndicatorMatch]:
         return None
@@ -253,36 +275,74 @@ class VirusTotalProvider(ThreatIntelProvider):
         return "VirusTotal"
 
     def _query_vt(self, path: str, indicator: str, ind_type: str) -> Optional[ThreatIndicatorMatch]:
-        if not self.api_key or not indicator:
-            return None
-        try:
-            import requests
-
-            resp = requests.get(
-                f"https://www.virustotal.com/api/v3/{path}",
-                headers={"x-apikey": self.api_key},
-                timeout=self.timeout_sec,
-            )
-            if not resp.ok:
-                return None
-            stats = ((resp.json().get("data") or {}).get("attributes") or {}).get("last_analysis_stats") or {}
-            malicious = int(stats.get("malicious") or 0)
-            suspicious = int(stats.get("suspicious") or 0)
-            if malicious + suspicious == 0:
-                return None
-            score = min(100, malicious * 15 + suspicious * 5)
+        rep = self.check_reputation(indicator, ind_type)
+        if rep["reputation_status"] in {"malicious", "suspicious"} and rep["confidence_score"] is not None:
+            score = int(rep["confidence_score"])
             label = "CRITICAL" if score >= 85 else ("HIGH" if score >= 60 else "MEDIUM")
             return ThreatIndicatorMatch(
                 indicator=indicator,
                 indicator_type=ind_type,
                 risk_score=score,
                 risk_label=label,
-                attack_type="VirusTotal Malicious Detection",
+                attack_type=rep["threat_category"] or "VirusTotal Malicious Detection",
                 provider_name=self.provider_name,
-                evidence=f"VirusTotal detections: {malicious} malicious, {suspicious} suspicious",
+                evidence=f"VirusTotal score {score}/100",
             )
-        except Exception:
-            return None
+        return None
+
+    def check_reputation(self, indicator: str, ind_type: str = "IP") -> Dict[str, Any]:
+        if not self.api_key or not indicator:
+            return {"reputation_status": "unknown", "provider": self.provider_name, "error": "unconfigured"}
+        vt_path = (
+            f"ip_addresses/{indicator}"
+            if ind_type == "IP"
+            else (f"files/{indicator}" if ind_type == "HASH" else f"domains/{indicator}")
+        )
+        gui_path = vt_path.replace("ip_addresses/", "ip-address/").replace("domains/", "domain/").replace("files/", "file/")
+        ref = f"https://www.virustotal.com/gui/{gui_path}"
+        try:
+            import requests
+
+            resp = requests.get(
+                f"https://www.virustotal.com/api/v3/{vt_path}",
+                headers={"x-apikey": self.api_key},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code == 429:
+                return {"reputation_status": "unknown", "provider": self.provider_name, "error": "rate_limited"}
+            if not resp.ok:
+                return {"reputation_status": "unknown", "provider": self.provider_name, "error": f"http_{resp.status_code}"}
+            attrs = (resp.json().get("data") or {}).get("attributes") or {}
+            stats = attrs.get("last_analysis_stats") or {}
+            malicious = int(stats.get("malicious") or 0)
+            suspicious = int(stats.get("suspicious") or 0)
+            harmless = int(stats.get("harmless") or 0)
+            if malicious + suspicious > 0:
+                score = min(100, malicious * 15 + suspicious * 5)
+                status = "malicious" if score >= 60 or malicious >= 3 else "suspicious"
+                cats = attrs.get("categories") or {}
+                category = next(iter(cats.values()), None) if isinstance(cats, dict) and cats else "Malicious / Suspicious Indicator"
+                return {
+                    "reputation_status": status,
+                    "provider": self.provider_name,
+                    "threat_category": str(category),
+                    "confidence_score": score,
+                    "reference": ref,
+                    "error": None,
+                }
+            if harmless > 0 or stats:
+                return {
+                    "reputation_status": "clean",
+                    "provider": self.provider_name,
+                    "threat_category": None,
+                    "confidence_score": 0,
+                    "reference": ref,
+                    "error": None,
+                }
+            return {"reputation_status": "unknown", "provider": self.provider_name, "error": "no_analysis_stats"}
+        except Exception as err:
+            reason = "timeout" if "timeout" in str(err).lower() else "unavailable"
+            return {"reputation_status": "unknown", "provider": self.provider_name, "error": reason}
 
     def lookup_ip(self, ip: str) -> Optional[ThreatIndicatorMatch]:
         return self._query_vt(f"ip_addresses/{ip}", ip, "IP")
@@ -369,6 +429,117 @@ class ThreatIntelMatcher:
             if os.getenv("OTX_API_KEY"):
                 self.providers.append(AlienVaultOTXProvider())
         self.scorer = RiskScorer()
+        self._reputation_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self.reputation_cache_ttl_sec: int = 600
+
+    def enrich_reputation(
+        self,
+        indicator: str,
+        indicator_type: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Enrich an IP or domain with cached reputation intelligence.
+        Distinguishes malicious/suspicious/clean/unknown and handles rate limits/timeouts safely.
+        """
+        import time
+
+        clean_ind = str(indicator or "").strip()
+        if not clean_ind:
+            return {
+                "indicator": "",
+                "reputation_status": "unknown",
+                "threat_category": None,
+                "provider": None,
+                "last_checked": datetime.now(timezone.utc).isoformat(),
+                "confidence_score": None,
+                "reference": None,
+                "cached": False,
+            }
+
+        ind_type = indicator_type or (
+            "IP"
+            if re.match(r"^(?:\d{1,3}\.){3}\d{1,3}$", clean_ind)
+            else "DOMAIN"
+        )
+        cache_key = f"{ind_type}:{clean_ind.lower()}"
+        now = time.time()
+        cached_entry = self._reputation_cache.get(cache_key)
+        if cached_entry and cached_entry[0] > now:
+            return {**cached_entry[1], "cached": True}
+
+        last_checked = datetime.now(timezone.utc).isoformat()
+        clean_providers: List[str] = []
+        clean_ref: Optional[str] = None
+        best_hit: Optional[Dict[str, Any]] = None
+        provider_errors: List[Dict[str, str]] = []
+
+        for provider in self.providers:
+            if hasattr(provider, "check_reputation"):
+                rep = provider.check_reputation(clean_ind, ind_type)
+                if rep.get("error"):
+                    if rep["error"] not in {"unconfigured", "unconfigured_or_unsupported"}:
+                        provider_errors.append({"provider": provider.provider_name, "reason": str(rep["error"])})
+                    continue
+                st = rep.get("reputation_status")
+                if st in {"malicious", "suspicious"}:
+                    if best_hit is None or int(rep.get("confidence_score") or 0) > int(best_hit.get("confidence_score") or 0):
+                        best_hit = rep
+                elif st == "clean":
+                    clean_providers.append(provider.provider_name)
+                    clean_ref = clean_ref or rep.get("reference")
+            else:
+                m = provider.lookup_ip(clean_ind) if ind_type == "IP" else provider.lookup_domain(clean_ind)
+                if m is not None:
+                    cand = {
+                        "reputation_status": "malicious" if m.risk_score >= 60 else "suspicious",
+                        "provider": m.provider_name,
+                        "threat_category": m.attack_type,
+                        "confidence_score": m.risk_score,
+                        "reference": None,
+                    }
+                    if best_hit is None or cand["confidence_score"] > int(best_hit.get("confidence_score") or 0):
+                        best_hit = cand
+
+        if best_hit is not None:
+            result = {
+                "indicator": clean_ind,
+                "reputation_status": best_hit["reputation_status"],
+                "threat_category": best_hit.get("threat_category"),
+                "provider": best_hit.get("provider"),
+                "last_checked": last_checked,
+                "confidence_score": best_hit.get("confidence_score"),
+                "reference": best_hit.get("reference"),
+                "cached": False,
+                **({"provider_errors": provider_errors} if provider_errors else {}),
+            }
+        elif clean_providers and not provider_errors:
+            result = {
+                "indicator": clean_ind,
+                "reputation_status": "clean",
+                "threat_category": None,
+                "provider": ", ".join(clean_providers),
+                "last_checked": last_checked,
+                "confidence_score": 0,
+                "reference": clean_ref,
+                "cached": False,
+            }
+        else:
+            result = {
+                "indicator": clean_ind,
+                "reputation_status": "unknown",
+                "threat_category": None,
+                "provider": None,
+                "last_checked": last_checked,
+                "confidence_score": None,
+                "reference": None,
+                "cached": False,
+                **({"provider_errors": provider_errors} if provider_errors else {}),
+            }
+
+        if len(self._reputation_cache) >= 1000:
+            self._reputation_cache.pop(next(iter(self._reputation_cache)))
+        self._reputation_cache[cache_key] = (now + self.reputation_cache_ttl_sec, result)
+        return result
 
     def register_provider(self, provider: ThreatIntelProvider):
         """Registers an additional threat intelligence provider interface."""

@@ -27,11 +27,16 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
   const [lookupResult, setLookupResult] = useState<{
     indicator: string;
     status: 'hit' | 'no_data';
+    reputation_status?: 'malicious' | 'suspicious' | 'clean' | 'unknown';
+    threat_category?: string | null;
+    provider?: string | null;
+    last_checked?: string;
+    reference?: string | null;
     risk_score: number | null;
     risk_label: string | null;
     cached: boolean;
     message: string;
-    findings: Array<{ provider: string; risk_score: number; attack_type: string; evidence: string }>;
+    findings: Array<{ provider: string; risk_score: number; attack_type: string; evidence: string; reference?: string }>;
   } | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -243,19 +248,40 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
         {searchMessage && (
           <p className="text-xs font-semibold text-[#8a5d0b] mt-2 mb-0">{searchMessage}</p>
         )}
-        {lookupResult && lookupResult.status === 'no_data' && (
-          <div className="mt-3 px-4 py-3 rounded-2xl bg-[#f0f5f3] border border-[#d4deda] flex items-center justify-between gap-3">
+        {lookupResult && (
+          <div className="mt-3 px-4 py-3 rounded-2xl bg-[#f0f5f3] border border-[#d4deda] flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#6c8582] block">
                 External Enrichment Result ({lookupResult.indicator})
+                {lookupResult.provider ? ` · Provider: ${lookupResult.provider}` : ''}
+                {lookupResult.last_checked ? ` · Checked: ${new Date(lookupResult.last_checked).toLocaleTimeString()}` : ''}
               </span>
-              <span className="text-xs font-bold text-[#253835]">
-                No data — unknown indicator (risk score not fabricated)
+              <span className="text-xs font-bold text-[#253835] block mt-0.5">
+                {lookupResult.reputation_status === 'clean'
+                  ? 'Clean reputation — 0 malicious reports from configured providers'
+                  : lookupResult.status === 'no_data'
+                    ? 'Unknown reputation — no threat data available (not labeled malicious)'
+                    : `${lookupResult.threat_category || 'Threat Match'} (${lookupResult.findings[0]?.evidence || ''})`}
+              </span>
+              {lookupResult.reference && (
+                <a
+                  href={lookupResult.reference}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] font-mono-code text-[#2b6cb0] underline mt-0.5 inline-block"
+                >
+                  Provider Reference
+                </a>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1 rounded-full text-[11px] font-mono-code font-bold bg-white border border-[#d4deda] text-[#253835] uppercase">
+                STATUS: {lookupResult.reputation_status || (lookupResult.status === 'hit' ? 'MALICIOUS' : 'UNKNOWN')}
+              </span>
+              <span className="px-3 py-1 rounded-full text-[11px] font-mono-code font-bold bg-white border border-[#d4deda] text-[#6c8582]">
+                {lookupResult.risk_score !== null ? `SCORE: ${lookupResult.risk_score}/100` : 'SCORE: NO DATA'}
               </span>
             </div>
-            <span className="px-3 py-1 rounded-full text-[11px] font-mono-code font-bold bg-white border border-[#d4deda] text-[#6c8582]">
-              SCORE: NO DATA
-            </span>
           </div>
         )}
       </div>

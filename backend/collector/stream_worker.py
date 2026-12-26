@@ -15,6 +15,7 @@ from backend.config.settings import settings
 from backend.detection.correlation import IncidentCorrelator
 from backend.detection.detectors import BehavioralDetectorSuite
 from backend.detection.detectors.network_anomaly import NetworkAnomalyDetector
+from backend.detection.mitre_mapping import map_alert_to_mitre
 from backend.detection.rules import DetectionRules
 from backend.detection.sigma_runner import SigmaRunner
 from backend.ml.detector import MLDetector
@@ -239,6 +240,13 @@ class StreamTelemetryWorker:
         elif "risk_score" not in alert_rec:
             sev_base = {"CRITICAL": 85, "HIGH": 70, "MEDIUM": 50, "LOW": 25}
             alert_rec["risk_score"] = sev_base.get(str(alert_rec.get("severity", "MEDIUM")).upper(), 50)
+
+        target_ind = str(alert_rec.get("ip") or alert_rec.get("source_ip") or "").strip()
+        if target_ind and hasattr(self.threat_intel, "enrich_reputation"):
+            rep = self.threat_intel.enrich_reputation(target_ind, "IP")
+            if not isinstance(alert_rec.get("raw_event"), dict):
+                alert_rec["raw_event"] = {}
+            alert_rec["raw_event"]["reputation_enrichment"] = rep
         return alert_rec
 
     def ingest_zeek_logs(
@@ -368,6 +376,7 @@ class StreamTelemetryWorker:
                         "event": data,
                         "ioc_matches": cached_ioc_matches,
                         "mitre_technique_id": match.get("mitre_technique_id") or match.get("mitre_attack"),
+                        "mitre_mappings": map_alert_to_mitre(match),
                         "evidence_event_ids": match.get("evidence_event_ids") or match.get("event_ids") or [],
                         "threshold_crossed": match.get("threshold_crossed"),
                         "recommended_action": match.get("recommended_action"),

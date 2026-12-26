@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Grid3X3 } from 'lucide-react';
 import { AnomalyEvent, CyberIncident } from '../types';
 import { authorizedFetch } from '../lib/apiClient';
+import { getMitreTechniqueMeta, getMitreTechniqueUrl } from '../lib/mitreAttack';
 
 export interface DetectionCoverageSummary {
   total_techniques: number;
@@ -253,8 +254,20 @@ export const MitreAttackMatrix: React.FC<MitreAttackMatrixProps> = ({
 
       {selectedDetail && (
         <div className="bg-[#f8faf9] rounded-2xl p-4 border border-[#d4deda] text-xs space-y-1.5">
-          <div className="font-extrabold text-[#253835]">
-            {selectedDetail.tech.id} · {selectedDetail.tech.name} ({selectedDetail.tactic})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-extrabold text-[#253835]">
+              {selectedDetail.tech.id} ·{' '}
+              {getMitreTechniqueMeta(selectedDetail.tech.id)?.technique_name || selectedDetail.tech.name} (
+              {getMitreTechniqueMeta(selectedDetail.tech.id)?.tactic || selectedDetail.tactic})
+            </div>
+            <a
+              href={getMitreTechniqueUrl(selectedDetail.tech.id)}
+              target="_blank"
+              rel="noreferrer"
+              className="text-[11px] font-mono-code text-[#2b6cb0] underline"
+            >
+              Official MITRE ATT&amp;CK ({selectedDetail.tech.id})
+            </a>
           </div>
           <div className="text-[11px] text-[#6c8582]">
             Detection Engine Coverage: <b>{selectedDetail.tech.coverageSource}</b> · Observed Matches:{' '}
