@@ -47,3 +47,49 @@ test('direct execution refuses protected targets and two-approver actions', asyn
     server.close();
   }
 });
+
+test('POST /api/simulate-attack broadcasts created alerts to live SSE stream', async () => {
+  process.env.REQUIRE_API_AUTH = 'false';
+  const { createApiApp } = await import('../../../server');
+  const server = createApiApp().listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const { port } = server.address() as { port: number };
+  const ac = new AbortController();
+
+  try {
+    const streamRes = await fetch(`http://127.0.0.1:${port}/api/alerts/stream`, {
+      signal: ac.signal,
+    });
+    assert.equal(streamRes.status, 200);
+    const reader = streamRes.body!.getReader();
+    const decoder = new TextDecoder();
+
+    const simRes = await fetch(`http://127.0.0.1:${port}/api/simulate-attack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'kill_chain' }),
+    });
+    assert.equal(simRes.status, 200);
+
+    let buffer = '';
+    const received: any[] = [];
+    const deadline = Date.now() + 3000;
+    while (received.length < 4 && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = parseSseChunk(buffer + decoder.decode(value, { stream: true }));
+      buffer = chunk.rest;
+      for (const ev of chunk.events) {
+        if (ev.event === 'alert') received.push(JSON.parse(ev.data));
+      }
+    }
+
+    assert.equal(received.length, 4);
+    assert.equal(received[0].source, 'simulate-attack');
+    assert.equal(received[0].ip, '198.51.100.42');
+  } finally {
+    ac.abort();
+    server.closeAllConnections();
+    server.close();
+  }
+});

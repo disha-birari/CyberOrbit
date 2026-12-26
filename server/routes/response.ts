@@ -919,6 +919,7 @@ export function createResponseRouter(options: {
       requested_by: actorName,
       approved_by: actorName,
       action: dbAction,
+      action_type: dbAction,
       target: target || 'Unknown Target',
       reason: reason || `Analyst executed ${actionUpper}`,
       timestamp,

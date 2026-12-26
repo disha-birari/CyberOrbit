@@ -56,8 +56,39 @@ export function createIngestRouter(options: {
   const memoryNetworkEvents: any[] = [];
 
   // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
-  router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req, res) => {
+  router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req: AuthenticatedRequest, res) => {
     try {
+      const ownerId = req.actor?.userId ?? null;
+      const resolvedOrgId =
+        supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      const buildSimulatedAlert = (
+        anomaly: Record<string, any>,
+        idx: number,
+        extra: { scenarioName?: string; mitreId?: string; tactic?: string; campaignId?: string } = {}
+      ) => {
+        const now = new Date().toISOString();
+        const seed = `simulate|${ownerId || ''}|${extra.campaignId || now}|${idx}|${anomaly.event || ''}`;
+        const row: Record<string, any> = {
+          id: tenantScopedUuid(ownerId, undefined, seed),
+          ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
+          severity: String(anomaly.severity || 'HIGH').toUpperCase(),
+          event: String(anomaly.event || extra.scenarioName || 'Simulated Security Alert'),
+          ip: String(anomaly.ip || '198.51.100.42'),
+          asset: String(anomaly.asset || 'edge-api-01'),
+          attack_vector: extra.mitreId
+            ? `${extra.mitreId}${extra.tactic ? ` (${extra.tactic})` : ''}`
+            : String(extra.scenarioName || 'Simulated Attack'),
+          status: 'UNREVIEWED',
+          confidence: Number(anomaly.confidence ?? 90),
+          payload_snippet: String(anomaly.payloadSnippet || '').slice(0, 400),
+          mitigation_rule: anomaly.mitigationRule ? String(anomaly.mitigationRule) : undefined,
+          source: 'simulate-attack',
+          timestamp: now,
+          detected_at: now,
+        };
+        return ownerId ? stampTenantOwner([row], ownerId)[0] : row;
+      };
+
       const mode = req.body?.mode === 'kill_chain' ? 'kill_chain' : 'single';
       if (mode === 'kill_chain') {
         const campaignId = `camp-${Date.now()}`;
@@ -132,6 +163,16 @@ export function createIngestRouter(options: {
             },
           },
         ];
+        publishStreamAlerts(
+          stages.map((s, idx) =>
+            buildSimulatedAlert(s.anomaly, idx, {
+              scenarioName: s.scenarioName,
+              mitreId: s.mitre_id,
+              tactic: s.tactic,
+              campaignId,
+            })
+          )
+        );
         return res.json({
           mode: 'kill_chain',
           campaign_id: campaignId,
@@ -172,6 +213,11 @@ Return a JSON object with:
 
       const text = response.text || '{}';
       const data = parseGeminiJson(text);
+      if (data?.anomaly && typeof data.anomaly === 'object') {
+        publishStreamAlerts([
+          buildSimulatedAlert(data.anomaly, 0, { scenarioName: data.scenarioName }),
+        ]);
+      }
       res.json(data);
     } catch (err: any) {
       return safeErrorResponse(res, 503, 'Simulation generator unavailable.', err);

@@ -144,6 +144,7 @@ async function main() {
     console.log('[Demo] Starting local CyberOrbit server in demo mode...');
     serverProc = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['tsx', 'server.ts'], {
       stdio: 'ignore',
+      shell: process.platform === 'win32',
       env: {
         ...process.env,
         REQUIRE_API_AUTH: 'false',
