@@ -32,6 +32,7 @@ class TestValidatorAndQuarantine(unittest.TestCase):
         bus = TelemetryStreamBus(redis_url="")
         mock_sb = MagicMock()
         worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=mock_sb)
+        mock_sb.reset_mock()  # ignore the start-up baseline read of network_events
 
         env1 = self._valid_envelope()
         env2 = self._valid_envelope()
