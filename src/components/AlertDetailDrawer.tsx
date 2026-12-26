@@ -7,6 +7,7 @@ import {
 } from '../types';
 import { supabase } from '../lib/supabase';
 import { authorizedFetch } from '../lib/apiClient';
+import { resolveAlertMitreMappings } from '../lib/mitreAttack';
 import { buildShareableUrl } from '../lib/shareableLinks';
 import { logAuditAction } from '../lib/auditLogger';
 import { useAuth } from '../context/AuthContext';
@@ -662,6 +663,83 @@ export const AlertDetailDrawer: React.FC<AlertDetailDrawerProps> = ({
                 </span>
                 {alert.payloadSnippet || 'No payload snippet stored'}
               </div>
+
+              {(() => {
+                const raw = (alert.rawEvent || {}) as Record<string, any>;
+                const mitreMappings = resolveAlertMitreMappings({
+                  ruleId: alert.ruleId ?? undefined,
+                  attackVector: alert.attackVector,
+                  raw_event: raw,
+                });
+                const rep = raw.reputation_enrichment as Record<string, any> | undefined;
+                const recAction = raw.recommended_action as string | undefined;
+                if (mitreMappings.length === 0 && !rep && !recAction) return null;
+                return (
+                  <div className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3.5 text-xs space-y-2.5">
+                    {mitreMappings.length > 0 && (
+                      <div>
+                        <span className="text-[10px] font-bold text-[#6c8582] uppercase block mb-1">
+                          MITRE ATT&amp;CK Mappings
+                        </span>
+                        <div className="space-y-1.5">
+                          {mitreMappings.map((m) => (
+                            <div key={m.technique_id} className="bg-white border border-[#d4deda] rounded-lg p-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-mono-code font-bold text-[#253835]">
+                                  {m.technique_id} · {m.technique_name} ({m.tactic})
+                                </span>
+                                <a
+                                  href={m.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[11px] font-mono-code text-[#2b6cb0] underline"
+                                >
+                                  attack.mitre.org
+                                </a>
+                              </div>
+                              <p className="text-[11px] text-[#6c8582] m-0 mt-0.5">{m.rationale}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {rep && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#d4deda] rounded-lg p-2">
+                        <div>
+                          <span className="text-[10px] font-bold text-[#6c8582] uppercase block">
+                            IP / Domain Reputation ({rep.indicator || alert.ip})
+                          </span>
+                          <span className="text-[11px] text-[#253835] font-semibold">
+                            Status: <span className="uppercase">{String(rep.reputation_status || 'unknown')}</span>
+                            {rep.provider ? ` · Provider: ${rep.provider}` : ''}
+                            {rep.confidence_score !== null && rep.confidence_score !== undefined
+                              ? ` · Score: ${rep.confidence_score}/100`
+                              : ''}
+                          </span>
+                        </div>
+                        {rep.reference && (
+                          <a
+                            href={String(rep.reference)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-mono-code text-[#2b6cb0] underline"
+                          >
+                            Intel Reference
+                          </a>
+                        )}
+                      </div>
+                    )}
+                    {recAction && (
+                      <div className="bg-white border border-[#d4deda] rounded-lg p-2">
+                        <span className="text-[10px] font-bold text-[#6c8582] uppercase block">
+                          Recommended Action
+                        </span>
+                        <span className="text-[11px] text-[#253835]">{recAction}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {alert.rawEvent && (
                 <details className="bg-[#f8faf9] border border-[#d4deda] rounded-xl p-3 text-xs">

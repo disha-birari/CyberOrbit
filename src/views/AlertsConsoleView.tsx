@@ -63,6 +63,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [filterCategory, setFilterCategory] = useState<string>('ALL');
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(() =>
@@ -424,6 +425,22 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="alert-category-filter" className="text-[11px] font-bold text-[#6c8582]">
+              Threat Category:
+            </label>
+            <select
+              id="alert-category-filter"
+              value={filterCategory}
+              onChange={(e) => setFilterCategory(e.target.value)}
+              className="px-3 py-1.5 rounded-full border border-[#d4deda] text-xs font-bold text-[#253835] bg-[#f8faf9] focus:outline-none focus:border-[#334d4a]"
+            >
+              <option value="ALL">ALL CATEGORIES</option>
+              {Array.from(new Set(alerts.map((a) => a.attackVector || 'Unclassified'))).map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
             <label htmlFor="alert-status-filter" className="text-[11px] font-bold text-[#6c8582]">
               Status:
             </label>
@@ -690,17 +707,23 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {(groupRepeats
-                  ? groupRepeatedAlerts(alerts)
-                  : alerts.map((a) => ({
-                      key: a.id,
-                      representative: a,
-                      count: 1,
-                      alertIds: [a.id],
-                      firstSeen: a.timestamp,
-                      lastSeen: a.timestamp,
-                    }))
-                ).map((group) => {
+                {(() => {
+                  const categoryFiltered =
+                    filterCategory === 'ALL'
+                      ? alerts
+                      : alerts.filter((a) => (a.attackVector || 'Unclassified') === filterCategory);
+                  return (groupRepeats
+                    ? groupRepeatedAlerts(categoryFiltered)
+                    : categoryFiltered.map((a) => ({
+                        key: a.id,
+                        representative: a,
+                        count: 1,
+                        alertIds: [a.id],
+                        firstSeen: a.timestamp,
+                        lastSeen: a.timestamp,
+                      }))
+                  );
+                })().map((group) => {
                   const item = group.representative;
                   const isSelected = selectedIds.includes(item.id);
                   const isBusy = updatingAlertId === item.id;

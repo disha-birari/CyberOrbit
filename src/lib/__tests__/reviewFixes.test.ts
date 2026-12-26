@@ -93,3 +93,33 @@ test('POST /api/simulate-attack broadcasts created alerts to live SSE stream', a
     server.close();
   }
 });
+
+test('verifyAuditHashChain survives Postgres TIMESTAMPTZ and JSONB key-order round-trips while catching tampering', async () => {
+  const { computeAuditRowHash, verifyAuditHashChain } = await import('../../../server/policy/engine');
+  const inserted = {
+    id: '821cf846-c68c-4792-9c53-6fbfb59c7502',
+    user: 'analyst@cyberorbit.sec',
+    action: 'ALERT_STATUS_CHANGED',
+    entity: 'alert-1',
+    old_value: { status: 'UNREVIEWED', version: 1 },
+    new_value: { status: 'CONFIRMED', notes: null, version: 2 },
+    timestamp: '2026-12-26T12:00:00.000Z',
+  };
+  const rowHash = computeAuditRowHash(inserted, null);
+
+  // Simulate Postgres returning +00:00 timestamp and reordered JSONB keys
+  const fromPostgres = {
+    ...inserted,
+    old_value: { version: 1, status: 'UNREVIEWED' },
+    new_value: { notes: null, status: 'CONFIRMED', version: 2 },
+    timestamp: '2026-12-26T12:00:00+00:00',
+    prev_hash: null,
+    row_hash: rowHash,
+  };
+  const okRes = verifyAuditHashChain([fromPostgres]);
+  assert.equal(okRes.intact, true);
+  assert.equal(okRes.checked, 1);
+
+  const tampered = verifyAuditHashChain([{ ...fromPostgres, action: 'TAMPERED_ACTION' }]);
+  assert.equal(tampered.intact, false);
+});

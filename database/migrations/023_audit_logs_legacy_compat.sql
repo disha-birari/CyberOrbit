@@ -1,4 +1,9 @@
--- Ensure legacy audit_logs schemas with an extra entity_type column do not block inserts
+-- Ensure audit_logs has required hash-chain & entity columns and legacy entity_type does not block inserts
+ALTER TABLE public.audit_logs
+  ADD COLUMN IF NOT EXISTS entity TEXT,
+  ADD COLUMN IF NOT EXISTS prev_hash TEXT,
+  ADD COLUMN IF NOT EXISTS row_hash TEXT;
+
 DO $$
 BEGIN
   IF EXISTS (

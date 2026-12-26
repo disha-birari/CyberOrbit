@@ -6,6 +6,12 @@ import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
+import {
+  evaluateConceptDriftFast,
+  listRegistryModels,
+  promoteRegistryModel,
+  rollbackRegistryModel,
+} from '../lib/mlLocal';
 
 export function createMlRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -178,43 +184,17 @@ export function createMlRouter(options: {
     }
   });
 
-  async function runDriftEvaluation(events: any[]) {
-    const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
-    const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
-    const pyScript = [
-      'import json, sys',
-      'from backend.ml.drift import ConceptDriftDetector',
-      'from backend.ml.train import ModelTrainer',
-      'det = ConceptDriftDetector()',
-      'if not det.baseline_path.exists(): ModelTrainer().train_and_save(num_samples=200)',
-      'events = json.loads(sys.stdin.read() or "[]")',
-      'print(json.dumps(det.evaluate_events(events)))',
-    ].join('\n');
-
-    const out = await new Promise<string>((resolve, reject) => {
-      const proc = spawn(pythonBin, ['-c', pyScript], {
-        cwd: process.cwd(),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: 45_000,
-      });
-      let stdout = '';
-      let stderr = '';
-      proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
-      proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
-      proc.on('error', reject);
-      proc.on('close', (code) => {
-        if (code !== 0) reject(new Error(stderr || `Python exited ${code}`));
-        else resolve(stdout);
-      });
-      proc.stdin.write(JSON.stringify(events));
-      proc.stdin.end();
-    });
-    return JSON.parse(out.trim() || '{}');
-  }
+  const driftCache = new Map<string, { expiresAt: number; payload: Record<string, any> }>();
 
   router.get('/ml/drift', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
       const ownerId = req.actor?.userId ?? null;
+      const cacheKey = ownerId || 'anon';
+      const cached = driftCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.json(cached.payload);
+      }
+
       let events: any[] = [];
       let history: any[] = [];
 
@@ -238,8 +218,10 @@ export function createMlRouter(options: {
         if (Array.isArray(histRes.data)) history = histRes.data;
       }
 
-      const evaluation = await runDriftEvaluation(events);
-      return res.json({ ...evaluation, history });
+      const evaluation = await evaluateConceptDriftFast(events);
+      const payload = { ...evaluation, history };
+      driftCache.set(cacheKey, { expiresAt: Date.now() + 10_000, payload });
+      return res.json(payload);
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to evaluate concept drift.', err);
     }
@@ -258,7 +240,7 @@ export function createMlRouter(options: {
         destination_port: i % 2 === 0 ? 4444 : 31337,
         timestamp: nowIso,
       }));
-      const evaluation = await runDriftEvaluation(shiftedEvents);
+      const evaluation = await evaluateConceptDriftFast(shiftedEvents);
 
       if (supabaseServer) {
         const dbStatus =
@@ -279,42 +261,17 @@ export function createMlRouter(options: {
         ]);
       }
 
+      driftCache.delete(ownerId || 'anon');
       return res.json({ ok: true, simulated: true, ...evaluation });
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to simulate concept drift.', err);
     }
   });
 
-  async function runRegistryScript(pyScript: string, stdinPayload: unknown = {}): Promise<any> {
-    const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
-    const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
-    const out = await new Promise<string>((resolve, reject) => {
-      const proc = spawn(pythonBin, ['-c', pyScript], {
-        cwd: process.cwd(),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: 20_000,
-      });
-      let stdout = '';
-      let stderr = '';
-      proc.stdout.on('data', (c: Buffer) => { stdout += c.toString('utf8'); });
-      proc.stderr.on('data', (c: Buffer) => { stderr += c.toString('utf8'); });
-      proc.on('error', reject);
-      proc.on('close', (code) => {
-        if (code !== 0) reject(new Error(stderr || `Python exited ${code}`));
-        else resolve(stdout);
-      });
-      proc.stdin.write(JSON.stringify(stdinPayload));
-      proc.stdin.end();
-    });
-    return JSON.parse(out.trim() || '{}');
-  }
-
   router.get('/ml/registry', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
     try {
-      const data = await runRegistryScript(
-        'import json; from backend.ml.registry import ModelRegistry; print(json.dumps({"models": ModelRegistry().list_models()}))'
-      );
-      return res.json(data);
+      const models = await listRegistryModels();
+      return res.json({ models });
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to load model registry.', err);
     }
@@ -327,10 +284,7 @@ export function createMlRouter(options: {
         return res.status(400).json({ error: 'candidate_id is required.' });
       }
       const actor = req.actor?.email || 'soc-lead';
-      const result = await runRegistryScript(
-        'import json, sys; from backend.ml.registry import ModelRegistry; p = json.loads(sys.stdin.read()); reg = ModelRegistry(); r = reg.attempt_promote(p["candidate_id"], actor=p["actor"]); r["models"] = reg.list_models(); print(json.dumps(r))',
-        { candidate_id: candidateId, actor }
-      );
+      const result = await promoteRegistryModel(candidateId, actor);
       return res.status(result.ok === false && result.error ? 404 : 200).json(result);
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to promote model.', err);
@@ -340,10 +294,7 @@ export function createMlRouter(options: {
   router.post('/ml/rollback', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
       const actor = req.actor?.email || 'soc-lead';
-      const result = await runRegistryScript(
-        'import json, sys; from backend.ml.registry import ModelRegistry; p = json.loads(sys.stdin.read()); reg = ModelRegistry(); r = reg.rollback_to_previous(actor=p["actor"]); r["models"] = reg.list_models(); print(json.dumps(r))',
-        { actor }
-      );
+      const result = await rollbackRegistryModel(actor);
       return res.status(result.ok === false ? 409 : 200).json(result);
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to roll back model.', err);

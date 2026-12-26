@@ -40,18 +40,17 @@ export function createReportsRouter(options: {
       let incidents: any[] = [];
       let responseActions: any[] = [];
 
-      if (supabaseServer) {
+      if (supabaseServer && ownerId) {
+        const orgId = await resolveActiveOrgId(supabaseServer, ownerId);
         let evQ = supabaseServer.from('network_events').select('id', { count: 'exact', head: true });
         let alQ = supabaseServer.from('alerts').select('id, event, severity, ip, asset, status, timestamp, payload_snippet').order('timestamp', { ascending: false }).limit(200);
         let incQ = supabaseServer.from('incidents').select('id, title, severity, status, source_ip, created_at').order('created_at', { ascending: false }).limit(50);
         let actQ = supabaseServer.from('response_actions').select('action, target, status, timestamp').order('timestamp', { ascending: false }).limit(25);
 
-        if (ownerId) {
-          evQ = evQ.eq('owner_id', ownerId);
-          alQ = alQ.eq('owner_id', ownerId);
-          incQ = incQ.eq('owner_id', ownerId);
-          actQ = actQ.eq('owner_id', ownerId);
-        }
+        evQ = applyTenantOrOrgFilter(evQ, ownerId, orgId);
+        alQ = applyTenantOrOrgFilter(alQ, ownerId, orgId);
+        incQ = applyTenantOrOrgFilter(incQ, ownerId, orgId);
+        actQ = applyTenantOrOrgFilter(actQ, ownerId, orgId);
 
         const [evRes, alRes, incRes, actRes] = await Promise.all([evQ, alQ, incQ, actQ]);
         totalEvents = evRes.count ?? 0;
@@ -279,9 +278,9 @@ export function createReportsRouter(options: {
   router.get('/reports/summary', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const ownerId = req.actor?.userId ?? null;
     let storedIncidents: any[] = [];
-    if (supabaseServer) {
+    if (supabaseServer && ownerId) {
       try {
-        const orgId = ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+        const orgId = await resolveActiveOrgId(supabaseServer, ownerId);
         let incQ = supabaseServer
           .from('incidents')
           .select('id, title, severity, status, source_ip, target_asset, attack_vector, alert_count, first_seen_at, created_at, updated_at')

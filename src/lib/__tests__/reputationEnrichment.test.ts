@@ -62,7 +62,7 @@ test('IP & domain reputation lookup distinguishes malicious, clean, and unknown 
   });
   assert.equal(cleanDomain.reputation_status, 'clean');
   assert.equal(cleanDomain.provider, 'VirusTotal');
-  assert.equal(cleanDomain.risk_score, 0);
+  assert.equal(cleanDomain.risk_score, null);
 });
 
 test('Rate-limited or timed-out providers return unknown reputation and never label malicious', async () => {

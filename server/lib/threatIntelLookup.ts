@@ -354,14 +354,14 @@ export async function lookupThreatIndicator(params: {
       : isClean && !isHash
         ? `https://www.virustotal.com/gui/domain/${encodeURIComponent(indicator)}`
         : null,
-    risk_score: isClean ? 0 : null,
-    risk_label: isClean ? 'LOW' : null,
+    risk_score: null,
+    risk_label: null,
     configured_providers: configuredProviders,
     findings: [],
     ...(providerErrors.length > 0 ? { provider_errors: providerErrors } : {}),
     cached: false,
     message: isClean
-      ? `Clean reputation: ${cleanProviders.join(', ')} returned 0 malicious reports for "${indicator}".`
+      ? `No data: clean reputation — ${cleanProviders.join(', ')} returned 0 malicious reports for "${indicator}".`
       : configuredProviders.length > 0
         ? `No data: ${configuredProviders.join(', ')} returned 0 threat hits for "${indicator}".`
         : `No data: no external threat intel providers configured and "${indicator}" is not in the local vault.`,

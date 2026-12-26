@@ -69,7 +69,7 @@ class TestMitreAttackMapping(unittest.TestCase):
                 },
             }
         )
-        alerts = res["alerts"]
+        alerts = res["generated_alerts"]
         self.assertGreaterEqual(len(alerts), 1)
         mappings = alerts[0]["raw_event"].get("mitre_mappings", [])
         self.assertTrue(any(m["technique_id"] == "T1071.004" and m["tactic"] == "Command and Control" for m in mappings))

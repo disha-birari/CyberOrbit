@@ -171,15 +171,36 @@ export function decidePolicy(rawAction: unknown, ctx: PolicyContext): PolicyDeci
   };
 }
 
+function canonicalizeValue(val: unknown): unknown {
+  if (val === undefined || val === null) return null;
+  if (Array.isArray(val)) return val.map(canonicalizeValue);
+  if (typeof val === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+      const v = (val as Record<string, unknown>)[k];
+      if (v !== undefined) sorted[k] = canonicalizeValue(v);
+    }
+    return sorted;
+  }
+  return val;
+}
+
+function canonicalTimestamp(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : s;
+}
+
 export function computeAuditRowHash(entry: Record<string, any>, prevHash: string | null): string {
   const canonical = JSON.stringify({
     id: entry.id || '',
     user: entry.user || '',
     action: entry.action || '',
     entity: entry.entity || '',
-    old_value: entry.old_value ?? null,
-    new_value: entry.new_value ?? null,
-    timestamp: entry.timestamp || '',
+    old_value: canonicalizeValue(entry.old_value ?? null),
+    new_value: canonicalizeValue(entry.new_value ?? null),
+    timestamp: canonicalTimestamp(entry.timestamp),
     prev_hash: prevHash || 'GENESIS',
   });
   return crypto.createHash('sha256').update(canonical).digest('hex');
