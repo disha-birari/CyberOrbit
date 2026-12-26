@@ -55,7 +55,10 @@ class GeminiSOCCopilot:
         Initialize Gemini SOC Copilot strictly reading backend API keys.
         """
         # Ensure key is backend-only and not pulled from client VITE_ prefixed envs
-        raw_key = api_key or getattr(settings, "GEMINI_API_KEY", "") or os.getenv("GEMINI_API_KEY", "")
+        if api_key is not None:
+            raw_key = api_key
+        else:
+            raw_key = os.getenv("GEMINI_API_KEY", "") or getattr(settings, "GEMINI_API_KEY", "")
         
         # Explicit security check to prevent using frontend-exposed keys
         if not raw_key and os.getenv("VITE_GEMINI_API_KEY"):

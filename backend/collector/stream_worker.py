@@ -14,6 +14,7 @@ from backend.collector.zeek_collector import ZeekCollector
 from backend.config.settings import settings
 from backend.detection.correlation import IncidentCorrelator
 from backend.detection.detectors import BehavioralDetectorSuite
+from backend.detection.detectors.network_anomaly import NetworkAnomalyDetector
 from backend.detection.rules import DetectionRules
 from backend.detection.sigma_runner import SigmaRunner
 from backend.ml.detector import MLDetector
@@ -62,6 +63,7 @@ class StreamTelemetryWorker:
             redis_client=getattr(self.stream_bus, "_client", None)
         )
         self.sigma_runner = sigma_runner or SigmaRunner()
+        self.network_anomaly_detector = NetworkAnomalyDetector()
         self.ml_detector = MLDetector()
         self.threat_intel = threat_intel or ThreatIntelMatcher(
             providers=[InternalDatabaseProvider()]
@@ -83,6 +85,20 @@ class StreamTelemetryWorker:
                 )
             except Exception as err:
                 logger.warning(f"Supabase client init failed: {err}")
+
+        if self.supabase_client is not None:
+            try:
+                hist_resp = (
+                    self.supabase_client.from_("network_events")
+                    .select("*")
+                    .order("timestamp", desc=True)
+                    .limit(200)
+                    .execute()
+                )
+                if isinstance(hist_resp.data, list) and hist_resp.data:
+                    self.network_anomaly_detector.seed_baseline(list(reversed(hist_resp.data)))
+            except Exception as err:
+                logger.debug(f"Historical baseline seed skipped: {err}")
         self.ingest_url = (ingest_url or os.getenv("CYBERORBIT_INGEST_URL") or "").strip() or None
         self.collector_token = (
             collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
@@ -328,7 +344,7 @@ class StreamTelemetryWorker:
                 boosted_conf = min(100, base_conf + (15 if cached_ioc_matches else 0))
                 alert_rec = {
                     "severity": match.get("severity", "HIGH"),
-                    "event": match.get("title") or match.get("rule_name") or "Rule Match",
+                    "event": match.get("threat") or match.get("title") or match.get("rule_name") or "Rule Match",
                     "ip": data.get("source_ip") or "0.0.0.0",
                     "dest_ip": data.get("destination_ip"),
                     "source_port": data.get("source_port"),
@@ -339,7 +355,7 @@ class StreamTelemetryWorker:
                     "detected_at": data.get("timestamp"),
                     "status": "UNREVIEWED",
                     "confidence": boosted_conf,
-                    "payload_snippet": match.get("evidence") or data.get("application") or "Rule triggered",
+                    "payload_snippet": match.get("reason") or match.get("evidence") or data.get("application") or "Rule triggered",
                     "attack_vector": match.get("category") or match.get("rule_name") or "Signature Match",
                     "rule_id": match.get("rule_id"),
                     "rule_name": match.get("rule_name"),
@@ -354,7 +370,38 @@ class StreamTelemetryWorker:
                         "mitre_technique_id": match.get("mitre_technique_id") or match.get("mitre_attack"),
                         "evidence_event_ids": match.get("evidence_event_ids") or match.get("event_ids") or [],
                         "threshold_crossed": match.get("threshold_crossed"),
+                        "recommended_action": match.get("recommended_action"),
+                        "recommended_investigation_steps": match.get("recommended_investigation_steps"),
                     },
+                }
+                if data.get("owner_id"):
+                    alert_rec["owner_id"] = data["owner_id"]
+                self._enrich_with_threat_intel(alert_rec)
+                alert_rec["raw_event"]["ocsf_finding"] = to_ocsf_detection_finding(alert_rec)
+                generated_alerts.append(alert_rec)
+
+            net_anomaly = self.network_anomaly_detector.evaluate(data)
+            if net_anomaly is not None:
+                alert_rec = {
+                    "severity": net_anomaly["severity"],
+                    "event": net_anomaly["threat"],
+                    "ip": net_anomaly["source_ip"],
+                    "dest_ip": net_anomaly["destination_ip"],
+                    "source_port": net_anomaly.get("source_port"),
+                    "destination_port": net_anomaly.get("destination_port"),
+                    "protocol": net_anomaly["protocol"],
+                    "asset": net_anomaly["asset"],
+                    "timestamp": net_anomaly["timestamp"],
+                    "detected_at": net_anomaly["detected_at"],
+                    "status": "UNREVIEWED",
+                    "confidence": net_anomaly["confidence"],
+                    "risk_score": net_anomaly["risk_score"],
+                    "payload_snippet": net_anomaly["payload_snippet"],
+                    "attack_vector": net_anomaly["attack_vector"],
+                    "rule_id": net_anomaly["rule_id"],
+                    "rule_name": net_anomaly["rule_name"],
+                    "source": net_anomaly["source"],
+                    "raw_event": net_anomaly["raw_event"],
                 }
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]

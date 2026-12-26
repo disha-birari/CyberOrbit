@@ -117,6 +117,28 @@ class Settings:
     # ML Settings
     ANOMALY_CONTAMINATION: float = float(os.getenv("ANOMALY_CONTAMINATION", "0.05"))
     MODEL_PATH: Path = MODEL_DIR / "isolation_forest.pkl"
+
+    # Real-Time Network Anomaly Detection Thresholds
+    ANOMALY_MIN_BASELINE: int = int(os.getenv("ANOMALY_MIN_BASELINE", "10"))
+    ANOMALY_BASELINE_WINDOW: int = int(os.getenv("ANOMALY_BASELINE_WINDOW", "300"))
+    ANOMALY_VOLUME_ZSCORE: float = float(os.getenv("ANOMALY_VOLUME_ZSCORE", "3.0"))
+    ANOMALY_PACKET_RATE_ZSCORE: float = float(os.getenv("ANOMALY_PACKET_RATE_ZSCORE", "3.0"))
+    ANOMALY_PROTOCOL_MIN_SHARE: float = float(os.getenv("ANOMALY_PROTOCOL_MIN_SHARE", "0.02"))
+    ANOMALY_UNEXPECTED_PAIR_REPEAT: int = int(os.getenv("ANOMALY_UNEXPECTED_PAIR_REPEAT", "4"))
+    ANOMALY_SCORE_THRESHOLD: float = float(os.getenv("ANOMALY_SCORE_THRESHOLD", "0.65"))
+
+    # Port Scanning Detection Thresholds (MITRE T1046)
+    PORT_SCAN_PORT_THRESHOLD: int = int(os.getenv("PORT_SCAN_PORT_THRESHOLD", "10"))
+    PORT_SCAN_OPEN_PORT_THRESHOLD: int = int(os.getenv("PORT_SCAN_OPEN_PORT_THRESHOLD", "20"))
+    PORT_SCAN_HOST_THRESHOLD: int = int(os.getenv("PORT_SCAN_HOST_THRESHOLD", "8"))
+    PORT_SCAN_WINDOW_SEC: int = int(os.getenv("PORT_SCAN_WINDOW_SEC", "60"))
+
+    # Brute-Force Login Detection Thresholds (MITRE T1110)
+    BRUTE_FORCE_FAIL_THRESHOLD: int = int(os.getenv("BRUTE_FORCE_FAIL_THRESHOLD", "5"))
+    BRUTE_FORCE_ACCOUNT_THRESHOLD: int = int(os.getenv("BRUTE_FORCE_ACCOUNT_THRESHOLD", "3"))
+    BRUTE_FORCE_DISTRIBUTED_IP_THRESHOLD: int = int(os.getenv("BRUTE_FORCE_DISTRIBUTED_IP_THRESHOLD", "4"))
+    BRUTE_FORCE_WINDOW_SEC: int = int(os.getenv("BRUTE_FORCE_WINDOW_SEC", "120"))
+
     def __init__(self):
         pass
 

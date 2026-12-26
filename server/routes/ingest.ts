@@ -16,6 +16,7 @@ import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';
 import { applySuppressionRules, type SuppressionRule } from '../lib/suppression';
+import { RealtimeNetworkAnomalyDetector } from '../lib/networkAnomalyDetector';
 
 /** Apply the same tenant scoping to alert references as to the alerts themselves. */
 function scopeAlertRefs(ownerId: string | null | undefined, inc: Record<string, any>) {
@@ -54,6 +55,7 @@ export function createIngestRouter(options: {
   } = options;
   const router = Router();
   const memoryNetworkEvents: any[] = [];
+  const networkAnomalyDetector = new RealtimeNetworkAnomalyDetector();
 
   // Synthetic Attack Generator Endpoint (supports single alert or 4-stage kill-chain campaign)
   router.post('/simulate-attack', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), validateRequest({ body: ApiSchemas.simulateAttack }), async (req: AuthenticatedRequest, res) => {
@@ -314,6 +316,15 @@ Return a JSON object with:
             memoryNetworkEvents.unshift(...evRows);
             if (memoryNetworkEvents.length > 500) memoryNetworkEvents.length = 500;
             counts.network_events = evRows.length;
+
+            const anomalyAlerts = networkAnomalyDetector.detectBatch(evRows, resolvedOwnerId, resolvedOrgId);
+            if (anomalyAlerts.length > 0) {
+              const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
+              const { liveAlerts, suppressedCount: sc } = applySuppressionRules(anomalyAlerts, activeRules);
+              suppressedCount += sc;
+              publishStreamAlerts(liveAlerts);
+              counts.alerts += anomalyAlerts.length;
+            }
           }
           if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
             counts.traffic_metrics = traffic_metrics.slice(0, 200).map(ensureDeterministicMetric).length;
@@ -343,6 +354,17 @@ Return a JSON object with:
         const { error } = await supabaseServer.from('network_events').upsert(rows, { onConflict: 'id' });
         if (error) throw error;
         counts.network_events = rows.length;
+
+        const anomalyAlerts = networkAnomalyDetector.detectBatch(rows, resolvedOwnerId, resolvedOrgId);
+        if (anomalyAlerts.length > 0) {
+          const activeRules = await loadActiveSuppressionRules(resolvedOwnerId, resolvedOrgId);
+          const { processed, liveAlerts, suppressedCount: sc } = applySuppressionRules(anomalyAlerts, activeRules);
+          suppressedCount += sc;
+          const { error: alertErr } = await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
+          if (alertErr) throw alertErr;
+          publishStreamAlerts(liveAlerts);
+          counts.alerts += processed.length;
+        }
       }
 
       if (Array.isArray(traffic_metrics) && traffic_metrics.length > 0) {
