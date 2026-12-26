@@ -64,6 +64,45 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
+  const [savedHunts, setSavedHunts] = useState<Array<{ id: string; name: string; query: string; severity: string; category: string }>>([]);
+  const [huntTemplates, setHuntTemplates] = useState<Array<{ id: string; name: string; tactic: string; query: string; severity: string }>>([]);
+  const [pinnedEntities, setPinnedEntities] = useState<Array<{ id: string; entity: string; label: string }>>([]);
+  const [huntName, setHuntName] = useState('');
+
+  useEffect(() => {
+    Promise.all([
+      authorizedFetch('/api/investigations/queries').then((r) => (r.ok ? r.json() : null)),
+      authorizedFetch('/api/investigations/templates').then((r) => (r.ok ? r.json() : null)),
+      authorizedFetch('/api/investigations/pins').then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([qData, tData, pData]) => {
+        if (Array.isArray(qData?.queries)) setSavedHunts(qData.queries);
+        if (Array.isArray(tData?.templates)) setHuntTemplates(tData.templates);
+        if (Array.isArray(pData?.pins)) setPinnedEntities(pData.pins);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveHunt = async () => {
+    const name = huntName.trim();
+    const query = searchInput.trim() || filterSeverity;
+    if (!name) return;
+    const res = await authorizedFetch('/api/investigations/queries', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        query,
+        severity: filterSeverity,
+        category: filterCategory,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.query) {
+      setSavedHunts((prev) => [data.query, ...prev]);
+      setHuntName('');
+      onTriggerToast(`Saved hunt "${data.query.name}"`);
+    }
+  };
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(() =>
@@ -490,6 +529,66 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
               </button>
             </div>
           )}
+        </div>
+
+        {/* Reusable Saved Hunts, Templates & Pinned Entity Timelines */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#e8efec] text-[11px]">
+          <input
+            type="text"
+            value={huntName}
+            onChange={(e) => setHuntName(e.target.value)}
+            placeholder="Save current search as hunt..."
+            className="px-3 py-1 rounded-full border border-[#d4deda] bg-[#f8faf9] text-[#253835] text-[11px]"
+          />
+          <button
+            type="button"
+            disabled={!huntName.trim()}
+            onClick={() => void handleSaveHunt()}
+            className="px-3 py-1 rounded-full bg-[#334d4a] text-white font-bold border-none cursor-pointer disabled:opacity-40"
+          >
+            Save Hunt
+          </button>
+          {huntTemplates.slice(0, 3).map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => {
+                setSearchInput(tpl.query);
+                if (['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(tpl.severity)) {
+                  handleSeverityChange(tpl.severity as SeverityLevel | 'ALL');
+                }
+              }}
+              className="px-2.5 py-1 rounded-full bg-[#f0f5f3] border border-[#d4deda] text-[#334d4a] font-semibold cursor-pointer"
+              title={tpl.tactic}
+            >
+              Template: {tpl.name}
+            </button>
+          ))}
+          {savedHunts.map((h) => (
+            <button
+              key={h.id}
+              type="button"
+              onClick={() => {
+                setSearchInput(h.query === 'ALL' ? '' : h.query);
+                if (['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(h.severity)) {
+                  handleSeverityChange(h.severity as SeverityLevel | 'ALL');
+                }
+              }}
+              className="px-2.5 py-1 rounded-full bg-[#fdf3e1] border border-[#f0cf8e] text-[#8a5d0b] font-bold cursor-pointer"
+            >
+              Hunt: {h.name}
+            </button>
+          ))}
+          {pinnedEntities.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onInspectEntity(p.entity)}
+              className="px-2.5 py-1 rounded-full bg-[#eafaf1] border border-[#b7e4c7] text-[#2d9d78] font-mono-code font-bold cursor-pointer"
+            >
+              Pinned: {p.label}
+            </button>
+          ))}
         </div>
       </div>
 

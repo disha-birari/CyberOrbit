@@ -11,6 +11,7 @@ import {
   Ban,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { authorizedFetch } from '../lib/apiClient';
 import { SupabaseClientLike } from '../lib/realtimeStream';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -36,6 +37,41 @@ export const EntityDossierDrawer: React.FC<EntityDossierDrawerProps> = ({
   const { profile, permissions, role } = useAuth();
   const [dossier, setDossier] = useState<EntityDossierData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isPinned, setIsPinned] = useState(false);
+
+  useEffect(() => {
+    if (!target) return;
+    authorizedFetch('/api/investigations/pins')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.pins)) {
+          setIsPinned(d.pins.some((p: any) => String(p.entity).toLowerCase() === target.toLowerCase()));
+        }
+      })
+      .catch(() => {});
+  }, [target]);
+
+  const handleTogglePin = async () => {
+    if (!target) return;
+    if (isPinned) {
+      const res = await authorizedFetch(`/api/investigations/pins/${encodeURIComponent(target)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setIsPinned(false);
+        onTriggerToast(`Unpinned ${target} timeline`);
+      }
+    } else {
+      const res = await authorizedFetch('/api/investigations/pins', {
+        method: 'POST',
+        body: JSON.stringify({ entity: target, label: target }),
+      });
+      if (res.ok) {
+        setIsPinned(true);
+        onTriggerToast(`Pinned ${target} timeline`);
+      }
+    }
+  };
 
   const [blockReason, setBlockReason] = useState('');
   const [blocking, setBlocking] = useState(false);
@@ -144,13 +180,24 @@ export const EntityDossierDrawer: React.FC<EntityDossierDrawerProps> = ({
             </p>
           </div>
 
-          <button
-            onClick={onClose}
-            aria-label="Close entity dossier"
-            className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleTogglePin()}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold border-none cursor-pointer ${
+                isPinned ? 'bg-[#d49b28] text-white' : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              {isPinned ? 'Pinned' : 'Pin Timeline'}
+            </button>
+            <button
+              onClick={onClose}
+              aria-label="Close entity dossier"
+              className="text-white/70 hover:text-white bg-white/10 hover:bg-white/20 p-2 rounded-full border-none cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

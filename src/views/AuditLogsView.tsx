@@ -18,6 +18,29 @@ export const AuditLogsView: React.FC = () => {
   const [actorFilter, setActorFilter] = useState<string>('ALL');
   const [timeWindow, setTimeWindow] = useState<'ALL' | '24H' | '7D'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [identityPrincipal, setIdentityPrincipal] = useState('');
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [identityReport, setIdentityReport] = useState<{
+    principal: string;
+    event_count: number;
+    risk_score: number;
+    providers_seen: string[];
+    findings: Array<{ kind: string; severity: string; mitre_id: string; timestamp: string; summary: string }>;
+    devices: Array<{ device_id: string; device_name: string; device_os: string; ips: string[]; event_count: number }>;
+  } | null>(null);
+
+  const handleInvestigateIdentity = async () => {
+    const target = identityPrincipal.trim();
+    if (!target) return;
+    setIdentityBusy(true);
+    try {
+      const res = await authorizedFetch(`/api/identity/investigate/${encodeURIComponent(target)}`);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) setIdentityReport(data);
+    } finally {
+      setIdentityBusy(false);
+    }
+  };
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -195,6 +218,76 @@ export const AuditLogsView: React.FC = () => {
           </span>
         </div>
       )}
+
+      {/* Identity Investigation (Entra ID / Okta / AWS IAM) */}
+      <div className="bg-white rounded-[24px] p-4 border border-[#d4deda] shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="text-xs font-extrabold text-[#253835] block">
+              Identity Investigation (Entra ID · Okta · AWS IAM)
+            </span>
+            <span className="text-[11px] text-[#6c8582]">
+              Inspect login anomalies, impossible travel, privilege changes, and user-to-device links
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={identityPrincipal}
+              onChange={(e) => setIdentityPrincipal(e.target.value)}
+              placeholder="Principal email or IAM user..."
+              className="px-3.5 py-1.5 rounded-full border border-[#d4deda] text-xs text-[#253835] bg-[#f8faf9] min-w-[220px]"
+            />
+            <button
+              type="button"
+              disabled={identityBusy || !identityPrincipal.trim()}
+              onClick={() => void handleInvestigateIdentity()}
+              className="px-4 py-1.5 rounded-full text-xs font-bold bg-[#334d4a] text-white border-none cursor-pointer disabled:opacity-40"
+            >
+              {identityBusy ? 'Investigating...' : 'Investigate'}
+            </button>
+          </div>
+        </div>
+
+        {identityReport && (
+          <div className="bg-[#f8faf9] border border-[#d4deda] rounded-2xl p-3.5 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[#253835]">
+                Principal: <span className="font-mono-code">{identityReport.principal}</span> · Events:{' '}
+                {identityReport.event_count} · Providers:{' '}
+                {identityReport.providers_seen.join(', ') || 'None'}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full font-mono-code font-bold bg-white border border-[#d4deda] text-[#253835]">
+                RISK: {identityReport.risk_score}/100
+              </span>
+            </div>
+            {identityReport.findings.length > 0 && (
+              <div className="space-y-1">
+                {identityReport.findings.map((f, idx) => (
+                  <div key={idx} className="bg-white border border-[#d4deda] rounded-lg px-2.5 py-1.5 text-[11px]">
+                    <span className="font-bold text-[#a61b1b]">
+                      [{f.severity}] {f.kind} ({f.mitre_id})
+                    </span>{' '}
+                    — {f.summary}
+                  </div>
+                ))}
+              </div>
+            )}
+            {identityReport.devices.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {identityReport.devices.map((d) => (
+                  <span
+                    key={d.device_id}
+                    className="bg-white border border-[#d4deda] rounded-lg px-2.5 py-1 text-[11px] font-mono-code text-[#253835]"
+                  >
+                    Device: {d.device_name} ({d.device_os}) · IPs: {d.ips.join(', ') || 'N/A'}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Filters */}
       <div className="bg-white rounded-[24px] p-4 border border-[#d4deda] shadow-xs flex flex-wrap items-center gap-3">

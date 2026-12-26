@@ -32,6 +32,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduleCadence, setScheduleCadence] = useState<'daily' | 'weekly'>('daily');
   const [scheduleBusy, setScheduleBusy] = useState(false);
+  const [slaReport, setSlaReport] = useState<{
+    sla_compliance_pct: number;
+    mttr_minutes: number;
+    within_sla_count: number;
+    breached_sla_count: number;
+  } | null>(null);
+  const [lastDigestSummary, setLastDigestSummary] = useState<string | null>(null);
   const [remoteIncidents, setRemoteIncidents] = useState<CyberIncident[]>([]);
   const [measuredResults, setMeasuredResults] = useState<Record<string, any> | null>(measuredResultsProp);
 
@@ -43,6 +50,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           setScheduleEnabled(Boolean(d.enabled));
           if (d.cadence === 'weekly') setScheduleCadence('weekly');
         }
+      })
+      .catch(() => {});
+    authorizedFetch('/api/reports/sla')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.sla_compliance_pct === 'number') setSlaReport(d);
       })
       .catch(() => {});
 
@@ -136,6 +149,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   };
 
+  const handleRunDigestNow = async () => {
+    setScheduleBusy(true);
+    try {
+      const res = await authorizedFetch('/api/reports/run-now', {
+        method: 'POST',
+        body: JSON.stringify({ cadence: scheduleCadence }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.digest?.summary) {
+        setLastDigestSummary(data.digest.summary);
+      }
+    } finally {
+      setScheduleBusy(false);
+    }
+  };
+
+  const handleDownloadCompliance = async (format: 'json' | 'csv') => {
+    const res = await authorizedFetch(`/api/reports/compliance-export?format=${format}`);
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cyberorbit-compliance-evidence.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleExportPdf = async () => {
     setIsExportingPdf(true);
     setCopilotError(null);
@@ -227,10 +270,54 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               >
                 {scheduleEnabled ? 'ON' : 'OFF'}
               </button>
+              <button
+                type="button"
+                disabled={scheduleBusy}
+                onClick={() => void handleRunDigestNow()}
+                className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border border-[#d4deda] bg-white text-[#253835] cursor-pointer"
+              >
+                Run Now
+              </button>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => void handleDownloadCompliance('json')}
+            className="bg-[#f0f5f3] hover:bg-[#e2ece8] text-[#253835] px-3.5 py-2 rounded-full font-bold text-[11px] border border-[#d4deda] cursor-pointer"
+          >
+            Compliance JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleDownloadCompliance('csv')}
+            className="bg-[#f0f5f3] hover:bg-[#e2ece8] text-[#253835] px-3.5 py-2 rounded-full font-bold text-[11px] border border-[#d4deda] cursor-pointer"
+          >
+            Compliance CSV
+          </button>
         </div>
       </div>
+
+      {(slaReport || lastDigestSummary) && (
+        <div className="bg-white rounded-2xl p-4 border border-[#d4deda] shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+          {slaReport && (
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="font-bold text-[#334d4a]">
+                SLA Compliance: <span className="font-mono-code">{slaReport.sla_compliance_pct}%</span>
+              </span>
+              <span className="text-[#6c8582]">
+                MTTR: <b className="font-mono-code text-[#253835]">{slaReport.mttr_minutes}m</b>
+              </span>
+              <span className="text-[#6c8582]">
+                Within SLA: <b className="text-[#2d9d78]">{slaReport.within_sla_count}</b> · Breached:{' '}
+                <b className="text-[#d94b4b]">{slaReport.breached_sla_count}</b>
+              </span>
+            </div>
+          )}
+          {lastDigestSummary && (
+            <span className="text-[11px] font-mono-code text-[#334d4a]">{lastDigestSummary}</span>
+          )}
+        </div>
+      )}
 
       {copilotError && (
         <div className="bg-[#fde8e8] border border-[#f8b4b4] text-[#a61b1b] px-4 py-3 rounded-2xl text-xs flex items-center gap-2">

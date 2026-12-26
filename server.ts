@@ -32,6 +32,8 @@ import { createMlRouter } from './server/routes/ml';
 import { createPlaybooksRouter } from './server/routes/playbooks';
 import { createAiRouter } from './server/routes/ai';
 import { createIngestRouter } from './server/routes/ingest';
+import { createIdentityRouter } from './server/routes/identity';
+import { createInvestigationsRouter } from './server/routes/investigations';
 import { createResponseRouter } from './server/routes/response';
 import { createDetectionRouter } from './server/routes/detection';
 import { createReportsRouter } from './server/routes/reports';
@@ -266,6 +268,8 @@ export function createApiApp() {
   app.use('/api', createDetectionRouter({ supabaseServer, requireApiAuth, memoryResponseActions, llmGateway }));
   app.use('/api', createReportsRouter({ supabaseServer, requireApiAuth, ai, geminiModel, dispatchSoarWebhook }));
   app.use('/api', createSuppressionRouter({ supabaseServer, requireApiAuth, memorySuppressionRules, persistAuditEntry }));
+  app.use('/api', createIdentityRouter({ supabaseServer, requireApiAuth, memoryAuditLogs }));
+  app.use('/api', createInvestigationsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createSensorsRouter({ supabaseServer, requireApiAuth }));

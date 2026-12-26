@@ -153,6 +153,62 @@ export async function rollbackRegistryModel(
   return { ok: true, active: target, models: await listRegistryModels(registryPath) };
 }
 
+export async function recordCalibrationFeedback(
+  params: {
+    verdict: 'CONFIRMED_ANOMALY' | 'FALSE_POSITIVE';
+    tuningReason?: string;
+    actor?: string;
+  },
+  registryPath = REGISTRY_PATH
+): Promise<{
+  active_version: string;
+  previous_threshold: number;
+  new_threshold: number;
+  feedback_confirmed: number;
+  feedback_false_positive: number;
+  observed_fp_rate: number;
+}> {
+  const records = await ensureRegistryRecords(registryPath);
+  const active = records.find((r) => r.status === 'active') || records[0];
+  const prevThreshold = Number(active.threshold ?? 0.5);
+  const metrics = { ...(active.metrics_json || {}) };
+
+  const prevConfirmed = Number(metrics.feedback_confirmed || 0);
+  const prevFp = Number(metrics.feedback_false_positive || 0);
+  const confirmed = prevConfirmed + (params.verdict === 'CONFIRMED_ANOMALY' ? 1 : 0);
+  const fp = prevFp + (params.verdict === 'FALSE_POSITIVE' ? 1 : 0);
+  const total = confirmed + fp;
+  const fpRate = total > 0 ? Number((fp / total).toFixed(4)) : 0;
+
+  let nextThreshold = prevThreshold;
+  if (params.verdict === 'FALSE_POSITIVE' && fpRate >= 0.2) {
+    nextThreshold = Number(Math.min(0.85, prevThreshold + 0.02).toFixed(3));
+  } else if (params.verdict === 'CONFIRMED_ANOMALY' && fpRate < 0.2) {
+    nextThreshold = Number(Math.max(0.35, prevThreshold - 0.01).toFixed(3));
+  }
+
+  active.threshold = nextThreshold;
+  active.metrics_json = {
+    ...metrics,
+    feedback_confirmed: confirmed,
+    feedback_false_positive: fp,
+    observed_fp_rate: fpRate,
+    last_tuning_reason: params.tuningReason || null,
+    last_calibrated_by: params.actor || 'analyst',
+    last_calibrated_at: new Date().toISOString(),
+  };
+  await saveRegistryRecords(records, registryPath);
+
+  return {
+    active_version: active.version,
+    previous_threshold: prevThreshold,
+    new_threshold: nextThreshold,
+    feedback_confirmed: confirmed,
+    feedback_false_positive: fp,
+    observed_fp_rate: fpRate,
+  };
+}
+
 function extractFeatures(ev: Record<string, any>): number[] {
   const rawEv = ev.raw_event && typeof ev.raw_event === 'object' ? ev.raw_event : {};
   const flow = rawEv.flow && typeof rawEv.flow === 'object' ? rawEv.flow : {};

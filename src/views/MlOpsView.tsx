@@ -84,6 +84,8 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
   const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
+  const [tuningReasons, setTuningReasons] = useState<Record<string, string>>({});
+  const [autoSuppressMap, setAutoSuppressMap] = useState<Record<string, boolean>>({});
   const [researchBenchmark, setResearchBenchmark] = useState<Record<string, any> | null>(null);
   const [registryModels, setRegistryModels] = useState<RegistryModelRow[]>([]);
   const [registryBusy, setRegistryBusy] = useState(false);
@@ -211,10 +213,17 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
   ) => {
     setFeedbackBusyId(alertId);
     setError(null);
+    const tuningReason = (tuningReasons[alertId] || '').trim();
+    const createSuppression = verdict === 'FALSE_POSITIVE' && Boolean(autoSuppressMap[alertId]);
     try {
       const res = await authorizedFetch('/api/ml/feedback', {
         method: 'POST',
-        body: JSON.stringify({ alert_id: alertId, verdict }),
+        body: JSON.stringify({
+          alert_id: alertId,
+          verdict,
+          tuning_reason: tuningReason || undefined,
+          create_suppression_rule: createSuppression,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -225,10 +234,16 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
             : a
         )
       );
+      const calMsg = data.calibration
+        ? ` · calibration threshold=${data.calibration.new_threshold}`
+        : '';
+      const supMsg = data.suppression_rule ? ' · suppression rule created' : '';
       onTriggerToast?.(
-        verdict === 'FALSE_POSITIVE'
-          ? 'Marked detection as False Positive (excluded from next retrain)'
-          : 'Confirmed anomaly detection'
+        (verdict === 'FALSE_POSITIVE'
+          ? 'Marked as False Positive'
+          : 'Confirmed anomaly detection') +
+          calMsg +
+          supMsg
       );
     } catch (err: any) {
       setError(err?.message || 'Failed to submit ML feedback.');
@@ -671,16 +686,45 @@ export const MlOpsView: React.FC<MlOpsViewProps> = ({ onTriggerToast }) => {
                     })()}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={feedbackBusyId === alert.id || alert.status === 'DISMISSED'}
-                      onClick={() => void handleFeedback(alert.id, 'FALSE_POSITIVE')}
-                      className="px-3.5 py-1.5 rounded-full text-[11px] font-bold border border-[#f8b4b4] bg-white text-[#d94b4b] hover:bg-[#fde8e8] cursor-pointer flex items-center gap-1 disabled:opacity-40"
-                    >
-                      <ShieldOff className="w-3.5 h-3.5" />
-                      <span>Mark False Positive</span>
-                    </button>
+                  <div className="flex flex-col gap-2 shrink-0 min-w-[230px]">
+                    <input
+                      type="text"
+                      value={tuningReasons[alert.id] || ''}
+                      onChange={(e) =>
+                        setTuningReasons((prev) => ({ ...prev, [alert.id]: e.target.value }))
+                      }
+                      placeholder="Tuning reason (e.g. backup job)"
+                      className="px-3 py-1.5 rounded-xl border border-[#d4deda] text-[11px] text-[#253835] bg-white"
+                    />
+                    <label className="flex items-center gap-1.5 text-[11px] text-[#6c8582] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(autoSuppressMap[alert.id])}
+                        onChange={(e) =>
+                          setAutoSuppressMap((prev) => ({ ...prev, [alert.id]: e.target.checked }))
+                        }
+                      />
+                      <span>Auto-suppress FP (7d)</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={feedbackBusyId === alert.id || alert.status === 'CONFIRMED'}
+                        onClick={() => void handleFeedback(alert.id, 'CONFIRMED_ANOMALY')}
+                        className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-[#b7e4c7] bg-white text-[#2d9d78] hover:bg-[#eafaf1] cursor-pointer disabled:opacity-40"
+                      >
+                        Confirm Anomaly
+                      </button>
+                      <button
+                        type="button"
+                        disabled={feedbackBusyId === alert.id || alert.status === 'DISMISSED'}
+                        onClick={() => void handleFeedback(alert.id, 'FALSE_POSITIVE')}
+                        className="px-3 py-1.5 rounded-full text-[11px] font-bold border border-[#f8b4b4] bg-white text-[#d94b4b] hover:bg-[#fde8e8] cursor-pointer flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        <span>Mark False Positive</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

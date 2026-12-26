@@ -4,12 +4,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { AuthenticatedRequest, requireRole, resolveActiveOrgId } from '../../src/lib/serverSecurity';
+import { computeAuditRowHash } from '../policy/engine';
 import { safeErrorResponse } from '../lib/errors';
 import {
   evaluateConceptDriftFast,
   listRegistryModels,
   promoteRegistryModel,
+  recordCalibrationFeedback,
   rollbackRegistryModel,
 } from '../lib/mlLocal';
 
@@ -90,37 +92,117 @@ export function createMlRouter(options: {
     }
     const alertId = String(req.body?.alert_id || '').trim();
     const verdict = req.body?.verdict === 'CONFIRMED_ANOMALY' ? 'CONFIRMED_ANOMALY' : 'FALSE_POSITIVE';
+    const tuningReason = String(req.body?.tuning_reason || req.body?.notes || '').trim();
+    const createSuppression = Boolean(req.body?.create_suppression_rule) && verdict === 'FALSE_POSITIVE';
+    const ttlHours = Math.max(1, Math.min(24 * 90, Number(req.body?.suppression_ttl_hours || 168)));
+
     if (!alertId) {
       return res.status(400).json({ error: 'alert_id is required.' });
     }
+    if (createSuppression && tuningReason.length < 3) {
+      return res.status(400).json({ error: 'tuning_reason is required when creating a suppression rule.' });
+    }
+
     const targetStatus = verdict === 'FALSE_POSITIVE' ? 'DISMISSED' : 'CONFIRMED';
+    const actor = req.actor?.email || 'analyst';
+    const ownerId = req.actor?.userId ?? null;
+
+    let fetchQ = supabaseServer.from('alerts').select('*').eq('id', alertId);
+    if (ownerId) fetchQ = fetchQ.eq('owner_id', ownerId);
+    const { data: existingAlert, error: fetchErr } = await fetchQ.maybeSingle();
+    if (fetchErr) {
+      return safeErrorResponse(res, 500, 'Failed to load alert for feedback.', fetchErr);
+    }
+    if (!existingAlert) {
+      return res.status(404).json({ error: 'ML alert not found.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const existingRaw =
+      existingAlert.raw_event && typeof existingAlert.raw_event === 'object'
+        ? existingAlert.raw_event
+        : {};
+    const updatedRaw = {
+      ...existingRaw,
+      ml_feedback: {
+        verdict,
+        tuning_reason: tuningReason || null,
+        analyst: actor,
+        recorded_at: nowIso,
+      },
+    };
+
     let q = supabaseServer
       .from('alerts')
       .update({
         status: targetStatus,
-        updated_by: req.actor?.email || 'analyst',
+        updated_by: actor,
+        raw_event: updatedRaw,
       })
       .eq('id', alertId);
-    if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+    if (ownerId) q = q.eq('owner_id', ownerId);
     const { data, error } = await q.select().maybeSingle();
     if (error) {
       return safeErrorResponse(res, 500, 'Failed to record ML feedback.', error);
     }
-    if (!data) {
-      return res.status(404).json({ error: 'ML alert not found.' });
-    }
-    await supabaseServer.from('audit_logs').insert([
-      {
+
+    const calibration = await recordCalibrationFeedback({
+      verdict,
+      tuningReason: tuningReason || undefined,
+      actor,
+    });
+
+    let suppressionRule: Record<string, any> | null = null;
+    if (createSuppression) {
+      const orgId = ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      const expiresAt = new Date(Date.now() + ttlHours * 3600_000).toISOString();
+      const rulePayload = {
         id: crypto.randomUUID(),
-        user: req.actor?.email || 'analyst',
-        action: 'ALERT_STATUS_CHANGED',
-        entity: alertId,
-        new_value: { status: targetStatus, ml_feedback: verdict, notes: req.body?.notes || null },
-        owner_id: req.actor?.userId ?? null,
-        timestamp: new Date().toISOString(),
+        ...(ownerId ? { owner_id: ownerId } : {}),
+        ...(orgId ? { org_id: orgId } : {}),
+        rule_id: existingAlert.rule_id || null,
+        source_ip: existingAlert.ip || null,
+        asset: existingAlert.asset || null,
+        reason: tuningReason,
+        created_by: actor,
+        expires_at: expiresAt,
+        is_active: true,
+      };
+      const { data: supData } = await supabaseServer
+        .from('alert_suppression_rules')
+        .insert([rulePayload])
+        .select()
+        .maybeSingle();
+      suppressionRule = supData || rulePayload;
+    }
+
+    const auditEntry: Record<string, any> = {
+      id: crypto.randomUUID(),
+      user: actor,
+      action: 'ALERT_STATUS_CHANGED',
+      entity: alertId,
+      old_value: { status: existingAlert.status || null },
+      new_value: {
+        status: targetStatus,
+        ml_feedback: verdict,
+        tuning_reason: tuningReason || null,
+        calibration_threshold: calibration.new_threshold,
+        suppression_rule_id: suppressionRule?.id || null,
       },
-    ]);
-    return res.json({ ok: true, verdict, alert: data });
+      owner_id: ownerId,
+      timestamp: nowIso,
+    };
+    const rowHash = computeAuditRowHash(auditEntry, null);
+    await supabaseServer.from('audit_logs').insert([{ ...auditEntry, prev_hash: null, row_hash: rowHash }]);
+
+    return res.json({
+      ok: true,
+      verdict,
+      tuning_reason: tuningReason || null,
+      calibration,
+      suppression_rule: suppressionRule,
+      alert: data,
+    });
   });
 
   router.post('/ml/retrain', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
