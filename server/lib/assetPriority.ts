@@ -33,7 +33,7 @@ function stepUpSeverity(severity: string | undefined | null): string {
 export function raiseForAsset<T extends Record<string, any>>(
   alert: T,
   assets: AssetRecord[],
-): T {
+): T & { asset?: string; asset_importance?: string } {
   if (!alert || !Array.isArray(assets) || assets.length === 0) return alert;
 
   const candidateIps = Array.from(
