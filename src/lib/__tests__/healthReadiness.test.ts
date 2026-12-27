@@ -104,3 +104,50 @@ test('2. /readyz degrades to 503 when Redis is configured but unreachable or hea
     assert.equal(body.worker, 'heartbeat_stale');
   });
 });
+
+test('3. /metrics enforces constant-time Bearer token auth when METRICS_TOKEN is set', async () => {
+  const prevToken = process.env.METRICS_TOKEN;
+  process.env.METRICS_TOKEN = 'secret-metrics-token-123';
+
+  const app = express();
+  app.use(
+    createHealthRouter({
+      supabaseServer: okSupabase,
+      getMetrics: () => ({ totalHttpRequests: 5, totalApiErrors: 0 }),
+      probeRedis: async () => ({
+        configured: false,
+        connected: false,
+        stream_lag: null,
+        quarantine_count: null,
+        worker_heartbeat_age_sec: null,
+      }),
+    })
+  );
+
+  try {
+    await withServer(app, async (baseUrl) => {
+      const missingRes = await fetch(`${baseUrl}/metrics`);
+      assert.equal(missingRes.status, 401);
+
+      const shortRes = await fetch(`${baseUrl}/metrics`, {
+        headers: { Authorization: 'Bearer bad' },
+      });
+      assert.equal(shortRes.status, 401);
+
+      const wrongSameLen = await fetch(`${baseUrl}/metrics`, {
+        headers: { Authorization: 'Bearer secret-metrics-token-999' },
+      });
+      assert.equal(wrongSameLen.status, 401);
+
+      const okRes = await fetch(`${baseUrl}/metrics`, {
+        headers: { Authorization: 'Bearer secret-metrics-token-123' },
+      });
+      assert.equal(okRes.status, 200);
+      const text = await okRes.text();
+      assert.match(text, /cyberorbit_http_requests_total 5/);
+    });
+  } finally {
+    if (prevToken === undefined) delete process.env.METRICS_TOKEN;
+    else process.env.METRICS_TOKEN = prevToken;
+  }
+});

@@ -1,6 +1,18 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { probeRedisHealth, type RedisHealthSnapshot } from '../lib/redisProbe';
+
+function safeBearerMatch(authHeader: string | undefined, expectedToken: string): boolean {
+  if (!authHeader) return false;
+  const expected = `Bearer ${expectedToken}`;
+  const providedBuf = Buffer.from(authHeader, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
 
 export function createHealthRouter(options: {
   supabaseServer: SupabaseClient | null;
@@ -60,7 +72,7 @@ export function createHealthRouter(options: {
 
   router.get('/metrics', async (req, res) => {
     const token = process.env.METRICS_TOKEN;
-    if (token && req.headers.authorization !== `Bearer ${token}`) {
+    if (token && !safeBearerMatch(req.headers.authorization, token)) {
       return res.status(401).json({ error: 'Metrics token required.' });
     }
     const { totalHttpRequests, totalApiErrors } = getMetrics();
