@@ -85,6 +85,19 @@ test('2. /api routes emit per-IP rate-limit headers and enforce Zod + baseline v
       body: JSON.stringify({}),
     });
     assert.equal(badRule.status, 400);
+
+    // Encoded path traversal and control bytes rejected globally on /api/*
+    const rawGetStatus = (path: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.get({ hostname: '127.0.0.1', port, path }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on('error', reject);
+      });
+
+    assert.equal(await rawGetStatus('/api/entities/%2e%2e/secret'), 400);
+    assert.equal(await rawGetStatus('/api/entities/1.2.3.4%00'), 400);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
