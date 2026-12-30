@@ -85,7 +85,7 @@ class TestTenantIOCCache(unittest.TestCase):
         self.assertEqual(len(ioc_list), 1)
         self.assertEqual(ioc_list[0]["indicator"], "198.51.100.200")
         self.assertGreater(len(res["generated_alerts"]), 0)
-        self.assertEqual(res["generated_alerts"][0]["confidence"], 100)
+        self.assertEqual(res["generated_alerts"][0]["confidence"], 99)  # ThreatAlertBuilder caps at 99
 
     def test_redis_errors_log_warning_and_fall_back_to_memory(self):
         class _BrokenRedis:

@@ -393,6 +393,10 @@ export function createResponseRouter(options: {
       blast_radius: blastRadius,
     };
     if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
+    if (supabaseServer && req.actor?.userId) {
+      const orgId = await resolveActiveOrgId(supabaseServer, req.actor.userId);
+      if (orgId) newRecord.org_id = orgId;
+    }
 
     if (supabaseServer) {
       try {
@@ -437,15 +441,21 @@ export function createResponseRouter(options: {
       return res.status(400).json({ error: 'Decision must be APPROVED or REJECTED.' });
     }
 
+    const orgId = supabaseServer
+      ? await resolveActiveOrgId(supabaseServer, req.actor?.userId)
+      : null;
+
     let record: Record<string, any> | undefined;
     if (supabaseServer) {
       let q = supabaseServer.from('response_actions').select('*').eq('id', action_id).limit(1);
-      if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+      q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
       const { data } = await q;
       record = Array.isArray(data) ? data[0] : undefined;
     } else {
       record = memoryResponseActions.find(
-        (a) => a.id === action_id && (!req.actor?.userId || a.owner_id === req.actor.userId)
+        (a) =>
+          a.id === action_id &&
+          (!req.actor?.userId || a.owner_id === req.actor.userId || (a.org_id && a.org_id === orgId))
       );
     }
 
@@ -453,7 +463,13 @@ export function createResponseRouter(options: {
       return res.status(404).json({ error: 'Response action record not found.' });
     }
 
-    const oldStatus = record.status;
+    const oldStatus = String(record.status || '');
+    const oldStatusUpper = oldStatus.toUpperCase();
+    if (!dry_run && oldStatusUpper !== 'PENDING' && oldStatusUpper !== 'PENDING_SECOND_APPROVAL') {
+      return res.status(409).json({
+        error: `Response action is already '${oldStatus}' and cannot be decided again.`,
+      });
+    }
     const actorName = req.actor?.email || 'SOC Lead';
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -464,6 +480,7 @@ export function createResponseRouter(options: {
 
     let nextStatus: string = decision;
     let cmd: string | null = null;
+    let twoPersonFirstApprover: string | null = null;
 
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
@@ -518,9 +535,18 @@ export function createResponseRouter(options: {
                 policy_decision: policyDecision,
                 timestamp: nowIso,
               })
-              .eq('id', action_id);
-            if (req.actor?.userId) pendingUpd = pendingUpd.eq('owner_id', req.actor.userId);
-            await pendingUpd;
+              .eq('id', action_id)
+              .eq('status', oldStatus);
+            pendingUpd = applyTenantOrOrgFilter(pendingUpd, req.actor?.userId, orgId);
+            const { data: pendingRows, error: pendingErr } = await pendingUpd.select();
+            if (pendingErr) {
+              return safeErrorResponse(res, 500, 'Database operation failed.', pendingErr);
+            }
+            if (Array.isArray(pendingRows) && pendingRows.length === 0) {
+              return res.status(409).json({
+                error: 'Response action status changed concurrently and cannot be decided again.',
+              });
+            }
           } else {
             record.approved_by = firstApprover;
             record.status = 'PENDING_SECOND_APPROVAL';
@@ -551,6 +577,7 @@ export function createResponseRouter(options: {
             error: 'Two-person approval required: second approver must be a different SOC_LEAD or ADMIN.',
           });
         }
+        twoPersonFirstApprover = String(record.approved_by || '');
         record.second_approved_by = actorName;
       }
       const prefix = enableActiveContainment && !dry_run ? '[ACTIVE_CONTAINMENT_ADAPTER]' : '[DRY-RUN / SIMULATED]';
@@ -604,18 +631,33 @@ export function createResponseRouter(options: {
           timestamp: nowIso,
           ...(expiresAt ? { ttl_minutes: ttlMin, expires_at: expiresAt } : {}),
         })
-        .eq('id', action_id);
-      if (req.actor?.userId) upd = upd.eq('owner_id', req.actor.userId);
+        .eq('id', action_id)
+        .eq('status', oldStatus);
+      upd = applyTenantOrOrgFilter(upd, req.actor?.userId, orgId);
       const { data, error } = await upd.select();
       if (error) {
         return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
-      if (Array.isArray(data) && data[0]) record = data[0];
+      if (!Array.isArray(data) || data.length === 0) {
+        return res.status(409).json({
+          error: 'Response action status changed concurrently and cannot be decided again.',
+        });
+      }
+      record = {
+        ...data[0],
+        ...(twoPersonFirstApprover
+          ? { first_approved_by: twoPersonFirstApprover, second_approved_by: actorName }
+          : {}),
+      };
     } else {
       record.approved_by = actorName;
       record.status = nextStatus;
       record.command_executed = cmd;
       record.timestamp = nowIso;
+      if (twoPersonFirstApprover) {
+        record.first_approved_by = twoPersonFirstApprover;
+        record.second_approved_by = actorName;
+      }
       if (expiresAt) {
         record.ttl_minutes = ttlMin;
         record.expires_at = expiresAt;
@@ -625,92 +667,6 @@ export function createResponseRouter(options: {
     let soarDispatched = false;
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
-      const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
-      const autonomyInfo = await resolveTenantAutonomy(
-        req.actor?.userId ?? null,
-        (record.blast_radius?.collateral_risk as any) || 'LOW'
-      );
-      const policyKind = (
-        ['BLOCK_IP', 'RATE_LIMIT', 'ISOLATE_HOST', 'MONITOR_HOST', 'UNBLOCK_IP'].includes(act)
-          ? act
-          : 'MONITOR_HOST'
-      ) as any;
-      const tier = inferActionTier(
-        policyKind,
-        (record.blast_radius?.collateral_risk as any) || 'LOW'
-      );
-      const policyDecision = decidePolicy(
-        {
-          kind: policyKind,
-          target: String(record.target || ''),
-          ttlMinutes: ttlMin,
-          tier,
-          collateralRisk: (record.blast_radius?.collateral_risk as any) || 'LOW',
-        },
-        {
-          protectedTargets: protectedList,
-          autonomy: autonomyInfo.autonomy,
-          actionsLastHour: 0,
-          rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
-        }
-      );
-
-      if (!policyDecision.allowed) {
-        return res.status(403).json({
-          error: policyDecision.reasons[0] || 'Blocked by deterministic policy engine.',
-          policy_decision: policyDecision,
-          refused_reason: policyDecision.reasons[0],
-        });
-      }
-
-      if (policyDecision.requiredApprovals === 2 && !dry_run) {
-        if (oldStatus !== 'PENDING_SECOND_APPROVAL') {
-          const firstApprover = actorName;
-          if (supabaseServer) {
-            let pendingUpd = supabaseServer
-              .from('response_actions')
-              .update({
-                approved_by: firstApprover,
-                status: 'PENDING_SECOND_APPROVAL',
-                policy_tier: 'T3',
-                policy_decision: policyDecision,
-                timestamp: nowIso,
-              })
-              .eq('id', action_id);
-            if (req.actor?.userId) pendingUpd = pendingUpd.eq('owner_id', req.actor.userId);
-            await pendingUpd;
-          } else {
-            record.approved_by = firstApprover;
-            record.status = 'PENDING_SECOND_APPROVAL';
-            record.policy_tier = 'T3';
-            record.policy_decision = policyDecision;
-            record.timestamp = nowIso;
-          }
-          await persistAuditEntry({
-            id: crypto.randomUUID(),
-            ...(req.actor?.userId ? { owner_id: req.actor.userId } : {}),
-            user: firstApprover,
-            action: 'RESPONSE_APPROVED',
-            entity: record.id,
-            old_value: { status: oldStatus },
-            new_value: { status: 'PENDING_SECOND_APPROVAL', tier: 'T3', first_approver: firstApprover },
-            timestamp: nowIso,
-          });
-          return res.json({
-            ...record,
-            status: 'PENDING_SECOND_APPROVAL',
-            policy_tier: 'T3',
-            awaiting_second_approver: true,
-          });
-        }
-
-        if (String(record.approved_by || '').toLowerCase() === actorName.toLowerCase()) {
-          return res.status(403).json({
-            error: 'Two-person approval required: second approver must be a different SOC_LEAD or ADMIN.',
-          });
-        }
-        record.second_approved_by = actorName;
-      }
       const incNext =
         act === 'UNBLOCK_IP'
           ? 'ACKNOWLEDGED'
@@ -723,6 +679,7 @@ export function createResponseRouter(options: {
         action: record.action,
         target: record.target,
         approved_by: actorName,
+        ...(twoPersonFirstApprover ? { first_approver: twoPersonFirstApprover, second_approver: actorName } : {}),
         incident_id: record.incident_id || null,
         command_executed: cmd,
       });
@@ -735,7 +692,13 @@ export function createResponseRouter(options: {
       action: decision === 'APPROVED' ? 'RESPONSE_APPROVED' : 'RESPONSE_REJECTED',
       entity: record.id,
       old_value: { status: oldStatus },
-      new_value: { status: nextStatus, action: record.action, target: record.target, command_executed: cmd },
+      new_value: {
+        status: nextStatus,
+        action: record.action,
+        target: record.target,
+        command_executed: cmd,
+        ...(twoPersonFirstApprover ? { first_approver: twoPersonFirstApprover, second_approver: actorName } : {}),
+      },
       timestamp: nowIso,
     });
 
@@ -820,8 +783,21 @@ export function createResponseRouter(options: {
           .update({ status: 'EXPIRED' })
           .eq('id', rec.id);
         if (rec.owner_id) expUpd = expUpd.eq('owner_id', rec.owner_id);
-        await expUpd;
-        await supabaseServer.from('response_actions').insert([unblockRecord]);
+        const { error: expErr } = await expUpd;
+        if (expErr) {
+          console.error(
+            `[TTL Sweeper] Failed to mark response_actions ${rec.id} as EXPIRED:`,
+            expErr.message || expErr
+          );
+          continue;
+        }
+        const { error: unblockErr } = await supabaseServer.from('response_actions').insert([unblockRecord]);
+        if (unblockErr) {
+          console.error(
+            `[TTL Sweeper] Failed to record UNBLOCK_IP for expired action ${rec.id}:`,
+            unblockErr.message || unblockErr
+          );
+        }
       } else {
         rec.status = 'EXPIRED';
         memoryResponseActions.unshift(unblockRecord);

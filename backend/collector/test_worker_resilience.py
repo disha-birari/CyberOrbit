@@ -101,6 +101,24 @@ class TestWorkerResilience(unittest.TestCase):
         res_dup = worker.process_once(count=10)
         self.assertEqual(res_dup["deduplicated"], 1)
 
+    def test_require_sink_leaves_batch_unacked_when_no_sink_configured(self):
+        bus = TelemetryStreamBus(redis_url="")
+        bus.publish_batch([self._make_event(100)])
+
+        worker = StreamTelemetryWorker(
+            stream_bus=bus,
+            consumer_name="worker-no-sink",
+            supabase_client=None,
+            ingest_url="",
+            collector_token="",
+            require_sink=True,
+        )
+        res = worker.process_once(count=10)
+        self.assertEqual(res["processed"], 1)
+        self.assertEqual(res["acked"], 0)
+        self.assertEqual(worker.metrics["errors_total"], 1)
+        self.assertEqual(len(worker._seen_event_hashes), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

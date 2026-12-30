@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS public.response_actions (
     target TEXT NOT NULL,
     reason TEXT,
     timestamp TIMESTAMPTZ NOT NULL DEFAULT now(),
-    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'EXECUTED', 'SIMULATED', 'FAILED')),
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'PENDING_SECOND_APPROVAL', 'APPROVED', 'REJECTED', 'EXECUTED', 'SIMULATED', 'EXPIRED', 'FAILED')),
     incident_id UUID REFERENCES public.incidents(id) ON DELETE SET NULL,
     alert_id UUID REFERENCES public.alerts(id) ON DELETE SET NULL,
     command_executed TEXT,

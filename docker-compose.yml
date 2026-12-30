@@ -63,10 +63,14 @@ services:
     container_name: cyberorbit-worker
     command: ["python", "-m", "backend.collector.stream_worker"]
     env_file:
+      - path: .env
+        required: false
       - path: backend/.env
         required: false
     environment:
       - REDIS_URL=redis://redis:6379/0
+      - CYBERORBIT_INGEST_URL=${CYBERORBIT_INGEST_URL:-http://cyberorbit-web:3000/api/ingest/telemetry}
+      - CYBERORBIT_COLLECTOR_TOKEN=${CYBERORBIT_COLLECTOR_TOKEN:-}
     depends_on:
       redis:
         condition: service_healthy

@@ -33,8 +33,16 @@ def _parse_simple_yaml(text: str) -> Dict[str, Any]:
 
     def _scalar(val: str) -> Any:
         v = val.strip()
-        if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
-            return v[1:-1]
+        if v.startswith('"') and v.endswith('"') and len(v) >= 2:
+            inner = v[1:-1]
+            # Unescape common YAML double-quoted escape sequences (e.g., \\ -> \, \" -> ")
+            return re.sub(
+                r'\\(["\\/nrt])',
+                lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)),
+                inner,
+            )
+        if v.startswith("'") and v.endswith("'") and len(v) >= 2:
+            return v[1:-1].replace("''", "'")
         if v.startswith("[") and v.endswith("]"):
             inner = v[1:-1].strip()
             return [_scalar(item) for item in inner.split(",") if item.strip()]

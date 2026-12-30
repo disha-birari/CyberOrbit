@@ -135,3 +135,246 @@ test('1. Advisory-only recommendation -> policy decide -> audit hash chain verif
     else process.env.REQUIRE_API_AUTH = prevAuth;
   }
 });
+
+test('2. Two-person approval completes for a second SOC_LEAD in the same org (and blocks self & cross-org)', async () => {
+  const express = (await import('express')).default;
+  const { createResponseRouter } = await import('../../../server/routes/response');
+
+  const tables: Record<string, any[]> = {
+    response_actions: [],
+    user_profiles: [
+      { id: 'lead-1', user_id: 'lead-1', org_id: 'org-a' },
+      { id: 'lead-2', user_id: 'lead-2', org_id: 'org-a' },
+      { id: 'outsider', user_id: 'outsider', org_id: 'org-b' },
+    ],
+    organization_members: [
+      { org_id: 'org-a', user_id: 'lead-1' },
+      { org_id: 'org-a', user_id: 'lead-2' },
+      { org_id: 'org-b', user_id: 'outsider' },
+    ],
+    ml_drift_snapshots: [],
+    audit_logs: [],
+  };
+
+  function matchesOrExpr(row: any, expr: string): boolean {
+    return expr.split(',').some((clause) => {
+      const parts = clause.trim().split('.');
+      if (parts.length < 3 || parts[1] !== 'eq') return false;
+      return String(row[parts[0]] ?? '') === parts.slice(2).join('.');
+    });
+  }
+
+  function makeQuery(table: string) {
+    const rows = () => (tables[table] ||= []);
+    const filters: Array<(r: any) => boolean> = [];
+    let pendingInsert: any[] | null = null;
+    let pendingUpdate: Record<string, any> | null = null;
+    let limitN: number | null = null;
+    let single = false;
+
+    const execute = () => {
+      let target = rows();
+      if (pendingInsert) {
+        const inserted = pendingInsert.map((r) => ({ ...r }));
+        target.push(...inserted);
+        return { data: single ? inserted[0] ?? null : inserted, error: null };
+      }
+      const matched = target.filter((r) => filters.every((f) => f(r)));
+      if (pendingUpdate) {
+        const updated = matched.map((r) => Object.assign(r, pendingUpdate));
+        return { data: single ? updated[0] ?? null : updated, error: null };
+      }
+      const sliced = limitN === null ? matched : matched.slice(0, limitN);
+      return { data: single ? sliced[0] ?? null : sliced, error: null };
+    };
+
+    const q: any = {
+      select: () => q,
+      insert: (arr: any[]) => {
+        pendingInsert = arr;
+        return q;
+      },
+      update: (patch: Record<string, any>) => {
+        pendingUpdate = patch;
+        return q;
+      },
+      eq: (col: string, val: any) => {
+        filters.push((r) => r[col] === val);
+        return q;
+      },
+      or: (expr: string) => {
+        filters.push((r) => matchesOrExpr(r, expr));
+        return q;
+      },
+      order: () => q,
+      limit: (n: number) => {
+        limitN = n;
+        return q;
+      },
+      maybeSingle: () => {
+        single = true;
+        return Promise.resolve(execute());
+      },
+      single: () => {
+        single = true;
+        return Promise.resolve(execute());
+      },
+      then: (resolve: any, reject: any) => Promise.resolve(execute()).then(resolve, reject),
+    };
+    return q;
+  }
+
+  const fakeSupabase: any = { from: (table: string) => makeQuery(table) };
+  const auditEntries: any[] = [];
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => {
+    const actorHeader = String(req.headers['x-test-actor'] || 'lead-1');
+    const emailMap: Record<string, string> = {
+      'lead-1': 'lead1@example.com',
+      'lead-2': 'lead2@example.com',
+      outsider: 'outsider@example.com',
+    };
+    req.actor = { userId: actorHeader, email: emailMap[actorHeader], role: 'SOC_LEAD' };
+    next();
+  });
+  app.use(
+    '/api',
+    createResponseRouter({
+      supabaseServer: fakeSupabase,
+      requireApiAuth: false,
+      memoryResponseActions: [],
+      memoryAuditLogs: [],
+      memoryProtectedAssets: [],
+      enableActiveContainment: false,
+      loadProtectedAssets: async () => [],
+      normalizeDbResponseAction: (a) => String(a || 'BLOCK_IP').toUpperCase(),
+      dispatchSoarWebhook: async () => false,
+      updateIncidentStatusIfPresent: async () => {},
+      VALID_AUDIT_ACTIONS: ['RESPONSE_REQUESTED', 'RESPONSE_APPROVED', 'RESPONSE_REJECTED'],
+      persistAuditEntry: async (entry) => {
+        auditEntries.push(entry);
+      },
+    })
+  );
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. lead-1 creates T3 recommendation (stamped with org-a)
+    const recRes = await fetch(`${baseUrl}/api/response-actions/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({
+        action: 'ISOLATE_HOST',
+        target: 'app-worker-09',
+        reason: 'Confirmed lateral movement',
+      }),
+    });
+    assert.equal(recRes.status, 200);
+    const rec = await recRes.json();
+    assert.equal(rec.org_id, 'org-a');
+    assert.equal(rec.owner_id, 'lead-1');
+
+    // 2. lead-1 gives first approval -> PENDING_SECOND_APPROVAL
+    const firstRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(firstRes.status, 200);
+    const firstBody = await firstRes.json();
+    assert.equal(firstBody.status, 'PENDING_SECOND_APPROVAL');
+    assert.equal(firstBody.awaiting_second_approver, true);
+
+    // 3. Same approver (lead-1) is blocked with 403
+    const selfRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(selfRes.status, 403);
+
+    // 4. Cross-org user (outsider in org-b) gets 404
+    const crossRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'outsider' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(crossRes.status, 404);
+
+    // 5. Second approver in same org (lead-2 in org-a) succeeds!
+    const secondRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-2' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(secondRes.status, 200);
+    const secondBody = await secondRes.json();
+    assert.equal(secondBody.status, 'SIMULATED');
+    assert.equal(secondBody.first_approved_by, 'lead1@example.com');
+    assert.equal(secondBody.second_approved_by, 'lead2@example.com');
+
+    // Audit trail preserves both approvers
+    const finalAudit = auditEntries[auditEntries.length - 1];
+    assert.equal(finalAudit.action, 'RESPONSE_APPROVED');
+    assert.equal(finalAudit.new_value.first_approver, 'lead1@example.com');
+    assert.equal(finalAudit.new_value.second_approver, 'lead2@example.com');
+
+    // 6. Finalized (SIMULATED) action cannot be decided again (409)
+    const reApproveRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-2' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(reApproveRes.status, 409);
+
+    const reRejectAfterApproveRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(reRejectAfterApproveRes.status, 409);
+
+    // 7. Rejected action cannot be approved or rejected again (409)
+    const rejRecRes = await fetch(`${baseUrl}/api/response-actions/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({
+        action: 'BLOCK_IP',
+        target: '198.51.100.55',
+        reason: 'False alarm test',
+      }),
+    });
+    assert.equal(rejRecRes.status, 200);
+    const rejRec = await rejRecRes.json();
+
+    const firstReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(firstReject.status, 200);
+    assert.equal((await firstReject.json()).status, 'REJECTED');
+
+    const approveAfterReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-2' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'APPROVED', ttl_minutes: 30 }),
+    });
+    assert.equal(approveAfterReject.status, 409);
+
+    const rejectAfterReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(rejectAfterReject.status, 409);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

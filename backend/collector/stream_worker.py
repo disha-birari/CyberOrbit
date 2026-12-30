@@ -56,6 +56,7 @@ class StreamTelemetryWorker:
         correlator: Optional[IncidentCorrelator] = None,
         supabase_client: Optional[Any] = None,
         sigma_runner: Optional[SigmaRunner] = None,
+        require_sink: bool = False,
     ):
         self.stream_bus = stream_bus or TelemetryStreamBus()
         self.group_name = group_name
@@ -105,6 +106,8 @@ class StreamTelemetryWorker:
         self.collector_token = (
             collector_token or os.getenv("CYBERORBIT_COLLECTOR_TOKEN") or ""
         ).strip() or None
+        self.require_sink = require_sink
+        self._warned_no_sink = False
         self.metrics: Dict[str, Any] = {
             "started_at": time.time(),
             "processed_total": 0,
@@ -604,6 +607,27 @@ class StreamTelemetryWorker:
                     "deduplicated": deduped_count,
                     "acked": len(quarantined_ids),
                 }
+        else:
+            if self.require_sink and (alerts_batch or events_batch or incidents_batch):
+                self.metrics["errors_total"] += 1
+                logger.error(
+                    "No delivery sink configured (set SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY "
+                    "or CYBERORBIT_INGEST_URL + CYBERORBIT_COLLECTOR_TOKEN); leaving batch unacked."
+                )
+                return {
+                    "processed": len(msg_ids),
+                    "alerts_generated": len(alerts_batch),
+                    "incidents_correlated": len(incidents_batch),
+                    "quarantined": quarantined_count,
+                    "deduplicated": deduped_count,
+                    "acked": len(quarantined_ids),
+                }
+            if not self._warned_no_sink and (alerts_batch or events_batch or incidents_batch):
+                self._warned_no_sink = True
+                logger.warning(
+                    "StreamTelemetryWorker running with no delivery sink; "
+                    "batch results will not be persisted."
+                )
 
         # Record dedupe keys only after HTTP/DB delivery succeeds so failed batches retry cleanly
         now_ts = time.time()
@@ -717,7 +741,19 @@ def main() -> None:
     parser.add_argument("--metrics-port", type=int, default=int(os.getenv("WORKER_METRICS_PORT", "0")), help="Optional HTTP port for /healthz and /metrics")
     args = parser.parse_args()
 
-    worker = StreamTelemetryWorker()
+    require_sink = os.getenv("WORKER_DRY_RUN", "").strip().lower() != "true"
+    worker = StreamTelemetryWorker(require_sink=require_sink)
+    if (
+        require_sink
+        and worker.supabase_client is None
+        and not (worker.ingest_url and worker.collector_token)
+    ):
+        logger.warning(
+            "StreamTelemetryWorker started with NO delivery sink configured! "
+            "Batches will remain unacked until SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY "
+            "or CYBERORBIT_INGEST_URL/CYBERORBIT_COLLECTOR_TOKEN are provided "
+            "(or set WORKER_DRY_RUN=true for local dry-run mode)."
+        )
     if args.metrics_port > 0:
         worker.start_metrics_server(args.metrics_port)
     if args.once:

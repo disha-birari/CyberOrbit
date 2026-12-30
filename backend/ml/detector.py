@@ -1,5 +1,7 @@
 import os
+import sys
 import json
+import tempfile
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional, Union
 from backend.config.settings import settings
@@ -52,28 +54,43 @@ class MLDetector:
     def _ensure_and_load_artifacts(self):
         """Loads model artifacts from disk, training a fresh model if missing."""
         if not HAS_SKLEARN:
-            print("[MLDetector Warning] scikit-learn or joblib not installed. Using statistical fallback.")
+            print("[MLDetector Warning] scikit-learn or joblib not installed. Using statistical fallback.", file=sys.stderr)
             return
 
         # Train model if missing
         if not self.model_path.exists() or not self.scaler_path.exists():
-            print("[MLDetector] Model artifacts not found. Initiating auto-training pipeline...")
+            print("[MLDetector] Model artifacts not found. Initiating auto-training pipeline...", file=sys.stderr)
             trainer = ModelTrainer(model_dir=self.model_dir)
             trainer.train_and_save()
 
         if self.model_path.exists() and self.scaler_path.exists():
             try:
                 self._load_artifacts()
-                print(f"[MLDetector] Loaded IsolationForest model {self.model_version} from {self.model_path}")
+                print(f"[MLDetector] Loaded IsolationForest model {self.model_version} from {self.model_path}", file=sys.stderr)
             except Exception as err:
-                print(f"[MLDetector Warning] Failed to load ML artifacts ({err}); retraining for current environment...")
+                is_default_dir = self.model_dir.resolve() == Path(settings.MODEL_DIR).resolve()
+                fallback_dir = (
+                    Path(os.getenv("ML_FALLBACK_DIR", Path(tempfile.gettempdir()) / "cyberorbit_ml_fallback"))
+                    if is_default_dir
+                    else self.model_dir
+                )
+                print(
+                    f"[MLDetector Warning] Failed to load ML artifacts from {self.model_dir} ({err}); "
+                    f"retraining runtime fallback in {fallback_dir} without overwriting committed models...",
+                    file=sys.stderr,
+                )
                 try:
+                    if is_default_dir:
+                        self.model_dir = fallback_dir
+                        self.model_path = self.model_dir / "isolation_forest.pkl"
+                        self.scaler_path = self.model_dir / "scaler.pkl"
+                        self.meta_path = self.model_dir / "model_meta.json"
                     trainer = ModelTrainer(model_dir=self.model_dir)
                     trainer.train_and_save()
                     self._load_artifacts()
-                    print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version}")
+                    print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version} from {self.model_dir}", file=sys.stderr)
                 except Exception as retrain_err:
-                    print(f"[MLDetector Warning] Retrain fallback failed: {retrain_err}")
+                    print(f"[MLDetector Warning] Retrain fallback failed: {retrain_err}", file=sys.stderr)
 
     def detect_anomaly(
         self,
@@ -133,7 +150,7 @@ class MLDetector:
                     "shap_attributions": contributions,
                 }
             except Exception as err:
-                print(f"[MLDetector Error] Model prediction failed: {err}")
+                print(f"[MLDetector Error] Model prediction failed: {err}", file=sys.stderr)
 
         # Statistical heuristic fallback when sklearn is absent
         pps = features[0]

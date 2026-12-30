@@ -7,6 +7,8 @@ import https from 'node:https';
  */
 const baseUrl = (process.argv[2] || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const grafanaUrl = process.env.GRAFANA_URL || 'http://127.0.0.1:3001';
+const authToken = (process.env.CYBERORBIT_AUTH_TOKEN || '').trim();
+const authHeaders = authToken ? { Authorization: `Bearer ${authToken}` } : {};
 
 const results = [];
 
@@ -46,8 +48,15 @@ async function runChecklist() {
     const sseResult = await new Promise((resolve) => {
       const target = new URL(`${baseUrl}/api/alerts/stream`);
       const lib = target.protocol === 'https:' ? https : http;
-      const req = lib.get(target, (res) => {
+      const req = lib.get(target, { headers: authHeaders }, (res) => {
         const ct = String(res.headers['content-type'] || '');
+        if (res.statusCode === 401 && !authToken) {
+          res.destroy();
+          return resolve({
+            status: 'WARN',
+            detail: 'HTTP 401 (auth required — pass CYBERORBIT_AUTH_TOKEN or set REQUIRE_API_AUTH=false for isolated local dev)',
+          });
+        }
         if (res.statusCode !== 200 || !ct.includes('text/event-stream')) {
           res.destroy();
           return resolve({ status: 'FAIL', detail: `HTTP ${res.statusCode} (${ct})` });
@@ -77,7 +86,7 @@ async function runChecklist() {
 
   // 4. Advisory-Only Safety Default
   try {
-    const res = await fetch(`${baseUrl}/api/policy/autonomy`);
+    const res = await fetch(`${baseUrl}/api/policy/autonomy`, { headers: authHeaders });
     if (res.ok) {
       const body = await res.json().catch(() => ({}));
       if (body.advisory_only !== false && body.autonomy !== 'auto') {
