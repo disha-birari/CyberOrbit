@@ -39,6 +39,35 @@ test('1. CIDR helper matches IPv4/IPv6 CIDRs and protected hostnames accurately'
   assert.equal(isContainmentAction('MONITOR_HOST'), false);
 });
 
+test('1b. Never-block list blocks CIDR bypasses, IPv4-mapped IPv6, wildcards, and shell injection', () => {
+  // Single-host CIDR and overlapping supernet
+  assert.equal(checkProtectedAsset('127.0.0.1/32', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('127.0.0.0/7', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('169.254.169.254/32', DEFAULT_PROTECTED_ASSETS).protected, true);
+
+  // IPv4-mapped IPv6 addresses (dotted & hex)
+  assert.equal(checkProtectedAsset('::ffff:127.0.0.1', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('::ffff:127.0.0.1/128', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('::ffff:7f00:1', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('::ffff:169.254.169.254', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('::ffff:185.220.101.47', DEFAULT_PROTECTED_ASSETS).protected, false);
+
+  // Wildcard CIDRs
+  assert.equal(checkProtectedAsset('0.0.0.0/0', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('::/0', DEFAULT_PROTECTED_ASSETS).protected, true);
+
+  // Shell injection / invalid target syntax
+  assert.equal(checkProtectedAsset('8.8.8.8; rm -rf /', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('8.8.8.8 && whoami', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('8.8.8.8$(id)', DEFAULT_PROTECTED_ASSETS).protected, true);
+  assert.equal(checkProtectedAsset('185.220.101.47\nfoo', DEFAULT_PROTECTED_ASSETS).protected, true);
+
+  // Legitimate external IP and CIDR remain allowed
+  assert.equal(checkProtectedAsset('185.220.101.47/32', DEFAULT_PROTECTED_ASSETS).protected, false);
+  assert.equal(checkProtectedAsset('198.51.100.0/24', DEFAULT_PROTECTED_ASSETS).protected, false);
+  assert.equal(checkProtectedAsset('app-worker-07', DEFAULT_PROTECTED_ASSETS).protected, false);
+});
+
 test('2. Playbooks router refuses to queue BLOCK_IP for protected targets while allowing external IPs', async () => {
   const memoryActions: any[] = [];
   const app = express();

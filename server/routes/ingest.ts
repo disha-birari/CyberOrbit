@@ -477,7 +477,12 @@ Return a JSON object with:
           proc.stdin.write(JSON.stringify(ownedEvents));
           proc.stdin.end();
         });
-        const parsedRes = JSON.parse(pyOut.trim() || '{}');
+        const lastLine = pyOut
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .pop() || '{}';
+        const parsedRes = JSON.parse(lastLine);
         if (Array.isArray(parsedRes.alerts)) generatedAlerts = parsedRes.alerts;
         if (Array.isArray(parsedRes.incidents)) correlatedIncidents = parsedRes.incidents;
       } catch (err: any) {

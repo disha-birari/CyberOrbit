@@ -323,6 +323,56 @@ test('2. Two-person approval completes for a second SOC_LEAD in the same org (an
     assert.equal(finalAudit.action, 'RESPONSE_APPROVED');
     assert.equal(finalAudit.new_value.first_approver, 'lead1@example.com');
     assert.equal(finalAudit.new_value.second_approver, 'lead2@example.com');
+
+    // 6. Finalized (SIMULATED) action cannot be decided again (409)
+    const reApproveRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-2' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'APPROVED', ttl_minutes: 60 }),
+    });
+    assert.equal(reApproveRes.status, 409);
+
+    const reRejectAfterApproveRes = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(reRejectAfterApproveRes.status, 409);
+
+    // 7. Rejected action cannot be approved or rejected again (409)
+    const rejRecRes = await fetch(`${baseUrl}/api/response-actions/recommend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({
+        action: 'BLOCK_IP',
+        target: '198.51.100.55',
+        reason: 'False alarm test',
+      }),
+    });
+    assert.equal(rejRecRes.status, 200);
+    const rejRec = await rejRecRes.json();
+
+    const firstReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(firstReject.status, 200);
+    assert.equal((await firstReject.json()).status, 'REJECTED');
+
+    const approveAfterReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-2' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'APPROVED', ttl_minutes: 30 }),
+    });
+    assert.equal(approveAfterReject.status, 409);
+
+    const rejectAfterReject = await fetch(`${baseUrl}/api/response-actions/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-test-actor': 'lead-1' },
+      body: JSON.stringify({ action_id: rejRec.id, decision: 'REJECTED' }),
+    });
+    assert.equal(rejectAfterReject.status, 409);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

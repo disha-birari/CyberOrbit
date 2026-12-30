@@ -463,7 +463,13 @@ export function createResponseRouter(options: {
       return res.status(404).json({ error: 'Response action record not found.' });
     }
 
-    const oldStatus = record.status;
+    const oldStatus = String(record.status || '');
+    const oldStatusUpper = oldStatus.toUpperCase();
+    if (!dry_run && oldStatusUpper !== 'PENDING' && oldStatusUpper !== 'PENDING_SECOND_APPROVAL') {
+      return res.status(409).json({
+        error: `Response action is already '${oldStatus}' and cannot be decided again.`,
+      });
+    }
     const actorName = req.actor?.email || 'SOC Lead';
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -529,9 +535,18 @@ export function createResponseRouter(options: {
                 policy_decision: policyDecision,
                 timestamp: nowIso,
               })
-              .eq('id', action_id);
+              .eq('id', action_id)
+              .eq('status', oldStatus);
             pendingUpd = applyTenantOrOrgFilter(pendingUpd, req.actor?.userId, orgId);
-            await pendingUpd;
+            const { data: pendingRows, error: pendingErr } = await pendingUpd.select();
+            if (pendingErr) {
+              return safeErrorResponse(res, 500, 'Database operation failed.', pendingErr);
+            }
+            if (Array.isArray(pendingRows) && pendingRows.length === 0) {
+              return res.status(409).json({
+                error: 'Response action status changed concurrently and cannot be decided again.',
+              });
+            }
           } else {
             record.approved_by = firstApprover;
             record.status = 'PENDING_SECOND_APPROVAL';
@@ -616,20 +631,24 @@ export function createResponseRouter(options: {
           timestamp: nowIso,
           ...(expiresAt ? { ttl_minutes: ttlMin, expires_at: expiresAt } : {}),
         })
-        .eq('id', action_id);
+        .eq('id', action_id)
+        .eq('status', oldStatus);
       upd = applyTenantOrOrgFilter(upd, req.actor?.userId, orgId);
       const { data, error } = await upd.select();
       if (error) {
         return safeErrorResponse(res, 500, 'Database operation failed.', error);
       }
-      if (Array.isArray(data) && data[0]) {
-        record = {
-          ...data[0],
-          ...(twoPersonFirstApprover
-            ? { first_approved_by: twoPersonFirstApprover, second_approved_by: actorName }
-            : {}),
-        };
+      if (!Array.isArray(data) || data.length === 0) {
+        return res.status(409).json({
+          error: 'Response action status changed concurrently and cannot be decided again.',
+        });
       }
+      record = {
+        ...data[0],
+        ...(twoPersonFirstApprover
+          ? { first_approved_by: twoPersonFirstApprover, second_approved_by: actorName }
+          : {}),
+      };
     } else {
       record.approved_by = actorName;
       record.status = nextStatus;
@@ -764,8 +783,21 @@ export function createResponseRouter(options: {
           .update({ status: 'EXPIRED' })
           .eq('id', rec.id);
         if (rec.owner_id) expUpd = expUpd.eq('owner_id', rec.owner_id);
-        await expUpd;
-        await supabaseServer.from('response_actions').insert([unblockRecord]);
+        const { error: expErr } = await expUpd;
+        if (expErr) {
+          console.error(
+            `[TTL Sweeper] Failed to mark response_actions ${rec.id} as EXPIRED:`,
+            expErr.message || expErr
+          );
+          continue;
+        }
+        const { error: unblockErr } = await supabaseServer.from('response_actions').insert([unblockRecord]);
+        if (unblockErr) {
+          console.error(
+            `[TTL Sweeper] Failed to record UNBLOCK_IP for expired action ${rec.id}:`,
+            unblockErr.message || unblockErr
+          );
+        }
       } else {
         rec.status = 'EXPIRED';
         memoryResponseActions.unshift(unblockRecord);
