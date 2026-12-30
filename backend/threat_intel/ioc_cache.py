@@ -1,5 +1,7 @@
+import ipaddress
 import json
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,6 +31,19 @@ class TenantIOCCache:
     def _meta_key(tenant_id: str) -> str:
         return f"ioc:{tenant_id}:meta"
 
+    @staticmethod
+    def _infer_ioc_type(indicator: str, explicit: Any = None) -> str:
+        raw = str(explicit or "").strip().lower()
+        if raw in TenantIOCCache.VALID_TYPES:
+            return raw
+        try:
+            ipaddress.ip_address(indicator)
+            return "ip"
+        except ValueError:
+            if re.fullmatch(r"[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", indicator):
+                return "hash"
+            return "domain"
+
     def sync_indicators(
         self,
         tenant_id: str,
@@ -50,9 +65,7 @@ class TenantIOCCache:
                     ind = str(row.get("indicator") or row.get("origin") or "").strip().lower()
                     if not ind:
                         continue
-                    ioc_type = str(row.get("indicator_type") or row.get("type") or "ip").strip().lower()
-                    if ioc_type not in self.VALID_TYPES:
-                        ioc_type = "ip"
+                    ioc_type = self._infer_ioc_type(ind, row.get("indicator_type") or row.get("type"))
                     meta = {
                         "indicator": ind,
                         "indicator_type": ioc_type.upper(),
@@ -78,9 +91,7 @@ class TenantIOCCache:
             ind = str(row.get("indicator") or row.get("origin") or "").strip().lower()
             if not ind:
                 continue
-            ioc_type = str(row.get("indicator_type") or row.get("type") or "ip").strip().lower()
-            if ioc_type not in self.VALID_TYPES:
-                ioc_type = "ip"
+            ioc_type = self._infer_ioc_type(ind, row.get("indicator_type") or row.get("type"))
             meta = {
                 "indicator": ind,
                 "indicator_type": ioc_type.upper(),
@@ -103,7 +114,7 @@ class TenantIOCCache:
         try:
             res = (
                 supabase_client.from_("threat_indicators")
-                .select("origin, indicator, indicator_type, risk_score, risk_label, attack_type")
+                .select("origin, risk_score, risk_label, attack_type")
                 .eq("owner_id", tenant_id)
                 .limit(2000)
                 .execute()

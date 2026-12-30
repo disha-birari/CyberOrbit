@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
+  isValidContainmentTarget,
   type ProtectedAssetEntry,
 } from '../lib/cidr';
 import { deriveAutonomyFromDrift } from '../policy/engine';
@@ -166,11 +167,11 @@ export function createPlaybooksRouter(options: {
       earnedAutonomyUnlocked: process.env.CYBERORBIT_EARNED_AUTONOMY === 'true',
     });
 
-    if (!threatIntelMatch && supabaseServer && ip) {
+    if (!threatIntelMatch && supabaseServer && ip && isValidContainmentTarget(ip)) {
       let iocQ = supabaseServer
         .from('threat_indicators')
         .select('id')
-        .eq('indicator', ip)
+        .eq('origin', ip)
         .limit(1);
       if (req.actor?.userId) {
         iocQ = applyTenantOrOrgFilter(iocQ, req.actor.userId, orgId);

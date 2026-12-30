@@ -166,8 +166,14 @@ class AuditLogger:
             return False
 
         try:
+            raw_id = str(record.id or "")
+            try:
+                uuid.UUID(raw_id)
+                db_id = raw_id
+            except ValueError:
+                db_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"cyberorbit:audit:{raw_id}"))
             db_data = {
-                "id": record.id if len(record.id) == 36 else None,
+                "id": db_id,
                 "user": record.user,
                 "action": record.action,
                 "entity": record.entity,

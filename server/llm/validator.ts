@@ -1,6 +1,7 @@
 export interface EvidenceRow {
   id: string;
   owner_id?: string | null;
+  org_id?: string | null;
   source_ip?: string | null;
   destination_ip?: string | null;
   ip?: string | null;
@@ -59,12 +60,16 @@ function rowSupportsProtocol(row: EvidenceRow, proto: string): boolean {
 export function validateClaims(
   claims: StructuredClaim[],
   evidenceRows: EvidenceRow[],
-  tenantId?: string | null
+  tenantId?: string | null,
+  orgId?: string | null
 ): ClaimValidationSummary {
   const byId = new Map<string, EvidenceRow>();
   for (const row of evidenceRows) {
     if (!row?.id) continue;
-    if (tenantId && row.owner_id && row.owner_id !== tenantId) continue;
+    if (tenantId && row.owner_id && row.owner_id !== tenantId) {
+      const sameOrg = Boolean(orgId && row.org_id && row.org_id === orgId);
+      if (!sameOrg) continue;
+    }
     byId.set(String(row.id), row);
   }
 

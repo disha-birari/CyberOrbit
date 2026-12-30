@@ -117,10 +117,25 @@ class InternalDatabaseProvider(ThreatIntelProvider):
             self.local_cache = {}
             if res.data:
                 for row in res.data:
-                    origin = row.get("origin")
+                    origin = str(row.get("origin") or row.get("indicator") or "").strip()
                     if origin:
+                        raw_type = str(row.get("indicator_type") or row.get("type") or "").strip().upper()
+                        if raw_type in {"IP", "DOMAIN", "HASH"}:
+                            ind_type = raw_type
+                        else:
+                            try:
+                                import ipaddress
+                                ipaddress.ip_address(origin)
+                                ind_type = "IP"
+                            except ValueError:
+                                import re
+                                ind_type = (
+                                    "HASH"
+                                    if re.fullmatch(r"[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", origin)
+                                    else "DOMAIN"
+                                )
                         self.local_cache[origin] = {
-                            "type": "IP" if "." in origin or ":" in origin else "DOMAIN",
+                            "type": ind_type,
                             "risk_score": row.get("risk_score", 80),
                             "risk_label": row.get("risk_label", "HIGH"),
                             "attack": row.get("attack_type", "Threat Intel Match"),

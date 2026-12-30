@@ -34,10 +34,12 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 def extract_zeek_features(flow: Dict[str, Any]) -> List[float]:
     """Extract leakage-free numerical features from a Zeek conn or normalized flow dict."""
     duration = max(0.0, _safe_float(flow.get("duration"), 0.0))
-    orig_bytes = max(0.0, _safe_float(flow.get("orig_bytes", flow.get("bytes_out")), 0.0))
-    resp_bytes = max(0.0, _safe_float(flow.get("resp_bytes", flow.get("bytes_in")), 0.0))
-    orig_pkts = max(0.0, _safe_float(flow.get("orig_pkts", flow.get("packets_out")), 0.0))
-    resp_pkts = max(0.0, _safe_float(flow.get("resp_pkts", flow.get("packets_in")), 0.0))
+    # Match normalizer.py and label_zeek.py canonical direction:
+    # orig_bytes/orig_pkts <-> bytes_in/packets_in, resp_bytes/resp_pkts <-> bytes_out/packets_out
+    orig_bytes = max(0.0, _safe_float(flow.get("orig_bytes", flow.get("bytes_in")), 0.0))
+    resp_bytes = max(0.0, _safe_float(flow.get("resp_bytes", flow.get("bytes_out")), 0.0))
+    orig_pkts = max(0.0, _safe_float(flow.get("orig_pkts", flow.get("packets_in")), 0.0))
+    resp_pkts = max(0.0, _safe_float(flow.get("resp_pkts", flow.get("packets_out")), 0.0))
 
     eff_dur = max(duration, 0.001)
     bytes_ratio = orig_bytes / (resp_bytes + 1.0)

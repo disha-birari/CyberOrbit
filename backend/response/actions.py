@@ -132,6 +132,7 @@ class HumanInTheLoopResponseManager:
         requested_by: str = "Gemini SOC Copilot",
         approved_by: str = "Sarah Chen (SOC Lead)",
         incident_id: Optional[str] = None,
+        existing_action_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Executes a simulated response action (BLOCK_IP, UNBLOCK_IP, ISOLATE_HOST, MONITOR_HOST).
@@ -159,7 +160,7 @@ class HumanInTheLoopResponseManager:
         else:
             sim_res = self.firewall_adapter.block_ip(target)
 
-        action_id = f"act-{uuid.uuid4().hex[:8]}"
+        action_id = existing_action_id or f"act-{uuid.uuid4().hex[:8]}"
         timestamp = datetime.now(timezone.utc).isoformat()
         status = sim_res.get("status", "SIMULATED")
         cmd_executed = sim_res.get("command_executed", f"[SIMULATED] execute --action={action_upper} --target={target}")
@@ -286,7 +287,7 @@ class HumanInTheLoopResponseManager:
         record.timestamp = timestamp
 
         if decision_clean == "APPROVED":
-            # Execute simulated action via firewall adapter
+            # Execute simulated action via firewall adapter, updating the SAME action_id in place
             res = self.execute_simulated_action(
                 action=record.action,
                 target=record.target,
@@ -294,9 +295,12 @@ class HumanInTheLoopResponseManager:
                 requested_by=record.requested_by,
                 approved_by=approved_by,
                 incident_id=record.incident_id,
+                existing_action_id=action_id,
             )
             record.status = res["response_action"]["status"]
             record.command_executed = res["response_action"]["command_executed"]
+            self.actions_registry[action_id] = record
+            return record
         else:
             record.status = "REJECTED"
             audit_logger.log_action(
@@ -325,8 +329,14 @@ class HumanInTheLoopResponseManager:
         if not self.supabase_client:
             return False
         try:
+            raw_id = str(record.id or "")
+            try:
+                uuid.UUID(raw_id)
+                db_id = raw_id
+            except ValueError:
+                db_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"cyberorbit:action:{raw_id}"))
             db_data = {
-                "id": record.id if len(record.id) == 36 else None,
+                "id": db_id,
                 "requested_by": record.requested_by,
                 "approved_by": record.approved_by,
                 "action": record.action.lower() if str(record.action).upper() in {"INVESTIGATE_HOST", "MONITOR_TRAFFIC"} else record.action,
@@ -348,14 +358,20 @@ class HumanInTheLoopResponseManager:
         if not self.supabase_client:
             return False
         try:
+            raw_id = str(audit.id or "")
+            try:
+                uuid.UUID(raw_id)
+                db_id = raw_id
+            except ValueError:
+                db_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"cyberorbit:audit:{raw_id}"))
             db_data = {
-                "id": audit.id if len(audit.id) == 36 else None,
-                "operator_name": audit.operator_name,
+                "id": db_id,
+                "user": audit.operator_name,
                 "action": audit.action,
-                "entity_type": audit.entity_type,
-                "entity_id": audit.entity_id,
-                "details": {"target": audit.target, "log": audit.details},
-                "created_at": audit.timestamp,
+                "entity": audit.entity_id,
+                "old_value": None,
+                "new_value": {"entity_type": audit.entity_type, "target": audit.target, "log": audit.details},
+                "timestamp": audit.timestamp,
             }
             db_data = {k: v for k, v in db_data.items() if v is not None}
             self.supabase_client.from_("audit_logs").upsert(db_data).execute()

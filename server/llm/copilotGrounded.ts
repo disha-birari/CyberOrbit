@@ -48,14 +48,14 @@ export async function gatherTenantCopilotEvidence(params: {
       const orgId = tenantId ? await resolveActiveOrgId(supabaseClient, tenantId) : null;
       let alQ = supabaseClient
         .from('alerts')
-        .select('id, owner_id, ip, dest_ip, source_port, destination_port, protocol, severity, event, timestamp')
+        .select('id, owner_id, org_id, ip, dest_ip, source_port, destination_port, protocol, severity, event, timestamp')
         .order('timestamp', { ascending: false })
         .limit(maxRows);
       alQ = applyTenantOrOrgFilter(alQ, tenantId, orgId);
 
       let evQ = supabaseClient
         .from('network_events')
-        .select('id, owner_id, source_ip, destination_ip, source_port, destination_port, protocol, event_type, timestamp')
+        .select('id, owner_id, org_id, source_ip, destination_ip, source_port, destination_port, protocol, event_type, timestamp')
         .order('timestamp', { ascending: false })
         .limit(maxRows);
       evQ = applyTenantOrOrgFilter(evQ, tenantId, orgId);
@@ -122,6 +122,8 @@ export async function runEvidenceGroundedCopilot(params: {
     sendRawIdentifiers = false,
   } = params;
 
+  const orgId =
+    supabaseClient && tenantId ? await resolveActiveOrgId(supabaseClient, tenantId) : null;
   const evidenceRows = await gatherTenantCopilotEvidence({
     tenantId,
     supabaseClient,
@@ -191,7 +193,7 @@ export async function runEvidenceGroundedCopilot(params: {
     jsonMode: true,
   });
 
-  const validation = validateClaims(gwRes.data.claims, evidenceRows, tenantId);
+  const validation = validateClaims(gwRes.data.claims, evidenceRows, tenantId, orgId);
   const citedIds = Array.from(
     new Set(validation.verifiedClaims.flatMap((c) => c.resolvedEventIds))
   );
@@ -199,7 +201,7 @@ export async function runEvidenceGroundedCopilot(params: {
   // If the LLM only produced unverified/hallucinated claims, fall back to deterministic cited evidence
   if (validation.verifiedClaims.length === 0) {
     const det = buildDeterministicGrounded();
-    const detVal = validateClaims(det.claims, evidenceRows, tenantId);
+    const detVal = validateClaims(det.claims, evidenceRows, tenantId, orgId);
     const detIds = Array.from(new Set(detVal.verifiedClaims.flatMap((c) => c.resolvedEventIds)));
     return {
       reply: det.answer,
