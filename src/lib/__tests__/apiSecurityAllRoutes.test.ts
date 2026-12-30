@@ -94,3 +94,38 @@ test('2. /api routes emit per-IP rate-limit headers and enforce Zod + baseline v
     else process.env.ALLOW_UNAUTH_LOCAL_DEV = prevDev;
   }
 });
+
+test('3. Rotating fake X-Forwarded-For headers cannot bypass the 120 req/min rate limit by default', async () => {
+  const prevTrust = process.env.TRUST_PROXY;
+  delete process.env.TRUST_PROXY;
+  const { createApiApp } = await import('../../../server');
+  const prevAuth = process.env.REQUIRE_API_AUTH;
+  process.env.REQUIRE_API_AUTH = 'false';
+
+  const app = createApiApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    let saw429 = false;
+    for (let i = 1; i <= 125; i++) {
+      const res = await fetch(`${baseUrl}/api/policy/autonomy`, {
+        headers: { 'X-Forwarded-For': `203.0.113.${(i % 250) + 1}` },
+      });
+      if (res.status === 429) {
+        saw429 = true;
+        break;
+      }
+    }
+    assert.equal(saw429, true, 'Expected HTTP 429 despite rotating X-Forwarded-For headers');
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (prevAuth === undefined) delete process.env.REQUIRE_API_AUTH;
+    else process.env.REQUIRE_API_AUTH = prevAuth;
+    if (prevTrust === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = prevTrust;
+  }
+});

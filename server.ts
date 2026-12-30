@@ -67,9 +67,11 @@ export function createApiApp() {
     return JSON.parse(cleaned || '{}');
   }
 
-  app.set('trust proxy', 1);
-  // Set TRUST_PROXY=1 behind one reverse proxy so rate limits apply per client
-  if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+  // Do not trust X-Forwarded-For by default (prevents per-IP rate-limit bypass).
+  // Set TRUST_PROXY=1 (or hop count) only when deployed behind a trusted reverse proxy.
+  const trustProxyRaw = (process.env.TRUST_PROXY || '').trim();
+  const trustProxyHops = /^\d+$/.test(trustProxyRaw) ? Number(trustProxyRaw) : 0;
+  app.set('trust proxy', trustProxyHops > 0 ? trustProxyHops : false);
   app.use(express.json({ limit: '12mb' }));
   app.use(securityHeadersAndCorsMiddleware);
 

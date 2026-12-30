@@ -20,11 +20,20 @@
 
 ## 5-Minute Quickstart
 
-### 1. Clone & Start
+### 1. Clone, Configure & Start
 ```bash
 git clone https://github.com/disha-birari/CyberOrbit.git
 cd CyberOrbit
-cp .env.example .env   # optional: works out of the box in local advisory mode
+cp .env.example .env
+cp .env.example backend/.env   # needed for docker compose cyberorbit-worker & collector
+```
+
+Authentication is **required by default** (`REQUIRE_API_AUTH="true"`), so choose one mode before starting:
+
+- **With Supabase (recommended for real use & team isolation):** fill in `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` in `.env` (and `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env`), and apply the SQL migrations in `database/migrations/` in order.
+- **Isolated local demo/testing only (no Supabase):** set `REQUIRE_API_AUTH="false"` in `.env`. Without this (or passing `CYBERORBIT_AUTH_TOKEN`), `/api/*` endpoints return `401` and `node scripts/health-checklist.mjs` will warn on auth-protected checks. Do **not** disable auth on a shared or public network.
+
+```bash
 docker compose up -d
 ```
 - **Dashboard:** http://localhost:3000
@@ -38,7 +47,7 @@ docker compose up -d
 ```bash
 node scripts/health-checklist.mjs
 ```
-Verifies `/healthz`, `/readyz` (Redis + worker heartbeat), `/api/alerts/stream` (SSE), `/api/policy/autonomy` (`advisory_only: true`), and `/metrics`.
+Verifies `/healthz`, `/readyz` (Redis + worker heartbeat), `/api/alerts/stream` (SSE), `/api/policy/autonomy` (`advisory_only: true`), and `/metrics`. When `REQUIRE_API_AUTH="true"`, pass `CYBERORBIT_AUTH_TOKEN="<supabase-jwt>"` to also verify the authenticated SSE and policy checks (otherwise they report `WARN` instead of `FAIL`).
 
 ### 3. Connect Real Telemetry
 Tail **Suricata EVE** or **Wazuh** logs straight into CyberOrbit (alerts stream live to the UI over SSE):
@@ -60,10 +69,10 @@ Or push Wazuh alerts via webhook to `POST http://localhost:3000/api/wazuh/alerts
 | `npm run dev` | Run Express + Vite dev server (`http://localhost:3000`) |
 | `npm run health` | Run the 6-point pilot health checklist |
 | `npm run lint` | TypeScript type-check (`tsc --noEmit`) |
-| `npm test` | Run Node API, policy, SSE & security tests (`121/121`) |
+| `npm test` | Run Node API, policy, SSE & security tests |
 | `npm run demo` | One-command demo: load sample telemetry, replay a 4-stage attack & print accuracy report |
 | `npm run test:e2e` | Run Playwright end-to-end tests |
-| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests (`144/144`) |
+| `python -m unittest discover -s backend -p "test_*.py"` | Run Python collector, detector, ML & chaos tests |
 | `python -m demo.run_scorecard` | Run the one-command evaluation scorecard |
 
 Screenshots and report media belong in [assets/](assets/).
