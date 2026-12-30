@@ -401,10 +401,6 @@ export function createDetectionRouter(options: {
     }
   });
 
-  // Automated Scheduled Report Digest Configuration (Supabase-persisted per owner_id/org_id)
-  const memoryReportSchedules = new Map<string, { enabled: boolean; cadence: 'daily' | 'weekly'; last_run_at: string | null }>();
-  const reportScheduleTimers = new Map<string, ReturnType<typeof setInterval>>();
-
   // Unified Entity Dossier & Chronological Timeline (/api/entities/:ipOrHost)
   router.get('/entities/:ipOrHost', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const rawTarget = String(req.params.ipOrHost || '').trim();

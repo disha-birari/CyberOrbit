@@ -8,7 +8,7 @@ export default defineConfig({
     headless: true,
   },
   webServer: {
-    command: 'node dist/server.cjs',
+    command: 'node build/server.cjs',
     env: { NODE_ENV: 'production' },
     url: 'http://127.0.0.1:3000/healthz',
     reuseExistingServer: !process.env.CI,

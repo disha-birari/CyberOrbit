@@ -24,7 +24,8 @@ COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/build ./build
 COPY --from=builder /app/backend ./backend
 
 EXPOSE 3000
-CMD ["node", "dist/server.cjs"]
+CMD ["node", "build/server.cjs"]

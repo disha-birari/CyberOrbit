@@ -164,17 +164,12 @@ export function createOrgsRouter(options: {
     if (requester.role !== 'ADMIN' && (invitedRole === 'ADMIN' || existing?.role === 'ADMIN')) {
       return res.status(403).json({ error: 'Only an ADMIN can grant or change the ADMIN role.' });
     }
+    // Existing members get the new role now; everyone else has to accept first.
     const { error: upsertErr } = await supabaseServer
-      .from('organization_members')
+      .from(existing ? 'organization_members' : 'organization_invites')
       .upsert([{ org_id: orgId, user_id: targetUserId, role: invitedRole }], { onConflict: 'org_id,user_id' });
     if (upsertErr) {
       return safeErrorResponse(res, 500, 'Failed to add organization member.', upsertErr);
-    }
-    if (!targetProfile.org_id) {
-      await supabaseServer
-        .from('user_profiles')
-        .update({ org_id: orgId })
-        .or(`id.eq.${targetUserId},user_id.eq.${targetUserId}`);
     }
     await supabaseServer.from('audit_logs').insert([
       {
@@ -189,8 +184,44 @@ export function createOrgsRouter(options: {
     ]);
     return res.json({
       ok: true,
+      pending: !existing,
       member: { org_id: orgId, user_id: targetUserId, email: targetProfile.email, name: targetProfile.name, role: invitedRole },
     });
+  });
+
+  router.get('/orgs/invites', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) return res.json({ invites: [] });
+    const { data, error } = await supabaseServer
+      .from('organization_invites')
+      .select('org_id, role, organizations(name)')
+      .eq('user_id', req.actor.userId);
+    if (error) return safeErrorResponse(res, 500, 'Organization database operation failed.', error);
+    return res.json({ invites: data || [] });
+  });
+
+  router.post('/orgs/invites/:orgId/accept', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    if (!supabaseServer || !req.actor?.userId) {
+      return res.status(503).json({ error: 'Authenticated Supabase session required.' });
+    }
+    const { orgId } = req.params;
+    const userId = req.actor.userId;
+    const { data: invite } = await supabaseServer
+      .from('organization_invites')
+      .select('role')
+      .eq('org_id', orgId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!invite) return res.status(404).json({ error: 'Invite not found.' });
+    const { error } = await supabaseServer
+      .from('organization_members')
+      .upsert([{ org_id: orgId, user_id: userId, role: invite.role }], { onConflict: 'org_id,user_id' });
+    if (error) return safeErrorResponse(res, 500, 'Failed to join organization.', error);
+    await supabaseServer.from('organization_invites').delete().eq('org_id', orgId).eq('user_id', userId);
+    await supabaseServer
+      .from('user_profiles')
+      .update({ org_id: orgId })
+      .or(`id.eq.${userId},user_id.eq.${userId}`);
+    return res.json({ ok: true, active_org_id: orgId });
   });
 
   router.patch('/orgs/:orgId/members/:userId', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {

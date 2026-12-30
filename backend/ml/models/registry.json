@@ -7,9 +7,15 @@
     "metrics_json": {
       "pr_auc": 0.72,
       "recall": 0.85,
-      "sanity_fp_rate": 0.01
+      "sanity_fp_rate": 0.01,
+      "feedback_confirmed": 0,
+      "feedback_false_positive": 4,
+      "observed_fp_rate": 1,
+      "last_tuning_reason": "Expected nightly backup transfer",
+      "last_calibrated_by": "analyst",
+      "last_calibrated_at": "2026-12-30T18:56:43.768Z"
     },
-    "threshold": 0.5,
+    "threshold": 0.58,
     "artifact_path": "D:\\PROJECTS\\final year project\\cyberorbit\\backend\\ml\\models\\isolation_forest.pkl",
     "gate_reason": "Initial baseline model",
     "promoted_by": "system",

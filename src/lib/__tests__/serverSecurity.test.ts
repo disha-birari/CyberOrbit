@@ -191,18 +191,24 @@ test('4. Per-user telemetry ingestion resolves collector token hash and enforces
   const rawToken = 'cyb_user_a_secret_token';
   const expectedHash = hashCollectorToken(rawToken);
 
+  let ownerRole = 'ANALYST';
+  // Serves both the role lookup (awaited) and the active-team lookup (ends in maybeSingle)
+  const profileResult = (b: any) => Object.assign(Promise.resolve({ data: [{ role: ownerRole }], error: null }), b);
   const mockSupabase = {
-    from() {
+    from(table: string) {
       let queriedHash = '';
       const b: any = {
         select: () => b,
         update: () => b,
+        or: () => b,
+        order: () => b,
         eq: (col: string, val: any) => {
           if (col === 'token_hash') queriedHash = val;
           return b;
         },
+        maybeSingle: () => Promise.resolve({ data: null, error: null }),
         limit: () =>
-          Promise.resolve({
+          table === 'user_profiles' ? profileResult(b) : table !== 'collector_tokens' ? b : Promise.resolve({
             data:
               queriedHash === expectedHash
                 ? [{ id: 'tok-1', owner_id: 'user-a-uuid', is_active: true }]
@@ -225,6 +231,13 @@ test('4. Per-user telemetry ingestion resolves collector token hash and enforces
     collectorToken: 'cyb_wrong_token',
   });
   assert.equal(bad.ok, false);
+
+  // A VIEWER's token cannot ingest
+  ownerRole = 'VIEWER';
+  const viewer = await resolveIngestOwnerId({ supabaseClient: mockSupabase, collectorToken: rawToken });
+  assert.equal(viewer.ok, false);
+  if (!viewer.ok) assert.equal(viewer.status, 403);
+  ownerRole = 'ANALYST';
 
   // Valid token -> resolves user-a-uuid
   const good = await resolveIngestOwnerId({

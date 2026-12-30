@@ -81,9 +81,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
     }
   }, [user]);
 
+  const [pendingInvites, setPendingInvites] = useState<Array<{ org_id: string; role: string; organizations?: { name?: string } }>>([]);
+
   const loadOrganizations = useCallback(async () => {
     if (!user) return;
     try {
+      const invitesRes = await authorizedFetch('/api/orgs/invites');
+      if (invitesRes.ok) setPendingInvites((await invitesRes.json()).invites || []);
       const res = await authorizedFetch('/api/orgs');
       if (!res.ok) return;
       const data = await res.json();
@@ -119,6 +123,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
     } finally {
       setOrgBusy(false);
     }
+  };
+
+  const handleAcceptInvite = async (orgId: string) => {
+    setOrgMemberError(null);
+    const res = await authorizedFetch(`/api/orgs/invites/${orgId}/accept`, { method: 'POST' });
+    if (!res.ok) {
+      setOrgMemberError((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      return;
+    }
+    onTriggerToast('Joined organization');
+    await loadOrganizations();
   };
 
   const handleInviteMember = async (e: React.FormEvent) => {
@@ -885,6 +900,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({ onClose, onT
                 Single-user tenant mode. Create an organization to collaborate with teammates.
               </p>
             )}
+
+            {pendingInvites.map((inv) => (
+              <div key={inv.org_id} className="flex items-center justify-between gap-2 text-[11px] text-[#253835]">
+                <span>Invite to {inv.organizations?.name || inv.org_id} as {inv.role}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleAcceptInvite(inv.org_id)}
+                  className="px-3 py-1.5 rounded-full bg-[#334d4a] text-white text-[10px] font-bold border-none cursor-pointer"
+                >
+                  Accept
+                </button>
+              </div>
+            ))}
 
             <form onSubmit={handleCreateOrg} className="flex gap-2">
               <input

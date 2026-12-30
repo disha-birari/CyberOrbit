@@ -36,9 +36,6 @@ import { parseShareableLocation, syncUrlQuery } from '../lib/shareableLinks';
 import { supabase } from '../lib/supabase';
 
 interface AlertsConsoleViewProps {
-  anomalies?: AnomalyEvent[];
-  onReviewAnomaly?: (id: string) => void;
-  onAnalyzePayload?: (anomaly: AnomalyEvent) => void;
   onTriggerToast: (msg: string) => void;
   onInspectEntity?: (target: string) => void;
   searchQuery?: string;

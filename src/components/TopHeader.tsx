@@ -11,8 +11,6 @@ interface TopHeaderProps {
   activeTab: NavigationTab;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  onRunSimulation?: (mode?: 'single' | 'kill_chain') => void;
-  isSimulating?: boolean;
   connectionState?: RealtimeConnectionState;
   isStale?: boolean;
   notifications?: NotificationRecord[];
@@ -24,8 +22,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   activeTab,
   searchQuery,
   onSearchChange,
-  onRunSimulation,
-  isSimulating,
   connectionState = 'connected',
   isStale = false,
   notifications = [],
@@ -145,8 +141,24 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             placeholder="Search IP, node, or rule..."
             className="border-none bg-transparent outline-none text-xs text-[#253835] w-40 sm:w-56 placeholder-[#9cb1ae] font-sans"
           />
-          <span className="text-[10px] font-mono-code font-bold px-2.5 py-1 rounded-full bg-[#e8f5e9] text-[#1b5e20] shrink-0">
-            SSE LIVE
+          <span
+            className={`text-[10px] font-mono-code font-bold px-2.5 py-1 rounded-full shrink-0 ${
+              connectionState === 'connected' && !isStale
+                ? 'bg-[#e8f5e9] text-[#1b5e20]'
+                : connectionState === 'loading'
+                ? 'bg-[#e3f2fd] text-[#1565c0]'
+                : connectionState === 'error'
+                ? 'bg-[#fde8e8] text-[#b42318]'
+                : 'bg-[#fdf3e1] text-[#b8821a]'
+            }`}
+          >
+            {connectionState === 'connected' && !isStale
+              ? 'SSE LIVE'
+              : connectionState === 'loading'
+              ? 'CONNECTING'
+              : connectionState === 'error'
+              ? 'OFFLINE'
+              : 'RECONNECTING'}
           </span>
         </div>
 

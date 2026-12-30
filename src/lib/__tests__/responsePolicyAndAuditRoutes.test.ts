@@ -198,6 +198,10 @@ test('2. Two-person approval completes for a second SOC_LEAD in the same org (an
         pendingUpdate = patch;
         return q;
       },
+      gte: (col: string, val: any) => {
+        filters.push((r) => r[col] >= val);
+        return q;
+      },
       eq: (col: string, val: any) => {
         filters.push((r) => r[col] === val);
         return q;

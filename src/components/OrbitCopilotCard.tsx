@@ -3,17 +3,20 @@ import { ChatMessage } from '../types';
 import { Sparkles, Send, Loader2, ShieldAlert, Check, BookOpen } from 'lucide-react';
 import { authorizedFetch } from '../lib/apiClient';
 import { useAuth } from '../context/AuthContext';
+import type { RealtimeConnectionState } from '../lib/realtimeStream';
 
 interface OrbitCopilotCardProps {
   messages: ChatMessage[];
   onSendMessage: (text: string) => void;
   isLoading: boolean;
+  connectionState?: RealtimeConnectionState;
 }
 
 export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
   messages,
   onSendMessage,
   isLoading,
+  connectionState = 'loading',
 }) => {
   const { permissions } = useAuth();
   const [inputText, setInputText] = useState('');
@@ -97,8 +100,28 @@ export const OrbitCopilotCard: React.FC<OrbitCopilotCardProps> = ({
               </button>
             )}
             <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#dce3e0] text-[#253835] flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#2d9d78]" />
-              <span>ONLINE</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isLoading
+                    ? 'bg-[#1976d2] animate-pulse'
+                    : connectionState === 'connected'
+                    ? 'bg-[#2d9d78]'
+                    : connectionState === 'error'
+                    ? 'bg-[#d94b4b]'
+                    : 'bg-[#d49b28]'
+                }`}
+              />
+              <span>
+                {isLoading
+                  ? 'ANALYZING'
+                  : connectionState === 'connected'
+                  ? 'READY'
+                  : connectionState === 'error'
+                  ? 'OFFLINE'
+                  : connectionState === 'loading'
+                  ? 'CONNECTING'
+                  : 'DEGRADED'}
+              </span>
             </span>
           </div>
         </div>

@@ -393,6 +393,16 @@ export async function resolveIngestOwnerId(params: {
     };
   }
 
+  const profile = await supabaseClient
+    .from('user_profiles')
+    .select('role')
+    .eq('user_id', data[0].owner_id)
+    .limit(1);
+  const role = await capRoleByTeam(supabaseClient, String(data[0].owner_id), profile?.data?.[0]?.role || 'VIEWER');
+  if (!['ADMIN', 'SOC_LEAD', 'ANALYST'].includes(role)) {
+    return { ok: false, status: 403, error: `Forbidden: the token owner's role '${role}' cannot ingest telemetry.` };
+  }
+
   try {
     await supabaseClient
       .from('collector_tokens')

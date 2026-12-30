@@ -12,25 +12,11 @@ import { ThreatVector, AnomalyEvent, ChatMessage, AlertStatusType } from '../typ
 import { AlertTransitionResult } from '../lib/alertWorkflow';
 import { NetworkEvent } from '../types/network';
 import { SocDashboardMetrics, SocServiceHealth } from '../lib/socMetrics';
-import {
-  TrafficAnalyticsResult,
-  TrafficTimeRange,
-  TrafficWindowAnchor,
-} from '../lib/trafficAnalytics';
 import { RealtimeConnectionState } from '../lib/realtimeStream';
 
 interface OverviewViewProps {
   metrics: SocDashboardMetrics;
   serviceHealth: SocServiceHealth;
-  trafficAnalytics: TrafficAnalyticsResult;
-  onTrafficRangeChange: (range: TrafficTimeRange) => void;
-  onTrafficAnchorChange: (anchor: TrafficWindowAnchor) => void;
-  isLive: boolean;
-  onToggleLive: () => void;
-  trafficLoading: boolean;
-  trafficConnectionState: RealtimeConnectionState;
-  trafficError: string | null;
-  trafficStale: boolean;
   networkEvents: NetworkEvent[];
   eventsLoading: boolean;
   eventsConnectionState: RealtimeConnectionState;
@@ -67,15 +53,6 @@ interface OverviewViewProps {
 export const OverviewView: React.FC<OverviewViewProps> = ({
   metrics,
   serviceHealth,
-  trafficAnalytics,
-  onTrafficRangeChange,
-  onTrafficAnchorChange,
-  isLive,
-  onToggleLive,
-  trafficLoading,
-  trafficConnectionState,
-  trafficError,
-  trafficStale,
   networkEvents,
   eventsLoading,
   eventsConnectionState,
@@ -129,6 +106,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           messages={chatMessages}
           onSendMessage={onSendMessage}
           isLoading={isCopilotLoading}
+          connectionState={overallConnectionState}
         />
       </div>
     </section>

@@ -146,6 +146,7 @@ test('2. Collector tokens are SHA-256 hashed at rest and resolve only for active
     collector_tokens: [
       { id: 'tok-b', owner_id: 'tenant-b', token_hash: hashed, is_active: true },
     ],
+    user_profiles: [{ user_id: 'tenant-b', role: 'ANALYST' }],
   });
   const resolved = await resolveIngestOwnerId({
     supabaseClient: db as any,

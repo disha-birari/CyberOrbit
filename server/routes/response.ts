@@ -52,6 +52,32 @@ export function createResponseRouter(options: {
   } = options;
   const router = Router();
 
+  /** Containment actions run for this tenant in the past hour. A failed lookup counts as over the cap. */
+  async function actionsLastHour(userId?: string | null): Promise<number> {
+    const since = new Date(Date.now() - 3_600_000).toISOString();
+    const kinds = ['BLOCK_IP', 'ISOLATE_HOST', 'RATE_LIMIT'];
+    const done = ['EXECUTED', 'SIMULATED'];
+    const orgId = supabaseServer ? await resolveActiveOrgId(supabaseServer, userId) : null;
+    if (!supabaseServer) {
+      return memoryResponseActions.filter(
+        (a) =>
+          (!userId || a.owner_id === userId) &&
+          kinds.includes(a.action) &&
+          done.includes(a.status) &&
+          a.timestamp >= since
+      ).length;
+    }
+    try {
+      let q: any = supabaseServer.from('response_actions').select('action, status, timestamp').gte('timestamp', since);
+      q = applyTenantOrOrgFilter(q, userId, orgId);
+      const { data, error } = await q;
+      if (error || !Array.isArray(data)) return Number.MAX_SAFE_INTEGER;
+      return data.filter((a: any) => kinds.includes(a.action) && done.includes(a.status)).length;
+    } catch {
+      return Number.MAX_SAFE_INTEGER;
+    }
+  }
+
   router.get('/audit/verify', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     let rows: any[] = [];
     if (supabaseServer) {
@@ -141,13 +167,17 @@ export function createResponseRouter(options: {
   });
 
   router.post('/audit-logs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
-    const { action, entity, old_value = null, new_value = null, timestamp } = req.body || {};
+    const { action, entity, old_value = null, new_value = null } = req.body || {};
     const actionClean = String(action || '').toUpperCase().trim();
 
     if (!VALID_AUDIT_ACTIONS.includes(actionClean)) {
       return res.status(400).json({
         error: `Invalid audit action '${action}'. Must be one of: ${VALID_AUDIT_ACTIONS.join(', ')}`,
       });
+    }
+
+    if (actionClean.startsWith('RESPONSE_') || actionClean === 'USER_ROLE_CHANGED') {
+      return res.status(403).json({ error: `'${actionClean}' entries are written by the server only.` });
     }
 
     const newRecord: Record<string, any> = {
@@ -157,7 +187,7 @@ export function createResponseRouter(options: {
       entity: entity || 'N/A',
       old_value,
       new_value,
-      timestamp: timestamp || new Date().toISOString(),
+      timestamp: new Date().toISOString(),
     };
     if (req.actor?.userId) newRecord.owner_id = req.actor.userId;
 
@@ -360,9 +390,7 @@ export function createResponseRouter(options: {
       {
         protectedTargets: protectedList,
         autonomy: autonomyInfo.autonomy,
-        actionsLastHour: memoryResponseActions.filter(
-          (a) => !req.actor?.userId || a.owner_id === req.actor.userId
-        ).length,
+        actionsLastHour: await actionsLastHour(req.actor?.userId),
         rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
       }
     );
@@ -482,7 +510,12 @@ export function createResponseRouter(options: {
     let cmd: string | null = null;
     let twoPersonFirstApprover: string | null = null;
 
+    if (decision === 'REJECTED' && dry_run) {
+      return res.json({ dry_run: true, action_id: record.id, action: record.action, target: record.target });
+    }
+
     if (decision === 'APPROVED') {
+
       const act = String(record.action).toUpperCase();
       const protectedList = await loadProtectedAssets(req.actor?.userId ?? null);
       const autonomyInfo = await resolveTenantAutonomy(
@@ -509,7 +542,7 @@ export function createResponseRouter(options: {
         {
           protectedTargets: protectedList,
           autonomy: autonomyInfo.autonomy,
-          actionsLastHour: 0,
+          actionsLastHour: await actionsLastHour(req.actor?.userId),
           rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
         }
       );
@@ -607,14 +640,17 @@ export function createResponseRouter(options: {
           const pyCmd = act === 'BLOCK_IP'
             ? `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).block_ip(${JSON.stringify(String(record.target))}, duration_minutes=${ttlMin})))`
             : `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(record.target))})))`;
-          await new Promise<void>((resolve) => {
+          const applied = await new Promise<boolean>((resolve) => {
             const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
-            p.on('close', () => resolve());
-            p.on('error', () => resolve());
+            let out = '';
+            p.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+            p.stderr.resume();
+            p.on('close', (code) => resolve(code === 0 && /"status": "EXECUTED"/.test(out)));
+            p.on('error', () => resolve(false));
           });
-          nextStatus = 'EXECUTED';
+          nextStatus = applied ? 'EXECUTED' : 'FAILED';
         } catch {
-          nextStatus = 'SIMULATED';
+          nextStatus = 'FAILED';
         }
       } else {
         nextStatus = 'SIMULATED';
@@ -673,7 +709,7 @@ export function createResponseRouter(options: {
           : act === 'MONITOR_HOST' || act === 'MONITOR_TRAFFIC' || act === 'INVESTIGATE_HOST'
             ? 'INVESTIGATING'
             : 'CONTAINED';
-      await updateIncidentStatusIfPresent(record.incident_id, incNext, req.actor?.userId);
+      if (nextStatus !== 'FAILED') await updateIncidentStatusIfPresent(record.incident_id, incNext, req.actor?.userId);
       soarDispatched = await dispatchSoarWebhook({
         event: 'response_action_approved',
         action: record.action,
@@ -862,7 +898,7 @@ export function createResponseRouter(options: {
       {
         protectedTargets: await loadProtectedAssets(req.actor?.userId ?? null),
         autonomy: 'approve',
-        actionsLastHour: 0,
+        actionsLastHour: await actionsLastHour(req.actor?.userId),
         rateCap: Number(process.env.POLICY_HOURLY_RATE_CAP || 25),
       }
     );

@@ -111,12 +111,12 @@ function CyberOrbitApp() {
   }, [activeTab, isLiveTraffic]);
 
   // Copilot Chat State
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'msg-0',
       sender: 'bot',
       text: 'CyberOrbit SOC Assistant active. Realtime database telemetry monitoring engaged.',
-      timestamp: '10:00',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
   const [isCopilotLoading, setIsCopilotLoading] = useState(false);
@@ -666,8 +666,6 @@ function CyberOrbitApp() {
           activeTab={activeTab}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onRunSimulation={handleRunSimulation}
-          isSimulating={isSimulating}
           connectionState={globalConnectionState}
           isStale={globalIsStale}
           notifications={notificationsStream.notifications}
@@ -693,15 +691,6 @@ function CyberOrbitApp() {
           <OverviewView
             metrics={socMetrics}
             serviceHealth={serviceHealth}
-            trafficAnalytics={trafficAnalytics}
-            onTrafficRangeChange={setTrafficRange}
-            onTrafficAnchorChange={setTrafficAnchorMode}
-            isLive={isLiveTraffic && metricsStream.connected}
-            onToggleLive={() => setIsLiveTraffic(!isLiveTraffic)}
-            trafficLoading={metricsStream.loading}
-            trafficConnectionState={metricsStream.connectionState}
-            trafficError={metricsStream.error}
-            trafficStale={metricsStream.stale}
             networkEvents={networkEvents}
             eventsLoading={metricsStream.loading}
             eventsConnectionState={metricsStream.connectionState}
@@ -752,9 +741,6 @@ function CyberOrbitApp() {
 
           {activeTab === 'alerts' && (
             <AlertsConsoleView
-              anomalies={filteredAnomalies}
-              onReviewAnomaly={handleReviewAnomaly}
-              onAnalyzePayload={handleAnalyzePayload}
               onTriggerToast={triggerToast}
               onInspectEntity={setInspectedEntity}
               searchQuery={searchQuery}
