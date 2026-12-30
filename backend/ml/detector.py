@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import tempfile
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional, Union
 from backend.config.settings import settings
@@ -67,12 +68,27 @@ class MLDetector:
                 self._load_artifacts()
                 print(f"[MLDetector] Loaded IsolationForest model {self.model_version} from {self.model_path}", file=sys.stderr)
             except Exception as err:
-                print(f"[MLDetector Warning] Failed to load ML artifacts ({err}); retraining for current environment...", file=sys.stderr)
+                is_default_dir = self.model_dir.resolve() == Path(settings.MODEL_DIR).resolve()
+                fallback_dir = (
+                    Path(os.getenv("ML_FALLBACK_DIR", Path(tempfile.gettempdir()) / "cyberorbit_ml_fallback"))
+                    if is_default_dir
+                    else self.model_dir
+                )
+                print(
+                    f"[MLDetector Warning] Failed to load ML artifacts from {self.model_dir} ({err}); "
+                    f"retraining runtime fallback in {fallback_dir} without overwriting committed models...",
+                    file=sys.stderr,
+                )
                 try:
+                    if is_default_dir:
+                        self.model_dir = fallback_dir
+                        self.model_path = self.model_dir / "isolation_forest.pkl"
+                        self.scaler_path = self.model_dir / "scaler.pkl"
+                        self.meta_path = self.model_dir / "model_meta.json"
                     trainer = ModelTrainer(model_dir=self.model_dir)
                     trainer.train_and_save()
                     self._load_artifacts()
-                    print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version}", file=sys.stderr)
+                    print(f"[MLDetector] Retrained and loaded IsolationForest model {self.model_version} from {self.model_dir}", file=sys.stderr)
                 except Exception as retrain_err:
                     print(f"[MLDetector Warning] Retrain fallback failed: {retrain_err}", file=sys.stderr)
 

@@ -492,32 +492,42 @@ Return a JSON object with:
       }
 
       if (supabaseServer) {
-        const { error: evErr } = await supabaseServer
-          .from('network_events')
-          .upsert(ownedEvents, { onConflict: 'id' });
-        if (evErr) throw evErr;
+        try {
+          const { error: evErr } = await supabaseServer
+            .from('network_events')
+            .upsert(ownedEvents, { onConflict: 'id' });
+          if (evErr) throw evErr;
 
-        if (generatedAlerts.length > 0) {
-          const scopedAlerts = generatedAlerts.map((a: Record<string, any>, idx: number) => ({
-            ...a,
-            id: tenantScopedUuid(ownerId, a.id, `${ownerId || ''}|pcap-alert|${filename}|${idx}`),
-            org_id: resolvedOrgId ?? null,
-          }));
-          const ownedAlerts = ownerId ? stampTenantOwner(scopedAlerts, ownerId) : scopedAlerts;
-          const activeRules = await loadActiveSuppressionRules(ownerId, resolvedOrgId);
-          const { processed, liveAlerts } = applySuppressionRules(ownedAlerts, activeRules);
-          await supabaseServer.from('alerts').upsert(processed, { onConflict: 'id' });
-          publishStreamAlerts(liveAlerts);
-        }
-        if (correlatedIncidents.length > 0) {
-          const scopedIncidents = correlatedIncidents.map((inc: Record<string, any>, idx: number) => ({
-            ...inc,
-            ...scopeAlertRefs(ownerId, inc),
-            id: tenantScopedUuid(ownerId, inc.id, `${ownerId || ''}|pcap-inc|${filename}|${idx}`),
-            org_id: resolvedOrgId ?? null,
-          }));
-          const ownedInc = ownerId ? stampTenantOwner(scopedIncidents, ownerId) : scopedIncidents;
-          await supabaseServer.from('incidents').upsert(ownedInc, { onConflict: 'id' });
+          if (generatedAlerts.length > 0) {
+            const scopedAlerts = generatedAlerts.map((a: Record<string, any>, idx: number) => ({
+              ...a,
+              id: tenantScopedUuid(ownerId, a.id, `${ownerId || ''}|pcap-alert|${filename}|${idx}`),
+              org_id: resolvedOrgId ?? null,
+            }));
+            const ownedAlerts = ownerId ? stampTenantOwner(scopedAlerts, ownerId) : scopedAlerts;
+            const activeRules = await loadActiveSuppressionRules(ownerId, resolvedOrgId);
+            const { processed, liveAlerts } = applySuppressionRules(ownedAlerts, activeRules);
+            const { error: alertErr } = await supabaseServer
+              .from('alerts')
+              .upsert(processed, { onConflict: 'id' });
+            if (alertErr) throw alertErr;
+            publishStreamAlerts(liveAlerts);
+          }
+          if (correlatedIncidents.length > 0) {
+            const scopedIncidents = correlatedIncidents.map((inc: Record<string, any>, idx: number) => ({
+              ...inc,
+              ...scopeAlertRefs(ownerId, inc),
+              id: tenantScopedUuid(ownerId, inc.id, `${ownerId || ''}|pcap-inc|${filename}|${idx}`),
+              org_id: resolvedOrgId ?? null,
+            }));
+            const ownedInc = ownerId ? stampTenantOwner(scopedIncidents, ownerId) : scopedIncidents;
+            const { error: incErr } = await supabaseServer
+              .from('incidents')
+              .upsert(ownedInc, { onConflict: 'id' });
+            if (incErr) throw incErr;
+          }
+        } catch (dbErr: any) {
+          return safeErrorResponse(res, 500, 'Failed to save PCAP events, alerts, or incidents.', dbErr);
         }
       }
 
