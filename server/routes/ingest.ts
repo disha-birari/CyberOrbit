@@ -11,8 +11,8 @@ import {
   resolveActiveOrgId,
   resolveIngestOwnerId,
   stampTenantOwner,
-} from '../../src/lib/serverSecurity';
-import { parsePcapBuffer } from '../../src/lib/pcapParser';
+} from '../lib/serverSecurity';
+import { parsePcapBuffer } from '../lib/pcapParser';
 import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { MAX_PCAP_UPLOAD_BYTES, tenantScopedUuid } from '../lib/helpers';

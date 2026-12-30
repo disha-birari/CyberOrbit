@@ -117,7 +117,7 @@ export function decidePolicy(rawAction: unknown, ctx: PolicyContext): PolicyDeci
     };
   }
 
-  if (ctx.autonomy === 'observe' && tier >= 1 && action.kind !== 'UNBLOCK_IP') {
+  if (ctx.autonomy === 'observe' && isContainment) {
     return {
       allowed: false,
       outcome: 'deny',
@@ -218,8 +218,16 @@ export function verifyAuditHashChain(rowsChronological: Array<Record<string, any
 
   for (let i = 0; i < rowsChronological.length; i++) {
     const row = rowsChronological[i];
-    if (!row.row_hash) continue;
     checked += 1;
+    if (!row.row_hash) {
+      return {
+        intact: false,
+        checked,
+        broken_index: i,
+        broken_id: String(row.id || ''),
+        reason: `missing row_hash at row ${row.id}`,
+      };
+    }
     if ((row.prev_hash || null) !== expectedPrev) {
       return {
         intact: false,

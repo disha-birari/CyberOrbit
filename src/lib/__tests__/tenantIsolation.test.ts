@@ -8,7 +8,7 @@ import {
   resolveActiveOrgId,
   resolveIngestOwnerId,
   stampTenantOwner,
-} from '../serverSecurity';
+} from '../../../server/lib/serverSecurity';
 import { createSensorsRouter } from '../../../server/routes/sensors';
 import { createPlaybooksRouter } from '../../../server/routes/playbooks';
 import { createMlRouter } from '../../../server/routes/ml';

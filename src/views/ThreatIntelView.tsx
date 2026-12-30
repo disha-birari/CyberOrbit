@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Search, ShieldAlert, Database, Download, ShieldCheck, RefreshCw, Plus, Globe, X } from 'lucide-react';
-import { useRealtimeThreatIntel } from '../hooks/useRealtimeThreatIntel';
+import { useRealtimeThreatIntel, type ThreatIndicatorRecord } from '../hooks/useRealtimeThreatIntel';
 import { RealtimeStatusBadge, RealtimeStatusBanner } from '../components/RealtimeStatusBanner';
 import { authorizedFetch } from '../lib/apiClient';
 import { supabase } from '../lib/supabase';
@@ -23,7 +23,7 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
   } = useRealtimeThreatIntel({ pageSize: 50 });
   const [searchIp, setSearchIp] = useState('');
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
-  const [selectedRecord, setSelectedRecord] = useState<any>(null);
+  const [selectedRecord, setSelectedRecord] = useState<ThreatIndicatorRecord | null>(null);
   const [lookupResult, setLookupResult] = useState<{
     indicator: string;
     status: 'hit' | 'no_data';
@@ -304,7 +304,7 @@ export const ThreatIntelView: React.FC<ThreatIntelViewProps> = ({ onInspectEntit
                 INDICATOR DETAIL
               </span>
               <h3 className="font-mono-code text-3xl font-extrabold text-white m-0">
-                {activeRecord.origin || activeRecord.ip || 'Threat Indicator'}
+                {activeRecord.origin || 'Threat Indicator'}
               </h3>
               <span className="text-xs text-white/70 block mt-1">
                 Target: {activeRecord.target} ({activeRecord.originCode || 'INT'})

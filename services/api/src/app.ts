@@ -15,44 +15,49 @@ import {
 } from '../../triage/src/index';
 import { DEFAULT_PROTECTED_ASSETS, checkProtectedAsset } from '../../../server/lib/cidr';
 
-export interface FastifyApiOptions {
-  requireAuth?: boolean;
-  aiClient?: LlmClientLike | null;
-}
-
-interface TenantActor {
+export interface TenantActor {
   userId: string;
   email: string;
   role: 'ADMIN' | 'SOC_LEAD' | 'ANALYST' | 'VIEWER';
   orgId: string;
 }
 
-function resolveActor(req: FastifyRequest): TenantActor | null {
-  const authHeader = String(req.headers.authorization || '').trim();
-  const tenantHeader = String(req.headers['x-tenant-id'] || '').trim();
-  const roleHeader = String(req.headers['x-actor-role'] || '').trim().toUpperCase();
+export interface FastifyApiOptions {
+  requireAuth?: boolean;
+  aiClient?: LlmClientLike | null;
+  verifyToken?: (token: string) => Promise<TenantActor | null> | TenantActor | null;
+  allowedOrigins?: string[];
+}
 
-  if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (!token || token === 'invalid') return null;
-    const role = (['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'].includes(roleHeader)
-      ? roleHeader
-      : 'ANALYST') as TenantActor['role'];
-    return {
-      userId: tenantHeader || `user-${crypto.createHash('sha256').update(token).digest('hex').slice(0, 8)}`,
-      email: `${role.toLowerCase()}@cyberorbit.sec`,
-      role,
-      orgId: tenantHeader || 'org-default',
-    };
+function parseAllowedOrigins(explicit?: string[]): string[] {
+  if (Array.isArray(explicit) && explicit.length > 0) {
+    return explicit.map((o) => o.trim()).filter(Boolean);
   }
-  return null;
+  const raw = String(process.env.CORS_ALLOWED_ORIGINS || '').trim();
+  if (!raw) {
+    return ['http://localhost:3000', 'http://127.0.0.1:3000'];
+  }
+  return raw
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
 }
 
 export async function createFastifyApp(options: FastifyApiOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
-  await app.register(cors, { origin: true });
+  const allowedOrigins = new Set(parseAllowedOrigins(options.allowedOrigins));
+  await app.register(cors, {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        return cb(null, true);
+      }
+      return cb(null, false);
+    },
+  });
 
-  const requireAuth = options.requireAuth ?? process.env.REQUIRE_API_AUTH === 'true';
+  // Fail-closed by default: require verified authentication unless explicitly disabled for isolated local dev
+  const requireAuth = options.requireAuth ?? process.env.REQUIRE_API_AUTH !== 'false';
+  const verifyToken = options.verifyToken ?? null;
   const llmGateway = new LlmGateway({ aiClient: options.aiClient ?? null });
   const alertBus = new EventEmitter();
 
@@ -60,29 +65,46 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   const memoryActions: Array<Record<string, any>> = [];
   const memoryAuditLogs: Array<Record<string, any>> = [];
 
+  async function resolveActor(req: FastifyRequest): Promise<TenantActor | null> {
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    if (!token || !verifyToken) return null;
+    try {
+      const verified = await verifyToken(token);
+      if (!verified || !verified.userId || !verified.orgId) return null;
+      if (!['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'].includes(verified.role)) return null;
+      return verified;
+    } catch {
+      return null;
+    }
+  }
+
   function appendAudit(entry: Omit<Record<string, any>, 'prev_hash' | 'row_hash'>) {
-    const prevHash = memoryAuditLogs.length > 0 ? String(memoryAuditLogs[0].row_hash || '') : null;
+    const prevForTenant = memoryAuditLogs.find((r) => r.owner_id === entry.owner_id && r.row_hash);
+    const prevHash = prevForTenant ? String(prevForTenant.row_hash) : null;
     const rowHash = computeAuditRowHash(entry, prevHash);
     const full = { ...entry, prev_hash: prevHash, row_hash: rowHash };
     memoryAuditLogs.unshift(full);
     return full;
   }
 
-  function requireActor(
+  async function requireActor(
     req: FastifyRequest,
     reply: FastifyReply,
     allowedRoles: TenantActor['role'][]
-  ): TenantActor | null {
-    const actor = resolveActor(req);
+  ): Promise<TenantActor | null> {
+    const actor = await resolveActor(req);
     if (requireAuth && !actor) {
       reply.code(401).send({ error: 'Authentication required.' });
       return null;
     }
+    // Least-privilege fallback ONLY when requireAuth is explicitly false; never trust client headers
     const effective: TenantActor = actor || {
-      userId: String(req.headers['x-tenant-id'] || 'tenant-demo'),
-      email: 'analyst@cyberorbit.sec',
-      role: 'ADMIN',
-      orgId: String(req.headers['x-tenant-id'] || 'org-demo'),
+      userId: 'local-viewer',
+      email: 'viewer@local.invalid',
+      role: 'VIEWER',
+      orgId: 'local-org',
     };
     if (!allowedRoles.includes(effective.role)) {
       reply.code(403).send({ error: 'Insufficient role permissions.' });
@@ -104,7 +126,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   }));
 
   app.get('/api/tenants', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
     if (!actor) return;
     return {
       active_tenant: actor.userId,
@@ -114,7 +136,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.get('/api/alerts', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
     if (!actor) return;
     return {
       alerts: memoryAlerts.filter((a) => !a.owner_id || a.owner_id === actor.userId),
@@ -122,7 +144,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.post('/api/alerts', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
     if (!actor) return;
     const body = (req.body || {}) as Record<string, any>;
     const alert = {
@@ -141,7 +163,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.get('/api/alerts/stream', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
     if (!actor) return;
 
     reply.raw.writeHead(200, {
@@ -164,7 +186,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.post('/api/analyze-alert', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
     if (!actor) return;
     const parsed = ApiSchemas.analyzeAlert.safeParse(req.body);
     if (!parsed.success) {
@@ -184,7 +206,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.post('/api/response-actions/recommend', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST']);
     if (!actor) return;
     const body = (req.body || {}) as Record<string, any>;
     const action = String(body.action || 'MONITOR_HOST').toUpperCase() as any;
@@ -232,7 +254,7 @@ export async function createFastifyApp(options: FastifyApiOptions = {}): Promise
   });
 
   app.get('/api/audit/verify', async (req, reply) => {
-    const actor = requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
+    const actor = await requireActor(req, reply, ['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER']);
     if (!actor) return;
     const scoped = memoryAuditLogs.filter((r) => r.owner_id === actor.userId);
     const chronological = [...scoped].reverse();

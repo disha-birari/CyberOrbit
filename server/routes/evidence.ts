@@ -6,7 +6,7 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 
 const VALID_EVIDENCE_KINDS = new Set([

@@ -1,4 +1,5 @@
 import { computeAuditRowHash } from '../policy/engine';
+import { applyTenantOrOrgFilter } from './serverSecurity';
 
 export const VALID_AUDIT_ACTIONS = [
   'LOGIN',
@@ -14,12 +15,18 @@ export const VALID_AUDIT_ACTIONS = [
   'RESPONSE_REQUESTED',
   'RESPONSE_APPROVED',
   'RESPONSE_REJECTED',
+  'USER_ROLE_CHANGED',
 ];
 
-/** Hash-chained audit writer, with an in-memory fallback when Supabase is unavailable. */
+/** Serialized hash-chained audit writer, with an in-memory fallback when Supabase is unavailable. */
 export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]) {
-  return async function persistAuditEntry(entry: Record<string, any>) {
+  const scopeQueues = new Map<string, Promise<void>>();
+
+  async function writeChained(entry: Record<string, any>) {
+    const orgId = entry.org_id ? String(entry.org_id) : null;
+    const ownerId = entry.owner_id ? String(entry.owner_id) : null;
     let prevHash: string | null = null;
+
     if (supabaseServer) {
       try {
         let prevQ = supabaseServer
@@ -28,7 +35,9 @@ export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]
           .not('row_hash', 'is', null)
           .order('timestamp', { ascending: false })
           .limit(1);
-        if (entry.owner_id) prevQ = prevQ.eq('owner_id', entry.owner_id);
+        prevQ = orgId
+          ? prevQ.eq('org_id', orgId)
+          : applyTenantOrOrgFilter(prevQ, ownerId, null);
         const { data: prevRows } = await prevQ;
         if (Array.isArray(prevRows) && prevRows[0]?.row_hash) {
           prevHash = String(prevRows[0].row_hash);
@@ -37,9 +46,12 @@ export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]
         // Non-fatal if migration 017 not yet applied
       }
     } else {
-      const prevMem = memoryAuditLogs.find(
-        (m) => (!entry.owner_id || m.owner_id === entry.owner_id) && m.row_hash
-      );
+      const prevMem = memoryAuditLogs.find((m) => {
+        if (!m.row_hash) return false;
+        if (orgId) return m.org_id === orgId || m.owner_id === ownerId;
+        if (ownerId) return m.owner_id === ownerId;
+        return true;
+      });
       prevHash = prevMem?.row_hash ? String(prevMem.row_hash) : null;
     }
 
@@ -50,13 +62,30 @@ export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]
       try {
         const { error } = await supabaseServer.from('audit_logs').insert([chainedEntry]);
         if (!error) return;
-        const { error: retryError } = await supabaseServer.from('audit_logs').insert([entry]);
-        if (!retryError) return;
-        console.error('Audit log write failed:', retryError.message);
+        console.error('Audit log write failed:', error.message);
       } catch {
         // Fallback to memory buffer if offline
       }
     }
     memoryAuditLogs.unshift(chainedEntry);
   }
+
+  return function persistAuditEntry(entry: Record<string, any>): Promise<void> {
+    const scopeKey = entry.org_id
+      ? `org:${entry.org_id}`
+      : entry.owner_id
+        ? `owner:${entry.owner_id}`
+        : 'global';
+    const prior = scopeQueues.get(scopeKey) || Promise.resolve();
+    const next = prior.then(() => writeChained(entry), () => writeChained(entry));
+    scopeQueues.set(
+      scopeKey,
+      next.finally(() => {
+        if (scopeQueues.get(scopeKey) === next) {
+          scopeQueues.delete(scopeKey);
+        }
+      })
+    );
+    return next;
+  };
 }

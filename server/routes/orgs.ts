@@ -1,15 +1,24 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { AuthenticatedRequest, requireRole } from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 
 export function createOrgsRouter(options: {
   supabaseServer: SupabaseClient | null;
   requireApiAuth: boolean;
+  persistAuditEntry?: (entry: Record<string, any>) => Promise<void>;
 }) {
-  const { supabaseServer, requireApiAuth } = options;
+  const { supabaseServer, requireApiAuth, persistAuditEntry } = options;
   const router = Router();
+  const writeAudit = async (entry: Record<string, any>) => {
+    if (persistAuditEntry) {
+      await persistAuditEntry(entry);
+    } else {
+      const { createAuditPersister } = await import('../lib/auditLog');
+      await createAuditPersister(supabaseServer, [])(entry);
+    }
+  };
 
   router.get('/orgs', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     if (!supabaseServer || !req.actor?.userId) {
@@ -171,17 +180,16 @@ export function createOrgsRouter(options: {
     if (upsertErr) {
       return safeErrorResponse(res, 500, 'Failed to add organization member.', upsertErr);
     }
-    await supabaseServer.from('audit_logs').insert([
-      {
-        id: crypto.randomUUID(),
-        user: req.actor.email || 'admin',
-        action: 'USER_ROLE_CHANGED',
-        entity: `${orgId}:${email}`,
-        new_value: { org_id: orgId, role: invitedRole, invited_email: email },
-        owner_id: req.actor.userId,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    await writeAudit({
+      id: crypto.randomUUID(),
+      user: req.actor.email || 'admin',
+      action: 'USER_ROLE_CHANGED',
+      entity: `${orgId}:${email}`,
+      new_value: { org_id: orgId, role: invitedRole, invited_email: email },
+      owner_id: req.actor.userId,
+      org_id: orgId,
+      timestamp: new Date().toISOString(),
+    });
     return res.json({
       ok: true,
       pending: !existing,
@@ -250,17 +258,16 @@ export function createOrgsRouter(options: {
     if (error) {
       return safeErrorResponse(res, 500, 'Organization database operation failed.', error);
     }
-    await supabaseServer.from('audit_logs').insert([
-      {
-        id: crypto.randomUUID(),
-        user: req.actor.email || 'admin',
-        action: 'USER_ROLE_CHANGED',
-        entity: `${orgId}:${userId}`,
-        new_value: { org_id: orgId, user_id: userId, role: nextRole },
-        owner_id: req.actor.userId,
-        timestamp: new Date().toISOString(),
-      },
-    ]);
+    await writeAudit({
+      id: crypto.randomUUID(),
+      user: req.actor.email || 'admin',
+      action: 'USER_ROLE_CHANGED',
+      entity: `${orgId}:${userId}`,
+      new_value: { org_id: orgId, user_id: userId, role: nextRole },
+      owner_id: req.actor.userId,
+      org_id: orgId,
+      timestamp: new Date().toISOString(),
+    });
     return res.json({ ok: true, user_id: userId, role: nextRole });
   });
 

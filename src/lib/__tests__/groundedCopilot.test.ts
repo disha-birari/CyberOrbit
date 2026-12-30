@@ -143,3 +143,72 @@ test('3. POST /api/copilot returns insufficient_evidence when empty and cites ev
     else process.env.GEMINI_API_KEY = prevKey;
   }
 });
+
+test('4. LlmGateway isolates cache by tenantId/sendRawIdentifiers and ignores spoofed context evidence when DB is configured', async () => {
+  const { z } = await import('zod');
+  const { gatherTenantCopilotEvidence } = await import('../../../server/llm/copilotGrounded');
+
+  let calls = 0;
+  const mockAi = {
+    models: {
+      async generateContent() {
+        calls += 1;
+        return { text: JSON.stringify({ call: calls }) };
+      },
+    },
+  };
+  const gw = new LlmGateway({ aiClient: mockAi });
+  const schema = z.object({ call: z.number() });
+
+  const a1 = await gw.generateStructured({
+    task: 'triage',
+    instruction: 'Same prompt',
+    schema,
+    fallback: () => ({ call: 0 }),
+    tenantId: 'tenant-a',
+    sendRawIdentifiers: false,
+  });
+  const b1 = await gw.generateStructured({
+    task: 'triage',
+    instruction: 'Same prompt',
+    schema,
+    fallback: () => ({ call: 0 }),
+    tenantId: 'tenant-b',
+    sendRawIdentifiers: false,
+  });
+  const aRaw = await gw.generateStructured({
+    task: 'triage',
+    instruction: 'Same prompt',
+    schema,
+    fallback: () => ({ call: 0 }),
+    tenantId: 'tenant-a',
+    sendRawIdentifiers: true,
+  });
+
+  assert.equal(a1.cached, false);
+  assert.equal(b1.cached, false, 'tenant-b must not receive tenant-a cached LLM output');
+  assert.equal(aRaw.cached, false, 'raw and redacted requests must not share cache entries');
+  assert.equal(calls, 3);
+
+  const fakeSb: any = {
+    from: () => {
+      const q: any = {
+        select: () => q,
+        order: () => q,
+        limit: () => q,
+        eq: () => q,
+        or: () => q,
+        then: (resolve: any) => resolve({ data: [], error: null }),
+      };
+      return q;
+    },
+  };
+  const evidence = await gatherTenantCopilotEvidence({
+    tenantId: 'tenant-a',
+    supabaseClient: fakeSb,
+    context: {
+      evidenceRows: [{ id: 'spoofed-id-1', ip: '198.51.100.99', event: 'Fake alert' }],
+    },
+  });
+  assert.deepEqual(evidence, []);
+});

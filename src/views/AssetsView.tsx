@@ -122,7 +122,7 @@ export const AssetsView: React.FC<AssetsViewProps> = ({ onTriggerToast }) => {
         </div>
       )}
 
-      {permissions.canManageRules !== false && (
+      {!permissions.isReadOnly && (
         <form
           onSubmit={handleSubmit}
           className="bg-white border border-[#e3eae7] rounded-2xl p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"

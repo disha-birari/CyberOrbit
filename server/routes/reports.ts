@@ -10,7 +10,7 @@ import {
   isOrgMember,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { verifyAuditHashChain } from '../policy/engine';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
@@ -540,7 +540,11 @@ export function createReportsRouter(options: {
     };
 
     if (format === 'csv') {
-      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const esc = (v: unknown) => {
+        const s = String(v ?? '');
+        const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return `"${neutralized.replace(/"/g, '""')}"`;
+      };
       const lines = [
         'record_type,id,title_or_action,severity_or_status,target_or_ip,timestamp',
         ...incidents.map((i) => ['INCIDENT', i.id, i.title, `${i.severity}/${i.status}`, i.source_ip, i.created_at].map(esc).join(',')),

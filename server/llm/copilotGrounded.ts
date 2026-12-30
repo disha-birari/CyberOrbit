@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { applyTenantOrOrgFilter, resolveActiveOrgId } from '../../src/lib/serverSecurity';
+import { applyTenantOrOrgFilter, resolveActiveOrgId } from '../lib/serverSecurity';
 import { LlmGateway } from './gateway';
 import { type EvidenceRow, type ValidatedClaim, validateClaims } from './validator';
 
@@ -72,25 +72,31 @@ export async function gatherTenantCopilotEvidence(params: {
     }
   }
 
-  // Also accept explicit tenant-scoped evidence rows from context (if provided with real IDs)
-  const ctxRows = Array.isArray(context?.evidenceRows)
-    ? context.evidenceRows
-    : Array.isArray(context?.topAlerts)
-      ? context.topAlerts
-      : [];
-  for (const item of ctxRows) {
-    if (item && item.id) {
-      pushRow({
-        id: String(item.id),
-        owner_id: item.owner_id ?? tenantId ?? null,
-        source_ip: item.source_ip || item.ip || null,
-        destination_ip: item.destination_ip || item.dest_ip || null,
-        ip: item.ip || item.source_ip || null,
-        destination_port: item.destination_port ?? null,
-        protocol: item.protocol || null,
-        severity: item.severity || null,
-        event: item.event || item.event_type || null,
-      });
+  // Only accept context-supplied evidence rows when no database client is configured (offline/test mode).
+  // When Supabase is configured, cited evidence must come strictly from tenant-scoped DB queries.
+  if (!supabaseClient) {
+    const ctxRows = Array.isArray(context?.evidenceRows)
+      ? context.evidenceRows
+      : Array.isArray(context?.topAlerts)
+        ? context.topAlerts
+        : [];
+    for (const item of ctxRows) {
+      if (item && item.id) {
+        if (tenantId && item.owner_id && String(item.owner_id) !== String(tenantId)) {
+          continue;
+        }
+        pushRow({
+          id: String(item.id),
+          owner_id: item.owner_id ?? tenantId ?? null,
+          source_ip: item.source_ip || item.ip || null,
+          destination_ip: item.destination_ip || item.dest_ip || null,
+          ip: item.ip || item.source_ip || null,
+          destination_port: item.destination_port ?? null,
+          protocol: item.protocol || null,
+          severity: item.severity || null,
+          event: item.event || item.event_type || null,
+        });
+      }
     }
   }
 

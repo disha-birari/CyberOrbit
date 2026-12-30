@@ -7,10 +7,10 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
-import { checkProtectedAsset, isContainmentAction, type ProtectedAssetEntry } from '../lib/cidr';
+import { checkProtectedAsset, isContainmentAction, isValidContainmentTarget, type ProtectedAssetEntry } from '../lib/cidr';
 import {
   decidePolicy,
   deriveAutonomyFromDrift,
@@ -232,7 +232,7 @@ export function createResponseRouter(options: {
     const peerHosts = new Set<string>();
     let relatedAlertsCount = 0;
 
-    if (supabaseServer && targetStr) {
+    if (supabaseServer && targetStr && isValidContainmentTarget(targetStr)) {
       try {
         let evQ = supabaseServer
           .from('network_events')
@@ -355,7 +355,9 @@ export function createResponseRouter(options: {
       if (error) return safeErrorResponse(res, 500, 'Database operation failed.', error);
       return res.json({ ok: true, id });
     }
-    const idx = memoryProtectedAssets.findIndex((p) => p.id === id);
+    const idx = memoryProtectedAssets.findIndex(
+      (p) => p.id === id && (!req.actor?.userId || p.owner_id === req.actor.userId)
+    );
     if (idx >= 0) memoryProtectedAssets.splice(idx, 1);
     return res.json({ ok: true, id });
   });

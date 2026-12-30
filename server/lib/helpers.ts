@@ -71,10 +71,22 @@ export function tenantScopedUuid(
 
 function isPrivateOrBlockedIp(ip: string): boolean {
   const clean = ip.replace(/^\[|\]$/g, '').toLowerCase();
-  if (clean === '::1' || clean === '::' || clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) {
+  if (
+    clean === '::1' ||
+    clean === '::' ||
+    clean.startsWith('fe80:') ||
+    clean.startsWith('fc') ||
+    clean.startsWith('fd') ||
+    clean.startsWith('ff') ||
+    clean.startsWith('64:ff9b:') ||
+    clean.startsWith('2001:db8:')
+  ) {
     return true;
   }
-  const v4 = clean.startsWith('::ffff:') ? clean.slice(7) : clean;
+  // Check IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d) IPv6 addresses
+  const lastColon = clean.lastIndexOf(':');
+  const tail = lastColon !== -1 ? clean.slice(lastColon + 1) : clean;
+  const v4 = net.isIPv4(tail) ? tail : clean;
   if (!net.isIPv4(v4)) return net.isIPv6(clean) ? false : true;
   const parts = v4.split('.').map(Number);
   const [a, b] = parts;

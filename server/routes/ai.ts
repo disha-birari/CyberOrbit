@@ -8,7 +8,7 @@ import {
   requireRole,
   resolveActiveOrgId,
   retrieveSimilarSecurityCases,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { isSafeRegexPattern } from '../lib/helpers';
 import { ApiSchemas, validateRequest } from '../middleware/validate';

@@ -17,6 +17,7 @@ const VALID_TABS: NavigationTab[] = [
   'reports',
   'audit',
   'sensors',
+  'assets',
   'mlops',
 ];
 

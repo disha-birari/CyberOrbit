@@ -580,7 +580,7 @@ export const AlertsConsoleView: React.FC<AlertsConsoleViewProps> = ({
             <button
               key={p.id}
               type="button"
-              onClick={() => onInspectEntity(p.entity)}
+              onClick={() => onInspectEntity?.(p.entity)}
               className="px-2.5 py-1 rounded-full bg-[#eafaf1] border border-[#b7e4c7] text-[#2d9d78] font-mono-code font-bold cursor-pointer"
             >
               Pinned: {p.label}

@@ -6,7 +6,7 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import {
   analyzeIdentityTimeline,
   type IdentityEventInput,
@@ -93,10 +93,11 @@ export function createIdentityRouter(options: {
       let auditRows: any[] = [];
       if (supabaseServer && ownerId) {
         try {
+          const escapedPrincipal = principal.replace(/[\\%_]/g, (ch) => `\\${ch}`);
           let q = supabaseServer
             .from('audit_logs')
             .select('*')
-            .ilike('user', principal)
+            .ilike('user', escapedPrincipal)
             .order('timestamp', { ascending: true })
             .limit(100);
           q = applyTenantOrOrgFilter(q, ownerId, orgId);

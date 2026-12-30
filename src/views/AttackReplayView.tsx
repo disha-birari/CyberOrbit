@@ -104,17 +104,17 @@ export const AttackReplayView: React.FC<AttackReplayViewProps> = ({
         dataset?.events && dataset.events.length > 0
           ? dataset.events.map((ev) => ({
               id: ev.id,
-              label: (ev.kind === 'ALERT' ? 1 : 0) as 0 | 1,
+              label: (ev.sourceTable === 'alerts' ? 1 : 0) as 0 | 1,
               source_ip: ev.sourceIp || dataset.sourceIp,
-              event_type: ev.label,
-              payload: ev.detail,
+              event_type: ev.title,
+              payload: ev.subtitle,
             }))
           : undefined;
       const res = await authorizedFetch('/api/eval/run', {
         method: 'POST',
         body: JSON.stringify(
           replayedLogs
-            ? { logs: replayedLogs, dataset: `incident_replay:${dataset?.incidentId || 'live'}` }
+            ? { logs: replayedLogs, dataset: `incident_replay:${dataset?.targetLabel || dataset?.sourceIp || 'live'}` }
             : {}
         ),
       });

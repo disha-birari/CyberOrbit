@@ -4,8 +4,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AuthenticatedRequest, requireRole, resolveActiveOrgId } from '../../src/lib/serverSecurity';
-import { computeAuditRowHash } from '../policy/engine';
+import { AuthenticatedRequest, requireRole, resolveActiveOrgId } from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import {
   evaluateConceptDriftFast,
@@ -18,8 +17,9 @@ import {
 export function createMlRouter(options: {
   supabaseServer: SupabaseClient | null;
   requireApiAuth: boolean;
+  persistAuditEntry?: (entry: Record<string, any>) => Promise<void>;
 }) {
-  const { supabaseServer, requireApiAuth } = options;
+  const { supabaseServer, requireApiAuth, persistAuditEntry } = options;
   const router = Router();
 
   router.get('/ml/status', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
@@ -192,8 +192,12 @@ export function createMlRouter(options: {
       owner_id: ownerId,
       timestamp: nowIso,
     };
-    const rowHash = computeAuditRowHash(auditEntry, null);
-    await supabaseServer.from('audit_logs').insert([{ ...auditEntry, prev_hash: null, row_hash: rowHash }]);
+    if (persistAuditEntry) {
+      await persistAuditEntry(auditEntry);
+    } else {
+      const { createAuditPersister } = await import('../lib/auditLog');
+      await createAuditPersister(supabaseServer, [])(auditEntry);
+    }
 
     return res.json({
       ok: true,

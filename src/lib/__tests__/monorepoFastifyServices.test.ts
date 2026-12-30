@@ -28,15 +28,35 @@ test('1. packages/shared validates SigmaRuleSchema and OcsfEventSchema', () => {
   assert.equal(ocsf.protocol, 'TCP');
 });
 
+const TEST_TOKENS: Record<string, { userId: string; email: string; role: 'ADMIN' | 'SOC_LEAD' | 'ANALYST' | 'VIEWER'; orgId: string }> = {
+  'token-tenant-a': { userId: 'tenant-a', email: 'admin@a.test', role: 'ADMIN', orgId: 'org-a' },
+  'token-tenant-b': { userId: 'tenant-b', email: 'analyst@b.test', role: 'ANALYST', orgId: 'org-b' },
+  'token-sse': { userId: 'tenant-sse', email: 'analyst@sse.test', role: 'ANALYST', orgId: 'org-sse' },
+};
+
 test('2. services/api Fastify enforces auth, tenant isolation, constrained triage, policy, and audit chain', async () => {
-  const app = await createFastifyApp({ requireAuth: true, aiClient: null });
+  const app = await createFastifyApp({
+    requireAuth: true,
+    aiClient: null,
+    verifyToken: (token) => TEST_TOKENS[token] ?? null,
+    allowedOrigins: ['http://localhost:3000'],
+  });
   try {
     // Unauthenticated rejected
     const unauth = await app.inject({ method: 'GET', url: '/api/tenants' });
     assert.equal(unauth.statusCode, 401);
 
-    const headersA = { authorization: 'Bearer token-tenant-a', 'x-tenant-id': 'tenant-a', 'x-actor-role': 'ADMIN' };
-    const headersB = { authorization: 'Bearer token-tenant-b', 'x-tenant-id': 'tenant-b', 'x-actor-role': 'ANALYST' };
+    // Unverified Bearer token + spoofed x-actor-role / x-tenant-id rejected with 401
+    const spoofed = await app.inject({
+      method: 'GET',
+      url: '/api/tenants',
+      headers: { authorization: 'Bearer fake-token', 'x-tenant-id': 'tenant-a', 'x-actor-role': 'ADMIN' },
+    });
+    assert.equal(spoofed.statusCode, 401);
+
+    // Verified token ignores spoofed x-actor-role and x-tenant-id headers
+    const headersA = { authorization: 'Bearer token-tenant-a' };
+    const headersB = { authorization: 'Bearer token-tenant-b', 'x-tenant-id': 'tenant-a', 'x-actor-role': 'ADMIN' };
 
     const health = await app.inject({ method: 'GET', url: '/healthz' });
     assert.equal(health.statusCode, 200);
@@ -45,6 +65,20 @@ test('2. services/api Fastify enforces auth, tenant isolation, constrained triag
     const tenantRes = await app.inject({ method: 'GET', url: '/api/tenants', headers: headersA });
     assert.equal(tenantRes.statusCode, 200);
     assert.equal(tenantRes.json().active_tenant, 'tenant-a');
+
+    // Spoofed headers on Tenant B still resolve strictly to tenant-b / ANALYST
+    const tenantBRes = await app.inject({ method: 'GET', url: '/api/tenants', headers: headersB });
+    assert.equal(tenantBRes.statusCode, 200);
+    assert.equal(tenantBRes.json().active_tenant, 'tenant-b');
+    assert.equal(tenantBRes.json().role, 'ANALYST');
+
+    // Disallowed CORS origin is not reflected
+    const corsBad = await app.inject({
+      method: 'GET',
+      url: '/healthz',
+      headers: { origin: 'https://evil.example' },
+    });
+    assert.equal(corsBad.headers['access-control-allow-origin'], undefined);
 
     // Tenant A creates alert; Tenant B cannot see it
     const createAlert = await app.inject({
@@ -97,8 +131,23 @@ test('2. services/api Fastify enforces auth, tenant isolation, constrained triag
   }
 });
 
-test('3. services/api Fastify SSE /api/alerts/stream delivers live tenant-scoped alerts', async () => {
-  const app = await createFastifyApp({ requireAuth: false });
+test('3. services/api Fastify SSE /api/alerts/stream delivers live tenant-scoped alerts and defaults anonymous to VIEWER', async () => {
+  const anonApp = await createFastifyApp({ requireAuth: false });
+  try {
+    const anonWrite = await anonApp.inject({
+      method: 'POST',
+      url: '/api/alerts',
+      payload: { id: 'al-anon', event: 'Should be blocked' },
+    });
+    assert.equal(anonWrite.statusCode, 403);
+  } finally {
+    await anonApp.close();
+  }
+
+  const app = await createFastifyApp({
+    requireAuth: true,
+    verifyToken: (token) => TEST_TOKENS[token] ?? null,
+  });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address() as AddressInfo;
 
@@ -106,7 +155,7 @@ test('3. services/api Fastify SSE /api/alerts/stream delivers live tenant-scoped
     const received = await new Promise<string>((resolve, reject) => {
       const req = http.get(
         `http://127.0.0.1:${port}/api/alerts/stream`,
-        { headers: { 'x-tenant-id': 'tenant-sse' } },
+        { headers: { authorization: 'Bearer token-sse' } },
         (res) => {
           let buf = '';
           res.on('data', (chunk) => {
@@ -114,7 +163,7 @@ test('3. services/api Fastify SSE /api/alerts/stream delivers live tenant-scoped
             if (buf.includes('event: connected') && !buf.includes('al-sse-1')) {
               void fetch(`http://127.0.0.1:${port}/api/alerts`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'x-tenant-id': 'tenant-sse' },
+                headers: { 'Content-Type': 'application/json', authorization: 'Bearer token-sse' },
                 body: JSON.stringify({ id: 'al-sse-1', event: 'Live SSE Test Alert' }),
               });
             }

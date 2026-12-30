@@ -169,7 +169,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           avatarColor: DEMO_PROFILES[userRole]?.avatarColor || '#334d4a',
           initials: (data.name || email).slice(0, 2).toUpperCase(),
           tenantId: userId,
-          orgId: data.active_org_id ?? null,
+          orgId: data.org_id ?? data.active_org_id ?? null,
         });
       }
     } catch (err) {

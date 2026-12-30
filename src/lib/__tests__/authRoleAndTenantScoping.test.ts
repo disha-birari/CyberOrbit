@@ -4,7 +4,7 @@ import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import express from 'express';
 import { DEMO_PROFILES, ROLE_PERMISSIONS } from '../../context/AuthContext';
-import { createSupabaseAuthMiddleware, requireRole, type AuthenticatedRequest } from '../serverSecurity';
+import { createSupabaseAuthMiddleware, requireRole, type AuthenticatedRequest } from '../../../server/lib/serverSecurity';
 
 process.env.CYBERORBIT_NO_AUTOSTART = 'true';
 process.env.SUPABASE_URL = '';

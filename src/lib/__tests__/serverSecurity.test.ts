@@ -10,7 +10,7 @@ import {
   resolveIngestOwnerId,
   retrieveSimilarSecurityCases,
   stampTenantOwner,
-} from '../serverSecurity';
+} from '../../../server/lib/serverSecurity';
 
 function createMockRes() {
   const headers: Record<string, string> = {};

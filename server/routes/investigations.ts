@@ -5,7 +5,7 @@ import {
   AuthenticatedRequest,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 
 export interface SavedHuntQuery {
   id: string;

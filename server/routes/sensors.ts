@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AuthenticatedRequest, requireRole } from '../../src/lib/serverSecurity';
+import { AuthenticatedRequest, requireRole } from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 
 export function createSensorsRouter(options: {

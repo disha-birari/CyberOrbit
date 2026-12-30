@@ -33,6 +33,12 @@ export const IpHoverPreview: React.FC<IpHoverPreviewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    setData(dossierPreviewCache.get(ip) ?? null);
+    setOpen(false);
+    setLoading(false);
+  }, [ip]);
+
   const handleMouseEnter = () => {
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = setTimeout(() => {

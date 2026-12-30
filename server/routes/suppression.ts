@@ -6,7 +6,7 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { isSuppressionRuleActive, type SuppressionRule } from '../lib/suppression';

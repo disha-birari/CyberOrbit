@@ -5,6 +5,7 @@ import { Toast } from './components/Toast';
 import { LoginFormModal } from './components/LoginFormModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { EntityDossierDrawer } from './components/EntityDossierDrawer';
+import { clearIpHoverPreviewCache } from './components/IpHoverPreview';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { TimezoneProvider } from './context/TimezoneContext';
 import {
@@ -101,6 +102,10 @@ function CyberOrbitApp() {
   const [trafficAnchorMode, setTrafficAnchorMode] =
     useState<TrafficWindowAnchor>('live');
   const [clockNowMs, setClockNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    clearIpHoverPreviewCache();
+  }, [profile?.id, profile?.orgId, user?.id]);
 
   useEffect(() => {
     if (activeTab !== 'overview' || !isLiveTraffic) return;
@@ -581,6 +586,11 @@ function CyberOrbitApp() {
         text: data.reply || 'Orbit AI completed analysis.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         recommendedAction: data.recommendedAction,
+        ...(Array.isArray(data.cited_event_ids) ? { citedEventIds: data.cited_event_ids } : {}),
+        ...(typeof data.confidence === 'number' ? { confidence: data.confidence } : {}),
+        ...(typeof data.insufficient_evidence === 'boolean'
+          ? { insufficientEvidence: data.insufficient_evidence }
+          : {}),
       };
 
       setChatMessages((prev) => [...prev, botMsg]);

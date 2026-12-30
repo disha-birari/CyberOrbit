@@ -7,7 +7,7 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 
 const VALID_IMPORTANCE = new Set(['critical', 'high', 'normal', 'low']);

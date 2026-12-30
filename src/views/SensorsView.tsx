@@ -233,7 +233,7 @@ export const SensorsView: React.FC<SensorsViewProps> = ({ onTriggerToast }) => {
           </div>
           <button
             type="submit"
-            disabled={!user || tokenBusy || !permissions.canModifyData}
+            disabled={!user || tokenBusy || permissions.isReadOnly}
             className="bg-[#334d4a] hover:bg-[#253835] text-white px-5 py-2 rounded-full text-xs font-bold border-none cursor-pointer disabled:opacity-40"
           >
             {tokenBusy ? 'Generating...' : 'Generate Collector Token'}

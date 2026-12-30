@@ -104,12 +104,15 @@ class InternalDatabaseProvider(ThreatIntelProvider):
     def provider_name(self) -> str:
         return "InternalDatabase"
 
-    def sync_from_supabase(self):
+    def sync_from_supabase(self, owner_id: Optional[str] = None, limit: int = 1000):
         """Fetches indicators from Supabase threat_indicators table into local cache."""
         if not self.supabase_client:
             return
         try:
-            res = self.supabase_client.from_("threat_indicators").select("*").execute()
+            q = self.supabase_client.from_("threat_indicators").select("*")
+            if owner_id:
+                q = q.eq("owner_id", owner_id)
+            res = q.limit(max(1, int(limit))).execute()
             # Replace offline seed cache with authoritative database indicators
             self.local_cache = {}
             if res.data:

@@ -246,15 +246,27 @@ export const RulesEngineView: React.FC<RulesEngineViewProps> = ({
   };
 
   const handleMarkFalsePositive = async (alertId: string) => {
-    if (!supabase) return;
-    await supabase
-      .from('alerts')
-      .update({ status: 'DISMISSED' })
-      .eq('id', alertId);
-    setMlAlerts((prev) =>
-      prev.map((a) => (a.id === alertId ? { ...a, status: 'DISMISSED' } : a))
-    );
-    setMlMessage(`Alert ${alertId.slice(0, 8)} marked DISMISSED (False Positive feedback recorded).`);
+    try {
+      const res = await authorizedFetch('/api/ml/feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          alert_id: alertId,
+          verdict: 'FALSE_POSITIVE',
+          tuning_reason: 'Marked false positive from Rules Engine view',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMlMessage(data.error || `HTTP ${res.status} marking alert as false positive.`);
+        return;
+      }
+      setMlAlerts((prev) =>
+        prev.map((a) => (a.id === alertId ? { ...a, status: 'DISMISSED' } : a))
+      );
+      setMlMessage(`Alert ${alertId.slice(0, 8)} marked DISMISSED (False Positive feedback recorded).`);
+    } catch (err: any) {
+      setMlMessage(err?.message || 'Failed to record false positive feedback.');
+    }
   };
 
   const handleTestRegex = () => {

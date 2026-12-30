@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSseChunk } from '../alertEventStream';
-import { capRoleByTeam } from '../serverSecurity';
+import { capRoleByTeam } from '../../../server/lib/serverSecurity';
 
 process.env.CYBERORBIT_NO_AUTOSTART = 'true';
 

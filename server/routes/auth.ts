@@ -3,7 +3,7 @@ import {
   requireRole,
   resolveActiveOrgId,
   type AuthenticatedRequest,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 
 export function createAuthRouter({ supabaseServer, requireApiAuth }: { supabaseServer: any; requireApiAuth: boolean }) {
   const router = express.Router();

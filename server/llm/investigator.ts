@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { applyTenantOrOrgFilter, resolveActiveOrgId } from '../../src/lib/serverSecurity';
-import { DEFAULT_PROTECTED_ASSETS, checkProtectedAsset, type ProtectedAssetEntry } from '../lib/cidr';
+import { applyTenantOrOrgFilter, resolveActiveOrgId } from '../lib/serverSecurity';
+import { DEFAULT_PROTECTED_ASSETS, checkProtectedAsset, isValidContainmentTarget, type ProtectedAssetEntry } from '../lib/cidr';
 import { decidePolicy, deriveAutonomyFromDrift, inferActionTier, type PolicyDecision } from '../policy/engine';
 import { LlmGateway } from './gateway';
 import {
@@ -69,7 +69,7 @@ export async function gatherTenantEvidence(params: {
   ];
   const iocMatches: any[] = [];
 
-  if (supabaseClient && alertIp) {
+  if (supabaseClient && alertIp && isValidContainmentTarget(alertIp)) {
     try {
       const orgId = tenantId ? await resolveActiveOrgId(supabaseClient, tenantId) : null;
       let evQ = supabaseClient

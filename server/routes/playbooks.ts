@@ -6,7 +6,7 @@ import {
   applyTenantOrOrgFilter,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import {
   DEFAULT_PROTECTED_ASSETS,
   checkProtectedAsset,
@@ -104,7 +104,9 @@ export function createPlaybooksRouter(options: {
       if (error) return safeErrorResponse(res, 500, 'Playbook database operation failed.', error);
       return res.json({ ok: true, playbook: data });
     }
-    const found = memorySoarPlaybooks.find((p) => p.id === id);
+    const found = memorySoarPlaybooks.find(
+      (p) => p.id === id && (!req.actor?.userId || p.owner_id === req.actor.userId)
+    );
     if (!found) return res.status(404).json({ error: 'Playbook not found.' });
     Object.assign(found, patch);
     return res.json({ ok: true, playbook: found });
@@ -121,7 +123,9 @@ export function createPlaybooksRouter(options: {
       if (error) return safeErrorResponse(res, 500, 'Playbook database operation failed.', error);
       return res.json({ ok: true, id });
     }
-    const idx = memorySoarPlaybooks.findIndex((p) => p.id === id);
+    const idx = memorySoarPlaybooks.findIndex(
+      (p) => p.id === id && (!req.actor?.userId || p.owner_id === req.actor.userId)
+    );
     if (idx >= 0) memorySoarPlaybooks.splice(idx, 1);
     return res.json({ ok: true, id });
   });

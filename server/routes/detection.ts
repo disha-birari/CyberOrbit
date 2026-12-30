@@ -10,10 +10,11 @@ import {
   isOrgMember,
   requireRole,
   resolveActiveOrgId,
-} from '../../src/lib/serverSecurity';
+} from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { lookupThreatIndicator } from '../lib/threatIntelLookup';
+import { isValidContainmentTarget } from '../lib/cidr';
 import {
   createDefaultSigmaRegistry,
   runSigmaRegistryAgainstEvents,
@@ -404,10 +405,10 @@ export function createDetectionRouter(options: {
   // Unified Entity Dossier & Chronological Timeline (/api/entities/:ipOrHost)
   router.get('/entities/:ipOrHost', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const rawTarget = String(req.params.ipOrHost || '').trim();
-    const cleanTarget = rawTarget.replace(/[,%()]/g, '');
-    if (!cleanTarget) {
-      return res.status(400).json({ error: 'Invalid entity target.' });
+    if (!isValidContainmentTarget(rawTarget)) {
+      return res.status(400).json({ error: 'Invalid entity target: must be a valid IP, CIDR, or hostname.' });
     }
+    const cleanTarget = rawTarget;
 
     const requestedOrgId = typeof req.query.org_id === 'string' && req.query.org_id.trim()
       ? req.query.org_id.trim()
@@ -420,7 +421,9 @@ export function createDetectionRouter(options: {
         alerts: [],
         incidents: [],
         threatIndicators: [],
-        responseActions: memoryResponseActions.filter((a) => a.target === cleanTarget),
+        responseActions: memoryResponseActions.filter(
+          (a) => a.target === cleanTarget && (!req.actor?.userId || a.owner_id === req.actor.userId)
+        ),
       });
     }
 

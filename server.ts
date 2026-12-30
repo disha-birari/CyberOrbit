@@ -10,7 +10,7 @@ import {
   createSupabaseAuthMiddleware,
   requireRole,
   resolveActiveOrgId,
-} from './src/lib/serverSecurity';
+} from './server/lib/serverSecurity';
 import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
 import { safeErrorResponse } from './server/lib/errors';
 import { validateApiBaseline } from './server/middleware/validate';
@@ -276,8 +276,8 @@ export function createApiApp() {
   app.use('/api', createInvestigationsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createAssetsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createEvidenceRouter({ supabaseServer, requireApiAuth }));
-  app.use('/api', createMlRouter({ supabaseServer, requireApiAuth }));
-  app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth }));
+  app.use('/api', createMlRouter({ supabaseServer, requireApiAuth, persistAuditEntry }));
+  app.use('/api', createOrgsRouter({ supabaseServer, requireApiAuth, persistAuditEntry }));
   app.use('/api', createSensorsRouter({ supabaseServer, requireApiAuth }));
   app.use('/api', createPlaybooksRouter({
     supabaseServer,

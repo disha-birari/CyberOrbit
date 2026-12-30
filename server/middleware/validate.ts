@@ -3,14 +3,26 @@ import { z } from 'zod';
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function hasDangerousKeys(obj: unknown, depth = 0): boolean {
-  if (depth > 8 || obj === null || typeof obj !== 'object') return false;
-  if (Array.isArray(obj)) {
-    return obj.some((item) => hasDangerousKeys(item, depth + 1));
-  }
-  for (const key of Object.keys(obj as Record<string, unknown>)) {
-    if (DANGEROUS_KEYS.has(key)) return true;
-    if (hasDangerousKeys((obj as Record<string, unknown>)[key], depth + 1)) return true;
+function hasDangerousKeys(root: unknown): boolean {
+  if (root === null || typeof root !== 'object') return false;
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || typeof cur !== 'object') continue;
+    if (seen.has(cur as object)) continue;
+    seen.add(cur as object);
+    if (Array.isArray(cur)) {
+      for (const item of cur) {
+        if (item !== null && typeof item === 'object') stack.push(item);
+      }
+      continue;
+    }
+    for (const key of Object.keys(cur as Record<string, unknown>)) {
+      if (DANGEROUS_KEYS.has(key)) return true;
+      const val = (cur as Record<string, unknown>)[key];
+      if (val !== null && typeof val === 'object') stack.push(val);
+    }
   }
   return false;
 }

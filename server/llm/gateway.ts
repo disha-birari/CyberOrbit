@@ -165,10 +165,16 @@ export class LlmGateway {
     return true;
   }
 
-  private computeCacheKey(task: string, prompt: string, maxTokens: number): string {
+  private computeCacheKey(
+    tenantKey: string,
+    sendRaw: boolean,
+    task: string,
+    prompt: string,
+    maxTokens: number
+  ): string {
     return crypto
       .createHash('sha256')
-      .update(`${task}:${this.model}:${maxTokens}:${this.defensesEnabled}:${prompt}`)
+      .update(`${tenantKey}:${sendRaw}:${task}:${this.model}:${maxTokens}:${this.defensesEnabled}:${prompt}`)
       .digest('hex');
   }
 
@@ -217,7 +223,7 @@ export class LlmGateway {
       };
     }
 
-    const cacheKey = this.computeCacheKey(params.task, fullPrompt, maxTokens);
+    const cacheKey = this.computeCacheKey(tenantKey, sendRaw, params.task, fullPrompt, maxTokens);
     const cached = this.cache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       this.metrics.cacheHits += 1;

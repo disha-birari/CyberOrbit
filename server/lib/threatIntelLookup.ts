@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { applyTenantOrOrgFilter, resolveActiveOrgId } from '../../src/lib/serverSecurity';
+import { applyTenantOrOrgFilter, resolveActiveOrgId } from './serverSecurity';
 
 export interface ThreatFinding {
   provider: 'AbuseIPDB' | 'MISP' | 'VirusTotal' | 'AlienVaultOTX' | 'LocalVault';
@@ -210,7 +210,8 @@ export async function lookupThreatIndicator(params: {
   const vtKey = (env.VIRUSTOTAL_API_KEY || '').trim();
   if (vtKey) {
     try {
-      const vtPath = isIp ? `ip_addresses/${indicator}` : isHash ? `files/${indicator}` : `domains/${indicator}`;
+      const encodedIndicator = encodeURIComponent(indicator);
+      const vtPath = isIp ? `ip_addresses/${encodedIndicator}` : isHash ? `files/${encodedIndicator}` : `domains/${encodedIndicator}`;
       const r = await fetchFn(`https://www.virustotal.com/api/v3/${vtPath}`, {
         headers: { 'x-apikey': vtKey },
         signal: AbortSignal.timeout(6000),
