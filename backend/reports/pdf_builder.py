@@ -154,8 +154,8 @@ class SOCPDFReportBuilder:
         # 2. Date Section
         date_table = Table(
             [[
-                Paragraph("<b>REPORT TYPE:</b> " + report_type.upper().replace("_", " "), body_style),
-                Paragraph("<b>DATE:</b> " + str(report_date), ParagraphStyle("RightDate", parent=body_style, alignment=2))
+                Paragraph("<b>REPORT TYPE:</b> " + xml_escape(str(report_type).upper().replace("_", " ")), body_style),
+                Paragraph("<b>DATE:</b> " + xml_escape(str(report_date)), ParagraphStyle("RightDate", parent=body_style, alignment=2))
             ]],
             colWidths=[270, 270]
         )
@@ -317,44 +317,82 @@ class SOCPDFReportBuilder:
 
 
 # Helper fallback builder in case ReportLab is not available
+def _render_minimal_pdf(lines: list[str]) -> bytes:
+    """Render lines of text into a valid single-page PDF 1.4 document using Helvetica."""
+    def _pdf_escape(text: str) -> str:
+        safe = text.encode("latin-1", "replace").decode("latin-1")
+        return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    stream_ops = ["BT", "/F1 10 Tf", "50 750 Td", "13 TL"]
+    for i, line in enumerate(lines[:52]):
+        escaped = _pdf_escape(line[:110])
+        if i == 0:
+            stream_ops.append(f"({escaped}) Tj")
+        else:
+            stream_ops.append(f"T* ({escaped}) Tj")
+    stream_ops.append("ET")
+    content_stream = "\n".join(stream_ops).encode("latin-1")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        (
+            f"5 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
+            + content_stream
+            + b"\nendstream\nendobj\n"
+        ),
+    ]
+
+    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(buf)
+
+
 class BasicPDFReportBuilder:
-    """Fallback plain text/PDF generator if ReportLab fails."""
-    def build_pdf(self, report_type: str, data: Dict[str, Any], output_path: Optional[str] = None) -> bytes:
-        content = f"""CyberOrbit
-Security Operations Report
-Date: {data.get('date', datetime.now(timezone.utc).isoformat())}
-
-Executive Summary:
-{data.get('executive_summary', 'SOC Telemetry Analysis')}
-
-Total Events: {data.get('total_events', 12480)}
-Total Alerts: {data.get('total_alerts', 38)}
-Critical Alerts: {data.get('critical_alerts', 5)}
-High Alerts: {data.get('high_alerts', 12)}
-Incidents: {data.get('incidents_count', 4)}
-
-Top Attack Types:
-{data.get('top_attack_types', [])}
-
-Top Source IPs:
-{data.get('top_source_ips', [])}
-
-Incident Timeline:
-{data.get('incident_timeline', [])}
-
-Detection Evidence:
-{data.get('detection_evidence', 'N/A')}
-
-AI Analysis:
-{data.get('ai_analysis', 'N/A')}
-
-Response Actions:
-{data.get('response_actions', [])}
-
-Resolution:
-{data.get('resolution', 'RESOLVED')}
-"""
-        pdf_bytes = content.encode("utf-8")
+    """Fallback valid PDF 1.4 generator if ReportLab is unavailable (no fabricated metrics)."""
+    def build_pdf(self, report_type: str, data: Dict[str, Any], output_path: Optional[str] = None) -> bytes | str:
+        lines = [
+            "CyberOrbit",
+            "Security Operations Report",
+            f"Report Type: {str(report_type).upper().replace('_', ' ')}",
+            f"Date: {data.get('date', datetime.now(timezone.utc).isoformat())}",
+            "",
+            "Executive Summary:",
+            str(data.get("executive_summary", "SOC Telemetry Analysis")),
+            "",
+            f"Total Events: {data.get('total_events', 0)}",
+            f"Total Alerts: {data.get('total_alerts', 0)}",
+            f"Critical Alerts: {data.get('critical_alerts', 0)}",
+            f"High Alerts: {data.get('high_alerts', 0)}",
+            f"Incidents: {data.get('incidents_count', 0)}",
+            "",
+            f"Top Attack Types: {data.get('top_attack_types', [])}",
+            f"Top Source IPs: {data.get('top_source_ips', [])}",
+            f"Incident Timeline: {data.get('incident_timeline', [])}",
+            f"Detection Evidence: {data.get('detection_evidence', 'N/A')}",
+            f"AI Analysis: {data.get('ai_analysis', 'N/A')}",
+            f"Response Actions: {data.get('response_actions', [])}",
+            f"Resolution: {data.get('resolution', 'N/A')}",
+        ]
+        pdf_bytes = _render_minimal_pdf(lines)
         if output_path:
             with open(output_path, "wb") as f:
                 f.write(pdf_bytes)
