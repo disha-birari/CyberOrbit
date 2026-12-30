@@ -148,6 +148,8 @@ class AuditLogger:
         )
 
         self.logs_registry.insert(0, record)
+        if len(self.logs_registry) > 5_000:
+            del self.logs_registry[5_000:]
         self.sync_to_supabase(record)
 
         print(f"[AuditLogger] Recorded '{action_clean}' by '{user}' on entity '{entity}'.")

@@ -123,6 +123,7 @@ class CalibratedStackDetector:
             if (self.calibration_method == "sigmoid" or min_class_count >= 5)
             else "sigmoid"
         )
+        # Fit final calibrated GBDT on full training data for inference
         self.calibration_method = effective_method
         self.calibrated_gbdt = CalibratedClassifierCV(
             estimator=self.base_gbdt,
@@ -131,9 +132,14 @@ class CalibratedStackDetector:
         )
         self.calibrated_gbdt.fit(X, y)
 
-        # Fit uncalibrated tree model for exact TreeSHAP / SHAP explanations
-        self.tree_explainer_model = self._make_gbdt()
-        self.tree_explainer_model.fit(X, y)
+        # Reuse a fitted fold estimator from calibrated_gbdt for TreeSHAP when available
+        # (falls back to fitting an uncalibrated model only if unavailable)
+        cal_clfs = getattr(self.calibrated_gbdt, "calibrated_classifiers_", None)
+        if cal_clfs and getattr(cal_clfs[0], "estimator", None) is not None:
+            self.tree_explainer_model = cal_clfs[0].estimator
+        else:
+            self.tree_explainer_model = self._make_gbdt()
+            self.tree_explainer_model.fit(X, y)
 
         # Fit unsupervised IsolationForest on benign subset (or all if no benign)
         X_benign = X[y == 0] if np.any(y == 0) else X
@@ -145,14 +151,47 @@ class CalibratedStackDetector:
         )
         self.iso_forest.fit(X_benign)
 
-        lgbm_probs = self.calibrated_gbdt.predict_proba(X)[:, 1]
-        if_scores = self._iso_scores(X)
+        # Compute out-of-fold (OOF) predictions to avoid in-sample leakage when training stacker & choosing threshold
+        from sklearn.model_selection import StratifiedKFold
+        lgbm_oof = np.zeros(len(y), dtype=float)
+        if_oof = np.zeros(len(y), dtype=float)
+        can_oof = cv_folds >= 2 and min_class_count >= 2
+        if can_oof:
+            skf = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
+            for tr_idx, va_idx in skf.split(X, y):
+                X_tr, y_tr = X[tr_idx], y[tr_idx]
+                X_va = X[va_idx]
 
-        meta_X = np.column_stack([r_scores, lgbm_probs, if_scores])
+                fold_gbdt = self._make_gbdt()
+                fold_gbdt.fit(X_tr, y_tr)
+                lgbm_oof[va_idx] = fold_gbdt.predict_proba(X_va)[:, 1]
+
+                X_tr_benign = X_tr[y_tr == 0] if np.any(y_tr == 0) else X_tr
+                fold_iso = IsolationForest(
+                    n_estimators=100,
+                    contamination=0.05,
+                    random_state=self.random_state,
+                )
+                fold_iso.fit(X_tr_benign)
+                if_oof[va_idx] = np.clip(0.5 - fold_iso.decision_function(X_va), 0.0, 1.0)
+        else:
+            lgbm_oof = self.calibrated_gbdt.predict_proba(X)[:, 1]
+            if_oof = self._iso_scores(X)
+
+        meta_X = np.column_stack([r_scores, lgbm_oof, if_oof])
         self.stacker = LogisticRegression(random_state=self.random_state)
         self.stacker.fit(meta_X, y)
 
-        stacked_probs = self.stacker.predict_proba(meta_X)[:, 1]
+        if can_oof:
+            stacked_oof = np.zeros(len(y), dtype=float)
+            for tr_idx, va_idx in skf.split(meta_X, y):
+                fold_stacker = LogisticRegression(random_state=self.random_state)
+                fold_stacker.fit(meta_X[tr_idx], y[tr_idx])
+                stacked_oof[va_idx] = fold_stacker.predict_proba(meta_X[va_idx])[:, 1]
+            stacked_probs = stacked_oof
+        else:
+            stacked_probs = self.stacker.predict_proba(meta_X)[:, 1]
+
         budget = select_alert_budget_threshold(
             y, stacked_probs, max_false_alerts_per_day=max_false_alerts_per_day
         )
@@ -165,6 +204,7 @@ class CalibratedStackDetector:
             "samples": len(y),
             "budget": budget,
             "pr_auc": round(float(average_precision_score(y, stacked_probs)), 4),
+            "oof_evaluated": can_oof,
         }
 
     def _iso_scores(self, X: np.ndarray) -> np.ndarray:

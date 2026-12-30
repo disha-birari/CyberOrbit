@@ -660,7 +660,7 @@ test('5. Component unmount cleans up channel and ignores late query resolution',
     });
     await flushMicrotasks();
 
-    assert.equal(capturedHookState?.incidents.length, 0);
+    assert.equal((capturedHookState as ReturnType<typeof useRealtimeIncidents> | null)?.incidents.length, 0);
   } finally {
     cleanup();
   }

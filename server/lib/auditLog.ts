@@ -68,6 +68,9 @@ export function createAuditPersister(supabaseServer: any, memoryAuditLogs: any[]
       }
     }
     memoryAuditLogs.unshift(chainedEntry);
+    if (memoryAuditLogs.length > 2_000) {
+      memoryAuditLogs.length = 2_000;
+    }
   }
 
   return function persistAuditEntry(entry: Record<string, any>): Promise<void> {

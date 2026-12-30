@@ -311,16 +311,47 @@ class WazuhCollector:
 
     def watch(self, poll_interval: float = 1.0) -> None:
         logger.info(f"Watching Wazuh alerts.json: {self.log_path}")
-        self.run_once()
-        with open(self.log_path, "r", encoding="utf-8", errors="ignore") as f:
-            f.seek(0, os.SEEK_END)
-            batch: List[Dict[str, Any]] = []
+        if self.log_path.exists():
+            self.run_once()
+        batch: List[Dict[str, Any]] = []
+        f = None
+        cur_inode = None
+        try:
             while True:
+                if f is None:
+                    if not self.log_path.exists():
+                        time.sleep(poll_interval)
+                        continue
+                    try:
+                        f = open(self.log_path, "r", encoding="utf-8", errors="ignore")
+                        st = os.fstat(f.fileno())
+                        cur_inode = (st.st_dev, st.st_ino)
+                        f.seek(0, os.SEEK_END)
+                    except OSError:
+                        f = None
+                        cur_inode = None
+                        time.sleep(poll_interval)
+                        continue
+
                 line = f.readline()
                 if not line:
                     if batch:
                         self.dispatch_batch(batch)
                         batch.clear()
+                    try:
+                        st = os.stat(self.log_path)
+                        if (st.st_dev, st.st_ino) != cur_inode:
+                            logger.info(f"Log rotation detected on {self.log_path}; reopening from start.")
+                            f.close()
+                            f = open(self.log_path, "r", encoding="utf-8", errors="ignore")
+                            cur_inode = (st.st_dev, st.st_ino)
+                        elif st.st_size < f.tell():
+                            logger.info(f"Log truncation detected on {self.log_path}; resetting to start.")
+                            f.seek(0)
+                    except FileNotFoundError:
+                        f.close()
+                        f = None
+                        cur_inode = None
                     time.sleep(poll_interval)
                     continue
                 s = line.strip()
@@ -340,6 +371,9 @@ class WazuhCollector:
                 if len(batch) >= self.batch_size:
                     self.dispatch_batch(batch)
                     batch.clear()
+        finally:
+            if f is not None:
+                f.close()
 
 
 def main() -> None:

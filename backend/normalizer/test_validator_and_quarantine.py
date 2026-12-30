@@ -114,7 +114,7 @@ class TestValidatorAndQuarantine(unittest.TestCase):
             self.assertEqual(validate_telemetry_envelope(sw_env)["data"]["source"], sw_src)
 
         bus = TelemetryStreamBus(redis_url="")
-        worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=None)
+        worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=MagicMock())
         bus.publish_batch([wazuh_env])
         res = worker.process_once(count=10)
         self.assertEqual(res["quarantined"], 0)

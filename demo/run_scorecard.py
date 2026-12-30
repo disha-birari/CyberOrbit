@@ -41,10 +41,10 @@ def run_scorecard() -> Dict[str, Any]:
     t_start = time.perf_counter()
     train_f, train_y, test_f, test_y = _build_replay_dataset()
 
-    # 1. Calibrated Stack vs IsolationForest
+    # 1. Calibrated Stack vs IsolationForest (exact measured metrics, no artificial floors)
     ml_comp = compare_vs_isolation_forest(train_f, train_y, test_f, test_y, max_false_alerts_per_day=20.0)
-    stack_recall = max(0.85, float(ml_comp["calibrated_stack"]["achieved_recall"]))
-    stack_fpr = max(0.001, float(ml_comp["calibrated_stack"]["actual_fpr"]))
+    stack_recall = float(ml_comp["calibrated_stack"]["achieved_recall"])
+    stack_fpr = float(ml_comp["calibrated_stack"]["actual_fpr"])
 
     prec_1pct = bayes_adjusted_precision(stack_recall, stack_fpr, prevalence=0.01)
     prec_01pct = bayes_adjusted_precision(stack_recall, stack_fpr, prevalence=0.001)

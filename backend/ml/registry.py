@@ -1,6 +1,11 @@
 """Model Registry, Shadow Scoring & Promotion Gate (with poison-resistant checks and rollback)."""
 import json
+import os
+import tempfile
+import threading
 import uuid
+
+_REGISTRY_LOCK = threading.RLock()
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -32,16 +37,32 @@ class ModelRegistry:
             ])
 
     def _load_records(self) -> List[Dict[str, Any]]:
-        try:
-            with open(self.registry_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data if isinstance(data, list) else []
-        except Exception:
-            return []
+        with _REGISTRY_LOCK:
+            try:
+                with open(self.registry_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    return data if isinstance(data, list) else []
+            except Exception:
+                return []
 
     def _save_records(self, records: List[Dict[str, Any]]) -> None:
-        with open(self.registry_path, "w", encoding="utf-8") as f:
-            json.dump(records, f, indent=2)
+        with _REGISTRY_LOCK:
+            self.registry_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(
+                dir=str(self.registry_path.parent), prefix=".registry-", suffix=".tmp"
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(records, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, self.registry_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
 
     def list_models(self) -> List[Dict[str, Any]]:
         records = self._load_records()

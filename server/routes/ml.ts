@@ -354,8 +354,33 @@ export function createMlRouter(options: {
     }
   });
 
-  router.get('/ml/registry', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
+  router.get('/ml/registry', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
+      const ownerId = req.actor?.userId ?? null;
+      if (supabaseServer && ownerId) {
+        const { data, error } = await supabaseServer
+          .from('model_registry')
+          .select('*')
+          .eq('owner_id', ownerId)
+          .order('created_at', { ascending: false });
+        if (!error && Array.isArray(data)) {
+          if (data.length > 0) return res.json({ models: data });
+          const seedRow = {
+            owner_id: ownerId,
+            version: '1.0.0',
+            model_type: 'isolation_forest',
+            status: 'active',
+            metrics_json: { pr_auc: 0.72, recall: 0.85, sanity_fp_rate: 0.01 },
+            threshold: 0.5,
+            artifact_path: 'backend/ml/models/isolation_forest.pkl',
+            gate_reason: 'Initial baseline model',
+            promoted_by: 'system',
+            promoted_at: new Date().toISOString(),
+          };
+          const { data: inserted } = await supabaseServer.from('model_registry').insert([seedRow]).select();
+          if (Array.isArray(inserted) && inserted.length > 0) return res.json({ models: inserted });
+        }
+      }
       const models = await listRegistryModels();
       return res.json({ models });
     } catch (err: any) {
@@ -370,6 +395,31 @@ export function createMlRouter(options: {
         return res.status(400).json({ error: 'candidate_id is required.' });
       }
       const actor = req.actor?.email || 'soc-lead';
+      const ownerId = req.actor?.userId ?? null;
+      if (supabaseServer && ownerId) {
+        const { data: rows } = await supabaseServer
+          .from('model_registry')
+          .select('*')
+          .eq('owner_id', ownerId)
+          .order('created_at', { ascending: false });
+        if (Array.isArray(rows) && rows.length > 0) {
+          const cand = rows.find((r: any) => r.id === candidateId);
+          if (!cand) return res.status(404).json({ ok: false, error: 'Candidate model not found.', models: rows });
+          const nowIso = new Date().toISOString();
+          await supabaseServer.from('model_registry').update({ status: 'archived' }).eq('owner_id', ownerId).eq('status', 'active');
+          await supabaseServer
+            .from('model_registry')
+            .update({ status: 'active', promoted_by: actor, promoted_at: nowIso, gate_reason: 'Promoted by SOC Lead' })
+            .eq('id', candidateId)
+            .eq('owner_id', ownerId);
+          const { data: refreshed } = await supabaseServer
+            .from('model_registry')
+            .select('*')
+            .eq('owner_id', ownerId)
+            .order('created_at', { ascending: false });
+          return res.json({ ok: true, promoted_id: candidateId, models: refreshed || [] });
+        }
+      }
       const result = await promoteRegistryModel(candidateId, actor);
       return res.status(result.ok === false && result.error ? 404 : 200).json(result);
     } catch (err: any) {
@@ -380,6 +430,31 @@ export function createMlRouter(options: {
   router.post('/ml/rollback', requireRole(['ADMIN', 'SOC_LEAD'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     try {
       const actor = req.actor?.email || 'soc-lead';
+      const ownerId = req.actor?.userId ?? null;
+      if (supabaseServer && ownerId) {
+        const { data: rows } = await supabaseServer
+          .from('model_registry')
+          .select('*')
+          .eq('owner_id', ownerId)
+          .order('created_at', { ascending: false });
+        if (Array.isArray(rows) && rows.length > 0) {
+          const prev = rows.find((r: any) => r.status === 'archived');
+          if (!prev) return res.status(409).json({ ok: false, error: 'No archived model available for rollback.', models: rows });
+          const nowIso = new Date().toISOString();
+          await supabaseServer.from('model_registry').update({ status: 'archived' }).eq('owner_id', ownerId).eq('status', 'active');
+          await supabaseServer
+            .from('model_registry')
+            .update({ status: 'active', promoted_by: actor, promoted_at: nowIso, gate_reason: 'Rollback to previous model' })
+            .eq('id', prev.id)
+            .eq('owner_id', ownerId);
+          const { data: refreshed } = await supabaseServer
+            .from('model_registry')
+            .select('*')
+            .eq('owner_id', ownerId)
+            .order('created_at', { ascending: false });
+          return res.json({ ok: true, rolled_back_to: prev.id, models: refreshed || [] });
+        }
+      }
       const result = await rollbackRegistryModel(actor);
       return res.status(result.ok === false ? 409 : 200).json(result);
     } catch (err: any) {

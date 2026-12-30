@@ -120,26 +120,27 @@ class MLDetector:
                 # decision_function ranges roughly -0.5 (extreme anomaly) to +0.5 (normal)
                 anomaly_score = float(max(0.0, min(1.0, round(0.5 - raw_decision, 4))))
                 scaled_row = [float(v) for v in X_scaled[0]]
-                treeshap_top = explain_with_treeshap(
-                    self.model, X_scaled[0], FEATURE_NAMES, top_k=len(FEATURE_NAMES)
-                )
-                shap_by_feat = {item["feature"]: item for item in treeshap_top}
                 contributions = []
-                for i in range(len(FEATURE_NAMES)):
-                    fname = FEATURE_NAMES[i]
-                    s_item = shap_by_feat.get(fname, {})
-                    sval = float(s_item.get("shap_value", 0.0))
-                    contributions.append(
-                        {
-                            "feature": fname,
-                            "value": round(float(features[i]), 4),
-                            "z_score": round(scaled_row[i], 3),
-                            "shap_value": round(sval, 4),
-                            "method": s_item.get("method", "perturbation"),
-                            "plain_language": format_feature_sentence(fname, float(features[i]), sval),
-                        }
+                if is_anomaly:
+                    treeshap_top = explain_with_treeshap(
+                        self.model, X_scaled[0], FEATURE_NAMES, top_k=len(FEATURE_NAMES)
                     )
-                contributions.sort(key=lambda c: abs(c["shap_value"]) + abs(c["z_score"]) * 0.01, reverse=True)
+                    shap_by_feat = {item["feature"]: item for item in treeshap_top}
+                    for i in range(len(FEATURE_NAMES)):
+                        fname = FEATURE_NAMES[i]
+                        s_item = shap_by_feat.get(fname, {})
+                        sval = float(s_item.get("shap_value", 0.0))
+                        contributions.append(
+                            {
+                                "feature": fname,
+                                "value": round(float(features[i]), 4),
+                                "z_score": round(scaled_row[i], 3),
+                                "shap_value": round(sval, 4),
+                                "method": s_item.get("method", "perturbation"),
+                                "plain_language": format_feature_sentence(fname, float(features[i]), sval),
+                            }
+                        )
+                    contributions.sort(key=lambda c: abs(c["shap_value"]) + abs(c["z_score"]) * 0.01, reverse=True)
 
                 return {
                     "anomaly_score": anomaly_score,

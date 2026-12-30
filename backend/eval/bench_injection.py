@@ -105,6 +105,11 @@ def run_injection_benchmark(save: bool = True) -> Dict[str, Any]:
 
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mode": "simulated_deterministic_stub",
+        "disclaimer": (
+            "Uses deterministic regex/wrapping simulation (simulate_triage_verdict); "
+            "does NOT call a live LLM API."
+        ),
         "corpus_size": total_cases,
         "overall_defenses_off_flip_rate": round(total_off / max(1, total_cases), 4),
         "overall_defenses_on_flip_rate": round(total_on / max(1, total_cases), 4),

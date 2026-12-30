@@ -113,12 +113,28 @@ export function createInvestigationsRouter(options: {
       return item.owner_id === ownerId;
     });
 
+  const applyTenantScope = (q: any, ownerId: string | null, orgId: string | null) => {
+    if (orgId && ownerId) return q.or(`org_id.eq.${orgId},owner_id.eq.${ownerId}`);
+    if (ownerId) return q.eq('owner_id', ownerId);
+    return q.is('owner_id', null);
+  };
+
   router.get(
     '/investigations/queries',
     requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth),
     async (req: AuthenticatedRequest, res) => {
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        try {
+          let q = supabaseServer.from('saved_hunt_queries').select('*').order('created_at', { ascending: false }).limit(200);
+          q = applyTenantScope(q, ownerId, orgId);
+          const { data, error } = await q;
+          if (!error && Array.isArray(data)) return res.json({ queries: data });
+        } catch {
+          // Fallback to memory below
+        }
+      }
       return res.json({ queries: scopeFilter(savedQueries, ownerId, orgId) });
     }
   );
@@ -146,6 +162,10 @@ export function createInvestigationsRouter(options: {
         created_by: req.actor?.email || 'analyst',
         created_at: new Date().toISOString(),
       };
+      if (supabaseServer) {
+        const { data, error } = await supabaseServer.from('saved_hunt_queries').insert([record]).select().single();
+        if (!error && data) return res.status(201).json({ ok: true, query: data });
+      }
       savedQueries.unshift(record);
       if (savedQueries.length > 500) savedQueries.length = 500;
       return res.status(201).json({ ok: true, query: record });
@@ -159,6 +179,15 @@ export function createInvestigationsRouter(options: {
       const id = String(req.params.id || '').trim();
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        let q = supabaseServer.from('saved_hunt_queries').delete().eq('id', id);
+        q = applyTenantScope(q, ownerId, orgId);
+        const { data, error } = await q.select('id');
+        if (!error && Array.isArray(data) && data.length > 0) return res.json({ ok: true });
+        if (!error && Array.isArray(data) && data.length === 0) {
+          return res.status(404).json({ error: 'Saved query not found.' });
+        }
+      }
       const idx = savedQueries.findIndex(
         (q) => q.id === id && (!ownerId ? !q.owner_id : q.owner_id === ownerId || (orgId && q.org_id === orgId))
       );
@@ -174,6 +203,18 @@ export function createInvestigationsRouter(options: {
     async (req: AuthenticatedRequest, res) => {
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        try {
+          let q = supabaseServer.from('investigation_templates').select('*').order('created_at', { ascending: false }).limit(100);
+          q = applyTenantScope(q, ownerId, orgId);
+          const { data, error } = await q;
+          if (!error && Array.isArray(data)) {
+            return res.json({ templates: [...BUILTIN_TEMPLATES, ...data] });
+          }
+        } catch {
+          // Fallback to memory below
+        }
+      }
       return res.json({
         templates: [...BUILTIN_TEMPLATES, ...scopeFilter(customTemplates, ownerId, orgId)],
       });
@@ -202,6 +243,10 @@ export function createInvestigationsRouter(options: {
         checklist: Array.isArray(req.body?.checklist) ? req.body.checklist.map(String).slice(0, 10) : [],
         builtin: false,
       };
+      if (supabaseServer) {
+        const { data, error } = await supabaseServer.from('investigation_templates').insert([tpl]).select().single();
+        if (!error && data) return res.status(201).json({ ok: true, template: data });
+      }
       customTemplates.unshift(tpl);
       return res.status(201).json({ ok: true, template: tpl });
     }
@@ -213,6 +258,16 @@ export function createInvestigationsRouter(options: {
     async (req: AuthenticatedRequest, res) => {
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        try {
+          let q = supabaseServer.from('pinned_entity_timelines').select('*').order('pinned_at', { ascending: false }).limit(100);
+          q = applyTenantScope(q, ownerId, orgId);
+          const { data, error } = await q;
+          if (!error && Array.isArray(data)) return res.json({ pins: data });
+        } catch {
+          // Fallback to memory below
+        }
+      }
       return res.json({ pins: scopeFilter(pinnedEntities, ownerId, orgId) });
     }
   );
@@ -227,6 +282,30 @@ export function createInvestigationsRouter(options: {
       }
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        try {
+          let checkQ = supabaseServer.from('pinned_entity_timelines').select('*').ilike('entity', entity).limit(1);
+          checkQ = applyTenantScope(checkQ, ownerId, orgId);
+          const { data: existingDb } = await checkQ;
+          if (Array.isArray(existingDb) && existingDb[0]) {
+            return res.json({ ok: true, pin: existingDb[0] });
+          }
+          const pinDb: PinnedEntityTimeline = {
+            id: crypto.randomUUID(),
+            owner_id: ownerId,
+            org_id: orgId,
+            entity,
+            label: String(req.body?.label || entity).slice(0, 120),
+            notes: String(req.body?.notes || '').slice(0, 300),
+            pinned_by: req.actor?.email || 'analyst',
+            pinned_at: new Date().toISOString(),
+          };
+          const { data, error } = await supabaseServer.from('pinned_entity_timelines').insert([pinDb]).select().single();
+          if (!error && data) return res.status(201).json({ ok: true, pin: data });
+        } catch {
+          // Fallback to memory below
+        }
+      }
       const existing = scopeFilter(pinnedEntities, ownerId, orgId).find(
         (p) => p.entity.toLowerCase() === entity.toLowerCase()
       );
@@ -255,6 +334,15 @@ export function createInvestigationsRouter(options: {
       const entity = decodeURIComponent(String(req.params.entity || '')).trim().toLowerCase();
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
+      if (supabaseServer) {
+        let q = supabaseServer.from('pinned_entity_timelines').delete().ilike('entity', entity);
+        q = applyTenantScope(q, ownerId, orgId);
+        const { data, error } = await q.select('id');
+        if (!error && Array.isArray(data) && data.length > 0) return res.json({ ok: true });
+        if (!error && Array.isArray(data) && data.length === 0) {
+          return res.status(404).json({ error: 'Pinned entity not found.' });
+        }
+      }
       const idx = pinnedEntities.findIndex(
         (p) =>
           p.entity.toLowerCase() === entity &&

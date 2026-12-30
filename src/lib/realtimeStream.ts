@@ -42,8 +42,8 @@ export interface SupabaseQueryBuilderLike {
 export interface SupabaseClientLike {
   from: (table: string) => any;
   rpc?: (fn: string, params?: Record<string, any>) => any;
-  channel: (name: string) => RealtimeChannelLike;
-  removeChannel: (channel: RealtimeChannelLike) => Promise<unknown> | unknown;
+  channel(name: string): RealtimeChannelLike;
+  removeChannel(channel: any): Promise<unknown> | unknown;
   auth?: {
     getSession?: () => Promise<{ data: { session: unknown | null }; error?: unknown }>;
     onAuthStateChange?: (

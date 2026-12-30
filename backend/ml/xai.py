@@ -1,6 +1,9 @@
 """TreeSHAP attribution and plain-language explanation templates."""
+import weakref
 from typing import Any, Callable, Dict, List, Optional, Sequence
 import numpy as np
+
+_EXPLAINER_CACHE: "weakref.WeakKeyDictionary[Any, Any]" = weakref.WeakKeyDictionary()
 
 try:
     import shap
@@ -18,6 +21,7 @@ FEATURE_SENTENCE_TEMPLATES: Dict[str, Callable[[float, float], str]] = {
     "resp_pkts": lambda v, s: f"Inbound packet count ({v:.0f} pkts) shifted score {s:+.3f}",
     "pkts_per_sec": lambda v, s: f"High packet burst rate ({v:.1f} pkts/s) shifted risk {s:+.3f}",
     "bytes_per_sec": lambda v, s: f"Throughput rate ({v:.0f} B/s) shifted score {s:+.3f}",
+    "bytes_per_second": lambda v, s: f"Throughput rate ({v:.0f} B/s) shifted score {s:+.3f}",
     "dst_port_class": lambda v, s: f"Destination port class ({int(v)}) shifted risk {s:+.3f}",
     "is_privileged_port": lambda v, s: (
         f"Targeted privileged service port (<1024) shifted risk {s:+.3f}"
@@ -33,6 +37,12 @@ FEATURE_SENTENCE_TEMPLATES: Dict[str, Callable[[float, float], str]] = {
     "proto_udp": lambda v, s: f"UDP transport profile shifted score {s:+.3f}",
     "proto_icmp": lambda v, s: f"ICMP transport profile shifted score {s:+.3f}",
     "packets_per_sec": lambda v, s: f"Packet velocity ({v:.1f} pkts/s) shifted risk {s:+.3f}",
+    "packets_per_second": lambda v, s: f"Packet velocity ({v:.1f} pkts/s) shifted risk {s:+.3f}",
+    "connection_duration": lambda v, s: f"Connection duration ({v:.2f}s) shifted risk {s:+.3f}",
+    "destination_port": lambda v, s: f"Destination port ({int(v)}) shifted risk {s:+.3f}",
+    "unique_destination_count": lambda v, s: f"Unique destination fan-out ({int(v)} hosts) shifted risk {s:+.3f}",
+    "failed_connection_count": lambda v, s: f"Failed connection attempts ({int(v)}) shifted risk {s:+.3f}",
+    "dns_request_count": lambda v, s: f"DNS query volume ({int(v)} requests) shifted risk {s:+.3f}",
     "bytes_per_packet": lambda v, s: f"Average packet size ({v:.1f} B/pkt) shifted risk {s:+.3f}",
     "failed_login_count": lambda v, s: f"Repeated failed auth count ({v:.0f}) shifted risk {s:+.3f}",
     "unique_ports_accessed": lambda v, s: f"Port fan-out ({v:.0f} unique ports) shifted risk {s:+.3f}",
@@ -72,7 +82,13 @@ def explain_with_treeshap(
 
     if HAS_SHAP and model is not None:
         try:
-            explainer = shap.TreeExplainer(model)
+            explainer = _EXPLAINER_CACHE.get(model)
+            if explainer is None:
+                explainer = shap.TreeExplainer(model)
+                try:
+                    _EXPLAINER_CACHE[model] = explainer
+                except TypeError:
+                    pass
             raw_shap = explainer.shap_values(row)
             if isinstance(raw_shap, list):
                 raw_shap = raw_shap[-1]

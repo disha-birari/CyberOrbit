@@ -5,6 +5,7 @@ import time
 import uuid
 import hashlib
 import argparse
+from collections import deque
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -47,6 +48,8 @@ class ZeekCollector:
         if self.stream_bus is None and os.getenv("ZEEK_PUBLISH_TO_STREAM", "").lower() == "true":
             self.stream_bus = TelemetryStreamBus()
         self.ingested_hashes: Set[str] = set()
+        self._ingested_order: deque[str] = deque()
+        self._max_ingested_hashes = 50_000
         self.file_offsets: Dict[str, int] = {}
         self.supabase_client: Optional[Client] = None
 
@@ -143,6 +146,14 @@ class ZeekCollector:
                     header_offset = curr_pos
                     break
 
+            # Reset offset if file was truncated/rotated since last read
+            try:
+                file_size = file_path.stat().st_size
+                if start_offset > file_size:
+                    start_offset = 0
+            except OSError:
+                pass
+
             # Seek to start_offset or end of headers
             actual_offset = max(start_offset, header_offset if start_offset == 0 else start_offset)
             f.seek(actual_offset)
@@ -180,7 +191,11 @@ class ZeekCollector:
             if fp in self.ingested_hashes:
                 continue
 
-            self.ingested_hashes.add(fp)
+            if fp not in self.ingested_hashes:
+                self.ingested_hashes.add(fp)
+                self._ingested_order.append(fp)
+                while len(self._ingested_order) > self._max_ingested_hashes:
+                    self.ingested_hashes.discard(self._ingested_order.popleft())
             normalized_list.append(norm)
 
         return normalized_list

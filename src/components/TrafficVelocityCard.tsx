@@ -256,22 +256,23 @@ export const TrafficVelocityCard: React.FC<TrafficVelocityCardProps> = ({
                   fontWeight: '600',
                 }}
                 labelStyle={{ color: '#d49b28' }}
-                formatter={(value: any, name: string) => {
+                formatter={(value: any, name?: string | number) => {
+                  const nameStr = String(name ?? '');
                   if (value === null || value === undefined) {
-                    return ['No telemetry collected', name];
+                    return ['No telemetry collected', nameStr];
                   }
-                  if (name === 'throughputMbps') return [`${value} Mbps`, 'Throughput'];
-                  if (name === 'packetCount') return [`${value} pkts`, 'Packets'];
-                  if (name === 'flowCount') return [`${value} flows`, 'Flow Records'];
-                  if (name === 'eveEventCount') return [`${value} events`, 'EVE Events'];
-                  if (name === 'alertCount') return [`${value} alerts`, 'Alerts'];
-                  return [String(value), name];
+                  if (nameStr === 'throughputMbps') return [`${value} Mbps`, 'Throughput'];
+                  if (nameStr === 'packetCount') return [`${value} pkts`, 'Packets'];
+                  if (nameStr === 'flowCount') return [`${value} flows`, 'Flow Records'];
+                  if (nameStr === 'eveEventCount') return [`${value} events`, 'EVE Events'];
+                  if (nameStr === 'alertCount') return [`${value} alerts`, 'Alerts'];
+                  return [String(value), nameStr];
                 }}
-                labelFormatter={(label: string, payload: any[]) => {
+                labelFormatter={(label: React.ReactNode, payload?: readonly any[]) => {
                   const row = payload?.[0]?.payload as TrafficAnalyticsBucket | undefined;
                   return row
-                    ? `${label} UTC${row.hasData ? '' : ' · Missing interval'}`
-                    : `${label} UTC`;
+                    ? `${String(label ?? '')} UTC${row.hasData ? '' : ' · Missing interval'}`
+                    : `${String(label ?? '')} UTC`;
                 }}
               />
               {metricMode === 'flowsVsEvents' ? (

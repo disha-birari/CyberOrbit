@@ -7,13 +7,15 @@ from typing import Dict
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-try:
-    from dotenv import load_dotenv
-    dotenv_path = BASE_DIR / ".env"
-    if dotenv_path.exists():
-        load_dotenv(dotenv_path)
-except ImportError:
-    pass
+TEST_MODE = os.getenv("CYBERORBIT_TEST_MODE", "").strip().lower() in {"1", "true", "yes"}
+if not TEST_MODE:
+    try:
+        from dotenv import load_dotenv
+        dotenv_path = BASE_DIR / ".env"
+        if dotenv_path.exists():
+            load_dotenv(dotenv_path)
+    except ImportError:
+        pass
 
 
 _PLACEHOLDER_VALUES = {
@@ -62,12 +64,19 @@ class Settings:
     PCAP_DIR: Path = SECURITY_DATA_DIR / "pcaps"
     MODEL_DIR: Path = BASE_DIR / "backend" / "ml" / "models"
 
+    # Test Mode Flag (disables live .env/Supabase/Redis connections during unit tests)
+    TEST_MODE: bool = TEST_MODE
+
     # Supabase Credentials (Backend prefers service_role key before falling back to anon key)
-    SUPABASE_URL: str = _clean_env("SUPABASE_URL", "VITE_SUPABASE_URL")
-    SUPABASE_KEY: str = _clean_env(
-        "SUPABASE_SERVICE_ROLE_KEY",
-        "SUPABASE_KEY",
-        "VITE_SUPABASE_ANON_KEY",
+    SUPABASE_URL: str = "" if TEST_MODE else _clean_env("SUPABASE_URL", "VITE_SUPABASE_URL")
+    SUPABASE_KEY: str = (
+        ""
+        if TEST_MODE
+        else _clean_env(
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "SUPABASE_KEY",
+            "VITE_SUPABASE_ANON_KEY",
+        )
     )
 
     # Gemini AI Settings

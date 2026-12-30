@@ -96,6 +96,18 @@ export class RealtimeNetworkAnomalyDetector {
     recent.push({ tsMs, dstPort, dstIp, failed });
     if (recent.length > 500) recent.splice(0, recent.length - 500);
     state.scanWindows.set(srcIp, recent);
+    if (state.scanWindows.size > 2_000) {
+      for (const [ipKey, entries] of state.scanWindows.entries()) {
+        if (entries.length === 0 || entries[entries.length - 1].tsMs < cutoff) {
+          state.scanWindows.delete(ipKey);
+        }
+      }
+      while (state.scanWindows.size > 2_500) {
+        const oldestIp = state.scanWindows.keys().next().value;
+        if (!oldestIp) break;
+        state.scanWindows.delete(oldestIp);
+      }
+    }
 
     const distinctPorts = new Set(recent.map((r) => r.dstPort).filter((p): p is number => p !== null && p > 0));
     const distinctHosts = new Set(recent.map((r) => r.dstIp).filter((ip) => ip && ip !== '0.0.0.0'));

@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   AuthenticatedRequest,
   applyTenantOrOrgFilter,
+  issueSseStreamTicket,
   requireRole,
   resolveActiveOrgId,
   resolveIngestOwnerId,
@@ -547,6 +548,14 @@ Return a JSON object with:
   });
 
 
+
+  router.post('/alerts/stream-ticket', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), (req: AuthenticatedRequest, res) => {
+    if (!req.actor) {
+      return res.status(401).json({ error: 'Authentication required to issue SSE ticket.' });
+    }
+    const ticket = issueSseStreamTicket(req.actor, 30_000);
+    return res.json({ ticket, expires_in_seconds: 30 });
+  });
 
   router.get('/alerts/stream', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     const subscriberUserId = req.actor?.userId ? String(req.actor.userId) : null;

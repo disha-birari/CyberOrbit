@@ -247,10 +247,17 @@ class StreamTelemetryWorker:
 
         target_ind = str(alert_rec.get("ip") or alert_rec.get("source_ip") or "").strip()
         if target_ind and hasattr(self.threat_intel, "enrich_reputation"):
-            rep = self.threat_intel.enrich_reputation(target_ind, "IP")
-            if not isinstance(alert_rec.get("raw_event"), dict):
-                alert_rec["raw_event"] = {}
-            alert_rec["raw_event"]["reputation_enrichment"] = rep
+            is_public_ip = False
+            try:
+                import ipaddress
+                is_public_ip = ipaddress.ip_address(target_ind).is_global
+            except ValueError:
+                is_public_ip = False
+            if is_public_ip:
+                rep = self.threat_intel.enrich_reputation(target_ind, "IP")
+                if not isinstance(alert_rec.get("raw_event"), dict):
+                    alert_rec["raw_event"] = {}
+                alert_rec["raw_event"]["reputation_enrichment"] = rep
         return alert_rec
 
     def ingest_zeek_logs(
@@ -382,35 +389,35 @@ class StreamTelemetryWorker:
                 generated_alerts.append(alert_rec)
 
             ml_result = self.ml_detector.detect_anomaly(data)
-            if ml_result.get("is_anomaly") and float(ml_result.get("anomaly_score", 0)) >= 0.7:
-                alert_rec = {
-                    "severity": "MEDIUM",
-                    "event": "Explainable ML Telemetry Anomaly",
-                    "ip": data.get("source_ip") or "0.0.0.0",
-                    "dest_ip": data.get("destination_ip"),
-                    "protocol": data.get("protocol"),
-                    "asset": data.get("destination_ip") or "internal-asset",
-                    "timestamp": data.get("timestamp"),
-                    "detected_at": data.get("timestamp"),
-                    "status": "UNREVIEWED",
-                    "confidence": int(round(float(ml_result["anomaly_score"]) * 100)),
-                    "payload_snippet": (
-                        f"ML score={ml_result['anomaly_score']} | drivers="
-                        + ", ".join(
-                            f"{f['feature']}({f['z_score']}σ)"
-                            for f in ml_result.get("top_contributing_features", [])
-                        )
-                    ),
-                    "attack_vector": "Behavioral Anomaly (IsolationForest)",
-                    "rule_id": f"ML-{ml_result.get('model_version', '1.0')}",
-                    "rule_name": "IsolationForest Behavioral Outlier",
-                    "source": "stream-worker-ml",
-                    "shap_attributions": ml_result.get("shap_attributions", []),
-                    "raw_event": {
-                        "ml_explanation": ml_result,
-                        "shap_attributions": ml_result.get("shap_attributions", []),
+            ml_score = float(ml_result.get("anomaly_score", 0))
+            if ml_result.get("is_anomaly") and ml_score >= 0.7:
+                ml_severity = "HIGH" if ml_score >= 0.85 else "MEDIUM"
+                drivers = ", ".join(
+                    f"{f['feature']}({f['z_score']}σ)"
+                    for f in ml_result.get("top_contributing_features", [])
+                )
+                alert_rec = ThreatAlertBuilder.build_alert(
+                    {
+                        "rule_id": f"ML-{ml_result.get('model_version', '1.0')}",
+                        "rule_name": "IsolationForest Behavioral Outlier",
+                        "severity": ml_severity,
+                        "confidence": int(round(ml_score * 100)),
+                        "source_ip": data.get("source_ip") or "0.0.0.0",
+                        "destination_ip": data.get("destination_ip") or "0.0.0.0",
+                        "mitre_attack": "T1071",
+                        "evidence": f"ML score={ml_result['anomaly_score']} | drivers={drivers}",
                     },
-                }
+                    source_event=data,
+                    source_label="stream-worker-ml",
+                    ioc_matches=cached_ioc_matches,
+                )
+                alert_rec["attack_vector"] = "Behavioral Anomaly (IsolationForest)"
+                alert_rec["shap_attributions"] = ml_result.get("shap_attributions", [])
+                if not isinstance(alert_rec.get("raw_event"), dict):
+                    alert_rec["raw_event"] = {}
+                alert_rec["raw_event"]["ml_explanation"] = ml_result
+                alert_rec["raw_event"]["shap_attributions"] = ml_result.get("shap_attributions", [])
+                alert_rec["raw_event"]["ocsf_finding"] = to_ocsf_detection_finding(alert_rec)
                 if data.get("owner_id"):
                     alert_rec["owner_id"] = data["owner_id"]
                 self._enrich_with_threat_intel(alert_rec)
@@ -557,6 +564,8 @@ class StreamTelemetryWorker:
         if self.ingest_url and self.collector_token and (alerts_batch or events_batch or incidents_batch):
             import requests
             try:
+                self._sync_suppression_rules()
+                alerts_batch = self._apply_suppression_rules(alerts_batch)
                 resp = requests.post(
                     self.ingest_url,
                     headers={
@@ -730,8 +739,13 @@ class StreamTelemetryWorker:
             f"on stream '{self.stream_bus.stream_name}'"
         )
         while True:
-            stats = self.process_once()
-            if stats["processed"] == 0:
+            try:
+                stats = self.process_once()
+                if stats["processed"] == 0:
+                    time.sleep(poll_interval)
+            except Exception as err:
+                self.metrics["errors_total"] += 1
+                logger.error(f"StreamTelemetryWorker loop error (retrying): {err}")
                 time.sleep(poll_interval)
 
 

@@ -118,7 +118,10 @@ def _match_value(field_val: Any, expected: Any, modifiers: Sequence[str]) -> boo
     needle = str(expected)
     needle_low = needle.lower()
     if "re" in modifiers:
-        return bool(re.search(needle, hay, re.IGNORECASE))
+        try:
+            return bool(re.search(needle, hay, re.IGNORECASE))
+        except re.error:
+            return False
     if "contains" in modifiers:
         return needle_low in hay_low
     if "startswith" in modifiers:
@@ -169,13 +172,13 @@ def _match_selection(event: Dict[str, Any], selection: Any) -> bool:
 
 def _eval_condition(condition: str, eval_map: Dict[str, bool]) -> bool:
     expr = condition.strip() or "selection"
-    # Support "1 of selection*" / "all of selection*"
-    for quant, prefix in re.findall(r"\b(1|all)\s+of\s+([A-Za-z0-9_]+)\*", expr):
+    # Support "1 of selection*" / "all of selection*" (including hyphenated names)
+    for quant, prefix in re.findall(r"\b(1|all)\s+of\s+([A-Za-z0-9_-]+)\*", expr):
         matched = [v for k, v in eval_map.items() if k.startswith(prefix)]
         val = (any(matched) if quant == "1" else (bool(matched) and all(matched)))
         expr = expr.replace(f"{quant} of {prefix}*", "True" if val else "False", 1)
 
-    tokens = re.findall(r"\(|\)|\band\b|\bor\b|\bnot\b|[A-Za-z0-9_]+", expr)
+    tokens = re.findall(r"\(|\)|\band\b|\bor\b|\bnot\b|[A-Za-z0-9_-]+", expr)
     py_tokens: List[str] = []
     for tok in tokens:
         low = tok.lower()

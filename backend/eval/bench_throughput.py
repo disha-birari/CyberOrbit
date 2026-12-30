@@ -24,20 +24,20 @@ def _percentile(sorted_vals: List[float], pct: float) -> float:
 
 def _make_event(idx: int) -> Dict[str, Any]:
     return {
-        "event_id": f"bench-{idx}",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "source_ip": f"198.51.100.{(idx % 200) + 1}",
-        "destination_ip": f"10.0.0.{(idx % 20) + 1}",
-        "source_port": 40000 + (idx % 1000),
-        "destination_port": 22 if idx % 10 == 0 else 443,
-        "protocol": "TCP",
-        "bytes_in": 450 + (idx % 500),
-        "bytes_out": 1200 + (idx % 800),
-        "packets_in": 6,
-        "packets_out": 10,
+        "uid": f"bench-{idx}",
+        "ts": time.time(),
+        "id.orig_h": f"198.51.100.{(idx % 200) + 1}",
+        "id.resp_h": f"10.0.0.{(idx % 20) + 1}",
+        "id.orig_p": 40000 + (idx % 1000),
+        "id.resp_p": 22 if idx % 10 == 0 else 443,
+        "proto": "tcp",
+        "orig_bytes": 450 + (idx % 500),
+        "resp_bytes": 1200 + (idx % 800),
+        "orig_pkts": 6,
+        "resp_pkts": 10,
         "duration": 0.12,
         "event_type": "conn",
-        "source": "zeek",
+        "_path": "conn",
     }
 
 

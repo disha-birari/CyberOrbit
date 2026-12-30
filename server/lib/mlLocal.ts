@@ -60,9 +60,31 @@ async function ensureRegistryRecords(registryPath = REGISTRY_PATH): Promise<Mode
   return initial;
 }
 
+const registryLocks = new Map<string, Promise<unknown>>();
+
+async function withRegistryLock<T>(registryPath: string, fn: () => Promise<T>): Promise<T> {
+  const key = path.resolve(registryPath);
+  const prev = registryLocks.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  registryLocks.set(
+    key,
+    next.finally(() => {
+      if (registryLocks.get(key) === next) {
+        registryLocks.delete(key);
+      }
+    })
+  );
+  return next;
+}
+
 async function saveRegistryRecords(records: ModelRegistryRecord[], registryPath = REGISTRY_PATH) {
-  await fs.mkdir(path.dirname(registryPath), { recursive: true });
-  await fs.writeFile(registryPath, JSON.stringify(records, null, 2), 'utf8');
+  return withRegistryLock(registryPath, async () => {
+    const dir = path.dirname(registryPath);
+    await fs.mkdir(dir, { recursive: true });
+    const tmpPath = path.join(dir, `.registry-${crypto.randomUUID()}.tmp`);
+    await fs.writeFile(tmpPath, JSON.stringify(records, null, 2), 'utf8');
+    await fs.rename(tmpPath, registryPath);
+  });
 }
 
 export async function listRegistryModels(registryPath = REGISTRY_PATH): Promise<ModelRegistryRecord[]> {

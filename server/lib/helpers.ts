@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 export function isSafeRegexPattern(pattern: string): { safe: boolean; reason?: string } {
@@ -100,7 +102,7 @@ function isPrivateOrBlockedIp(ip: string): boolean {
 
 export async function validateExternalTaxiiUrl(
   rawUrl: string
-): Promise<{ ok: true; url: URL } | { ok: false; reason: string }> {
+): Promise<{ ok: true; url: URL; pinnedAddress: string; pinnedFamily: 4 | 6 } | { ok: false; reason: string }> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -126,11 +128,13 @@ export async function validateExternalTaxiiUrl(
     return { ok: false, reason: 'TAXII host is not in TAXII_ALLOWED_HOSTS.' };
   }
 
-  if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
-    if (isPrivateOrBlockedIp(host)) {
+  const bareHost = host.replace(/^\[|\]$/g, '');
+  const ipVer = net.isIP(bareHost);
+  if (ipVer === 4 || ipVer === 6) {
+    if (isPrivateOrBlockedIp(bareHost)) {
       return { ok: false, reason: 'Blocked private or link-local TAXII IP.' };
     }
-    return { ok: true, url: parsed };
+    return { ok: true, url: parsed, pinnedAddress: bareHost, pinnedFamily: ipVer };
   }
 
   try {
@@ -138,9 +142,60 @@ export async function validateExternalTaxiiUrl(
     if (!resolved.length || resolved.some((r) => isPrivateOrBlockedIp(r.address))) {
       return { ok: false, reason: 'TAXII hostname resolves to a blocked private/internal IP.' };
     }
+    const primary = resolved[0];
+    const family: 4 | 6 = primary.family === 6 ? 6 : 4;
+    return { ok: true, url: parsed, pinnedAddress: primary.address, pinnedFamily: family };
   } catch {
     return { ok: false, reason: 'Unable to resolve TAXII hostname.' };
   }
+}
 
-  return { ok: true, url: parsed };
+/**
+ * Performs an HTTP(S) GET request pinned to the exact validated IP address
+ * to prevent DNS-rebinding TOCTOU attacks while preserving TLS SNI.
+ */
+export function fetchWithPinnedIp(
+  url: URL,
+  pinnedAddress: string,
+  pinnedFamily: 4 | 6,
+  headers: Record<string, string> = {},
+  timeoutMs = 10_000
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const client = url.protocol === 'https:' ? https : http;
+    const req = client.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        headers: {
+          Host: url.host,
+          ...headers,
+        },
+        lookup: (_hostname, _opts, cb) => {
+          cb(null, pinnedAddress, pinnedFamily);
+        },
+        ...(url.protocol === 'https:' ? { servername: url.hostname } : {}),
+        timeout: timeoutMs,
+      },
+      (resp) => {
+        const status = resp.statusCode || 500;
+        if (status >= 300 && status < 400) {
+          resp.resume();
+          reject(new Error(`Redirects are blocked on TAXII fetch (HTTP ${status}).`));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        resp.on('data', (chunk: Buffer) => chunks.push(chunk));
+        resp.on('end', () => resolve({ status, body: Buffer.concat(chunks).toString('utf8') }));
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('TAXII fetch timed out.'));
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }

@@ -5,6 +5,7 @@ import logging
 import os
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -51,6 +52,17 @@ class EbpfTetragonCollector:
         ).strip() or None
         self.stream_bus = stream_bus
         self.seen_ids: Set[str] = set()
+        self._seen_order: deque[str] = deque()
+        self._max_seen_ids = 50_000
+
+    def _remember_seen_id(self, event_id: str) -> None:
+        if event_id in self.seen_ids:
+            return
+        self.seen_ids.add(event_id)
+        self._seen_order.append(event_id)
+        while len(self._seen_order) > self._max_seen_ids:
+            old = self._seen_order.popleft()
+            self.seen_ids.discard(old)
 
     @staticmethod
     def _normalize_ts(ts_raw: Any) -> str:
@@ -88,7 +100,10 @@ class EbpfTetragonCollector:
 
             binary = str(proc.get("binary") or "unknown")
             arguments = str(proc.get("arguments") or "")
-            pid = int(proc.get("pid") or 0)
+            try:
+                pid = int(proc.get("pid") or 0)
+            except (TypeError, ValueError):
+                pid = 0
             uid = proc.get("uid")
             parent_bin = str(parent.get("binary") or "unknown")
 
@@ -166,7 +181,10 @@ class EbpfTetragonCollector:
             dest_port = sock_arg.get("dport")
             proto = str(sock_arg.get("protocol") or "IPPROTO_TCP").replace("IPPROTO_", "")
             binary = str(proc.get("binary") or "unknown")
-            pid = int(proc.get("pid") or 0)
+            try:
+                pid = int(proc.get("pid") or 0)
+            except (TypeError, ValueError):
+                pid = 0
 
             event_id = self._deterministic_id(
                 f"ebpf_sock_{ts}_{node_name}_{pid}_{src_ip}_{dest_ip}_{dest_port}",
@@ -213,7 +231,7 @@ class EbpfTetragonCollector:
                     rec_id = item["data"]["id"]
                     if rec_id in self.seen_ids:
                         continue
-                    self.seen_ids.add(rec_id)
+                    self._remember_seen_id(rec_id)
                     normalized.append(item)
         return normalized
 
@@ -264,12 +282,43 @@ class EbpfTetragonCollector:
 
     def watch(self, poll_interval: float = 1.0) -> None:
         logger.info(f"Watching Tetragon eBPF telemetry at {self.log_path}")
-        self.run_once()
-        with open(self.log_path, "r", encoding="utf-8", errors="ignore") as f:
-            f.seek(0, os.SEEK_END)
+        if self.log_path.exists():
+            self.run_once()
+        f = None
+        cur_inode = None
+        try:
             while True:
+                if f is None:
+                    if not self.log_path.exists():
+                        time.sleep(poll_interval)
+                        continue
+                    try:
+                        f = open(self.log_path, "r", encoding="utf-8", errors="ignore")
+                        st = os.fstat(f.fileno())
+                        cur_inode = (st.st_dev, st.st_ino)
+                        f.seek(0, os.SEEK_END)
+                    except OSError:
+                        f = None
+                        cur_inode = None
+                        time.sleep(poll_interval)
+                        continue
+
                 line = f.readline()
                 if not line:
+                    try:
+                        st = os.stat(self.log_path)
+                        if (st.st_dev, st.st_ino) != cur_inode:
+                            logger.info(f"Log rotation detected on {self.log_path}; reopening from start.")
+                            f.close()
+                            f = open(self.log_path, "r", encoding="utf-8", errors="ignore")
+                            cur_inode = (st.st_dev, st.st_ino)
+                        elif st.st_size < f.tell():
+                            logger.info(f"Log truncation detected on {self.log_path}; resetting to start.")
+                            f.seek(0)
+                    except FileNotFoundError:
+                        f.close()
+                        f = None
+                        cur_inode = None
                     time.sleep(poll_interval)
                     continue
                 s = line.strip()
@@ -281,8 +330,11 @@ class EbpfTetragonCollector:
                     continue
                 item = self.normalize_tetragon_event(raw)
                 if item and item["data"]["id"] not in self.seen_ids:
-                    self.seen_ids.add(item["data"]["id"])
+                    self._remember_seen_id(item["data"]["id"])
                     self.publish_or_ingest([item])
+        finally:
+            if f is not None:
+                f.close()
 
 
 def main() -> None:

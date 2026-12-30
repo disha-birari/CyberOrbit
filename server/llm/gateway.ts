@@ -162,6 +162,28 @@ export class LlmGateway {
     }
     recent.push(now);
     this.callTimestampsByTenant.set(tenantKey, recent);
+    if (this.callTimestampsByTenant.size > 500) {
+      for (const [k, tsList] of this.callTimestampsByTenant.entries()) {
+        const active = tsList.filter((ts) => ts >= cutoff);
+        if (active.length === 0) this.callTimestampsByTenant.delete(k);
+        else this.callTimestampsByTenant.set(k, active);
+      }
+      while (this.callTimestampsByTenant.size > 1000) {
+        const oldest = this.callTimestampsByTenant.keys().next().value;
+        if (!oldest) break;
+        this.callTimestampsByTenant.delete(oldest);
+      }
+    }
+    if (this.cache.size > 500) {
+      for (const [k, entry] of this.cache.entries()) {
+        if (entry.expiresAt <= now) this.cache.delete(k);
+      }
+      while (this.cache.size > 1000) {
+        const oldest = this.cache.keys().next().value;
+        if (!oldest) break;
+        this.cache.delete(oldest);
+      }
+    }
     return true;
   }
 

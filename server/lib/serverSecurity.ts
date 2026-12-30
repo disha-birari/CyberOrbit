@@ -75,6 +75,26 @@ export interface SupabaseAuthVerifierClient {
   from: (table: string) => any;
 }
 
+const sseTicketStore = new Map<string, { actor: AuthenticatedApiActor; expiresAt: number }>();
+
+export function issueSseStreamTicket(actor: AuthenticatedApiActor, ttlMs = 30_000): string {
+  const now = Date.now();
+  for (const [k, v] of sseTicketStore.entries()) {
+    if (v.expiresAt <= now) sseTicketStore.delete(k);
+  }
+  const ticket = `sse_${crypto.randomBytes(24).toString('hex')}`;
+  sseTicketStore.set(ticket, { actor, expiresAt: now + ttlMs });
+  return ticket;
+}
+
+export function consumeSseStreamTicket(ticket: string): AuthenticatedApiActor | null {
+  const entry = sseTicketStore.get(ticket);
+  if (!entry) return null;
+  sseTicketStore.delete(ticket);
+  if (entry.expiresAt <= Date.now()) return null;
+  return entry.actor;
+}
+
 export function createSupabaseAuthMiddleware(options: {
   supabaseClient: SupabaseAuthVerifierClient | null;
   requireAuth: boolean;
@@ -88,11 +108,19 @@ export function createSupabaseAuthMiddleware(options: {
   ) {
     const authHeader = String(req.headers?.authorization || '');
     const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
-    const queryToken =
-      req.path === '/alerts/stream' && typeof req.query?.token === 'string'
-        ? req.query.token.trim()
+    const sseTicket =
+      req.path === '/alerts/stream' && typeof req.query?.ticket === 'string'
+        ? req.query.ticket.trim()
         : '';
-    const token = hasBearer ? authHeader.slice(7).trim() : queryToken;
+    if (sseTicket) {
+      const ticketActor = consumeSseStreamTicket(sseTicket);
+      if (!ticketActor) {
+        return res.status(401).json({ error: 'Invalid or expired SSE stream ticket.' });
+      }
+      req.actor = ticketActor;
+      return next();
+    }
+    const token = hasBearer ? authHeader.slice(7).trim() : '';
 
     const collectorTokenHeader = req.headers?.['x-collector-token'];
     const hasCollectorToken = Boolean(
@@ -417,8 +445,8 @@ export async function resolveIngestOwnerId(params: {
 
 export function stampTenantOwner<T extends Record<string, any>>(
   records: T[],
-  ownerId: string
-): Array<T & { owner_id: string }> {
+  ownerId: string | null
+): Array<T & { owner_id: string | null }> {
   return records
     .filter((r) => r && typeof r === 'object')
     .map((r) => ({ ...r, owner_id: ownerId }));

@@ -208,11 +208,13 @@ export const PriorityTriageStream: React.FC<PriorityTriageStreamProps> = ({
         alert={selectedAnomaly}
         onClose={() => setSelectedAlertId(null)}
         onTransitionStatus={
-          onTransitionStatus ??
-          (async (id) => {
-            onReviewAnomaly(id);
-            return { ok: true };
-          })
+          onTransitionStatus
+            ? (alertItem, nextStatus, reason) =>
+                onTransitionStatus(alertItem.id, nextStatus, reason)
+            : async (alertItem) => {
+                onReviewAnomaly(alertItem.id);
+                return { ok: true };
+              }
         }
         onReloadAlerts={onReloadAlerts}
         onTriggerToast={onTriggerToast ?? (() => {})}

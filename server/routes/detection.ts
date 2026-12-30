@@ -23,7 +23,7 @@ import {
 import { computeDetectionCoverage } from '../lib/detectionCoverage';
 import { buildIncidentCaseTimeline } from '../lib/caseTimeline';
 import { buildAccuracyReport } from '../lib/accuracyReport';
-import { validateExternalTaxiiUrl } from '../lib/helpers';
+import { fetchWithPinnedIp, validateExternalTaxiiUrl } from '../lib/helpers';
 import type { LlmGateway } from '../llm/gateway';
 import { runGroundedInvestigation } from '../llm/investigator';
 
@@ -112,26 +112,81 @@ export function createDetectionRouter(options: {
     return res.json(result);
   });
 
-  // Sigma Rule Registry (each rule has testCase, owner, lastFiredAt, healthStatus)
-  let sigmaRegistry = createDefaultSigmaRegistry();
+  // Per-tenant Sigma Rule Registry (DB-backed via public.sigma_rule_registry when Supabase is configured)
+  const fallbackSigmaRegistry = createDefaultSigmaRegistry();
 
-  router.get('/rules/sigma', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
-    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
-    return res.json({ rules: sigmaRegistry });
+  async function loadTenantSigmaRegistry(ownerId: string | null) {
+    if (!supabaseServer || !ownerId) {
+      return fallbackSigmaRegistry.map(verifySigmaRuleTestCase);
+    }
+    try {
+      const { data, error } = await supabaseServer
+        .from('sigma_rule_registry')
+        .select('*')
+        .eq('owner_id', ownerId);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map((row: any) =>
+          verifySigmaRuleTestCase({
+            ...(row.rule_payload || {}),
+            id: row.rule_id,
+            title: row.title,
+            level: row.level,
+            owner: row.owner,
+            lastFiredAt: row.last_fired_at,
+            healthStatus: row.health_status,
+            testCase: row.test_case,
+          })
+        );
+      }
+      const seeded = createDefaultSigmaRegistry().map(verifySigmaRuleTestCase);
+      await saveTenantSigmaRegistry(ownerId, null, seeded);
+      return seeded;
+    } catch {
+      return fallbackSigmaRegistry.map(verifySigmaRuleTestCase);
+    }
+  }
+
+  async function saveTenantSigmaRegistry(ownerId: string | null, orgId: string | null, rules: any[]) {
+    if (!supabaseServer || !ownerId) return;
+    try {
+      const rows = rules.map((r) => ({
+        owner_id: ownerId,
+        org_id: orgId,
+        rule_id: r.id,
+        title: r.title,
+        level: r.level,
+        owner: r.owner,
+        last_fired_at: r.lastFiredAt || null,
+        health_status: r.healthStatus,
+        test_case: r.testCase || {},
+        rule_payload: r,
+        updated_at: new Date().toISOString(),
+      }));
+      await supabaseServer.from('sigma_rule_registry').upsert(rows, { onConflict: 'owner_id,rule_id' });
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  router.get('/rules/sigma', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rules = await loadTenantSigmaRegistry(req.actor?.userId ?? null);
+    return res.json({ rules });
   });
 
   // Tested Detection Coverage (Collected vs Tagged vs Tested) + Silent-Rule Monitoring
-  router.get('/detection/coverage', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (_req: AuthenticatedRequest, res) => {
-    sigmaRegistry = sigmaRegistry.map(verifySigmaRuleTestCase);
-    return res.json(computeDetectionCoverage({ sigmaRegistry }));
+  router.get('/detection/coverage', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const rules = await loadTenantSigmaRegistry(req.actor?.userId ?? null);
+    return res.json(computeDetectionCoverage({ sigmaRegistry: rules }));
   });
 
   router.post('/rules/sigma/run', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
+    const ownerId = req.actor?.userId ?? null;
+    const currentRules = await loadTenantSigmaRegistry(ownerId);
     let events: Array<Record<string, unknown>> = Array.isArray(req.body?.events) ? req.body.events : [];
     if (events.length === 0 && supabaseServer) {
       try {
         let q = supabaseServer.from('network_events').select('*').order('timestamp', { ascending: false }).limit(50);
-        if (req.actor?.userId) q = q.eq('owner_id', req.actor.userId);
+        if (ownerId) q = q.eq('owner_id', ownerId);
         const { data } = await q;
         if (Array.isArray(data)) events = data;
       } catch {
@@ -140,16 +195,20 @@ export function createDetectionRouter(options: {
     }
     if (events.length === 0) {
       // Run against each rule's positive + negative test events when no external batch is provided
-      events = sigmaRegistry.flatMap((r) => [r.testCase.positiveEvent, r.testCase.negativeEvent]);
+      events = currentRules.flatMap((r) => [r.testCase.positiveEvent, r.testCase.negativeEvent]);
     }
-    const result = runSigmaRegistryAgainstEvents(sigmaRegistry, events);
-    sigmaRegistry = result.updatedRegistry;
+    const result = runSigmaRegistryAgainstEvents(currentRules, events);
+    if (supabaseServer && ownerId) {
+      await saveTenantSigmaRegistry(ownerId, null, result.updatedRegistry);
+    } else {
+      fallbackSigmaRegistry.splice(0, fallbackSigmaRegistry.length, ...result.updatedRegistry);
+    }
     return res.json({
       total_events: events.length,
       total_matches: result.matches.length,
       fired_rule_ids: result.firedRuleIds,
       matches: result.matches,
-      rules: sigmaRegistry,
+      rules: result.updatedRegistry,
     });
   });
 
@@ -301,7 +360,8 @@ export function createDetectionRouter(options: {
         ];
     }
 
-    const evalRes = runSigmaRegistryAgainstEvents(sigmaRegistry, labelledEvents);
+    const evalSigmaRegistry = await loadTenantSigmaRegistry(req.actor?.userId ?? null);
+    const evalRes = runSigmaRegistryAgainstEvents(evalSigmaRegistry, labelledEvents);
     const matchedIds = new Set(evalRes.matches.map((m) => m.eventId));
     const report = buildAccuracyReport(labelledEvents, matchedIds);
     const { attacks_caught: tp, false_alarms: fp, attacks_missed: fn, benign_cleared: tn, precision, recall, f1 } = report;
@@ -361,15 +421,17 @@ export function createDetectionRouter(options: {
       if (urlCheck.ok === false) {
         return res.status(400).json({ error: urlCheck.reason });
       }
-      const taxiiResp = await fetch(urlCheck.url.toString(), {
-        headers: { Accept: 'application/taxii+json;version=2.1, application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!taxiiResp.ok) {
+      const taxiiResp = await fetchWithPinnedIp(
+        urlCheck.url,
+        urlCheck.pinnedAddress,
+        urlCheck.pinnedFamily,
+        { Accept: 'application/taxii+json;version=2.1, application/json' },
+        10_000
+      );
+      if (taxiiResp.status < 200 || taxiiResp.status >= 300) {
         return res.status(502).json({ error: `TAXII endpoint returned HTTP ${taxiiResp.status}` });
       }
-      const bundle: any = await taxiiResp.json();
+      const bundle: any = JSON.parse(taxiiResp.body || '{}');
       const ownerId = req.actor?.userId ?? null;
 
       const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';

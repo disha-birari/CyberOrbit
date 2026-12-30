@@ -290,9 +290,14 @@ class DetectionRules:
 
             # Track unique destination ports per source IP (for Port Scanning - Rule 3)
             if dest_port is not None:
-                if src_ip not in ip_dest_ports:
-                    ip_dest_ports[src_ip] = set()
-                ip_dest_ports[src_ip].add(int(dest_port))
+                try:
+                    port_int = int(dest_port)
+                except (TypeError, ValueError):
+                    port_int = None
+                if port_int is not None:
+                    if src_ip not in ip_dest_ports:
+                        ip_dest_ports[src_ip] = set()
+                    ip_dest_ports[src_ip].add(port_int)
 
             # Track failed connection attempts (for Repeated Failed Connections - Rule 4)
             app = str(ev.get("application") or "").lower()

@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import MagicMock
 from pathlib import Path
 
 from backend.collector.ebpf_collector import EbpfTetragonCollector
@@ -61,7 +62,7 @@ class TestEbpfCliAndStreamWorker(unittest.TestCase):
             self.assertEqual(ingest_summary["alerts"], 1)
             self.assertEqual(ingest_summary["network_events"], 1)
 
-            worker = StreamTelemetryWorker(stream_bus=bus)
+            worker = StreamTelemetryWorker(stream_bus=bus, supabase_client=MagicMock())
             worker_summary = worker.process_once(count=10)
             self.assertEqual(worker_summary["processed"], 2)
             self.assertGreaterEqual(worker_summary["alerts_generated"], 1)

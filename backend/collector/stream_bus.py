@@ -107,7 +107,10 @@ class TelemetryStreamBus:
                 for msg_id, fields in messages:
                     raw = fields.get("payload")
                     if raw:
-                        results.append((msg_id, json.loads(raw)))
+                        try:
+                            results.append((msg_id, json.loads(raw)))
+                        except json.JSONDecodeError as err:
+                            logger.warning(f"Skipping malformed stream payload for msg_id={msg_id}: {err}")
             return results
 
         batch: List[Tuple[str, Dict[str, Any]]] = []
@@ -153,9 +156,13 @@ class TelemetryStreamBus:
                 for msg_id, fields in messages:
                     raw = fields.get("payload") if isinstance(fields, dict) else None
                     if raw:
-                        results.append((msg_id, json.loads(raw)))
+                        try:
+                            results.append((msg_id, json.loads(raw)))
+                        except json.JSONDecodeError as err:
+                            logger.warning(f"Skipping malformed reclaimed payload for msg_id={msg_id}: {err}")
                 return results
-            except Exception:
+            except Exception as err:
+                logger.warning(f"reclaim_pending failed: {err}")
                 return []
 
         now = time.time()

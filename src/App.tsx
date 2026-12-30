@@ -716,7 +716,14 @@ function CyberOrbitApp() {
             anomalies={filteredAnomalies}
             onReviewAnomaly={handleReviewAnomaly}
             onAnalyzePayload={handleAnalyzePayload}
-            onTransitionStatus={alertsStream.transitionAlertStatus}
+            onTransitionStatus={(alertId, newStatus, reason) =>
+              alertsStream.transitionAlertStatus({
+                alertId,
+                newStatus,
+                reason,
+                actor: { role, email: profile?.email, name: profile?.name },
+              })
+            }
             onReloadAlerts={alertsStream.reload}
             onTriggerToast={triggerToast}
             alertsLoading={alertsStream.loading}

@@ -702,6 +702,10 @@ export function createResponseRouter(options: {
       }
     }
 
+    if (!record) {
+      return res.status(404).json({ error: 'Response action record not found.' });
+    }
+
     let soarDispatched = false;
     if (decision === 'APPROVED') {
       const act = String(record.action).toUpperCase();
@@ -819,14 +823,18 @@ export function createResponseRouter(options: {
         let expUpd = supabaseServer
           .from('response_actions')
           .update({ status: 'EXPIRED' })
-          .eq('id', rec.id);
+          .eq('id', rec.id)
+          .in('status', ['SIMULATED', 'EXECUTED', 'APPROVED']);
         if (rec.owner_id) expUpd = expUpd.eq('owner_id', rec.owner_id);
-        const { error: expErr } = await expUpd;
+        const { data: expRows, error: expErr } = await expUpd.select();
         if (expErr) {
           console.error(
             `[TTL Sweeper] Failed to mark response_actions ${rec.id} as EXPIRED:`,
             expErr.message || expErr
           );
+          continue;
+        }
+        if (Array.isArray(expRows) && expRows.length === 0) {
           continue;
         }
         const { error: unblockErr } = await supabaseServer.from('response_actions').insert([unblockRecord]);
@@ -837,6 +845,7 @@ export function createResponseRouter(options: {
           );
         }
       } else {
+        if (String(rec.status).toUpperCase() === 'EXPIRED') continue;
         rec.status = 'EXPIRED';
         memoryResponseActions.unshift(unblockRecord);
       }

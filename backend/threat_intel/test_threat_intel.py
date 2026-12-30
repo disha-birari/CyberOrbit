@@ -34,7 +34,10 @@ class DummyCustomProvider(ThreatIntelProvider):
 
 class TestThreatIntelligenceAbstraction(unittest.TestCase):
     def setUp(self):
-        self.matcher = ThreatIntelMatcher()
+        provider = InternalDatabaseProvider()
+        provider.supabase_client = None
+        provider.local_cache = dict(InternalDatabaseProvider.DEFAULT_SEED_INDICATORS)
+        self.matcher = ThreatIntelMatcher(providers=[provider])
 
     def test_source_ip_match(self):
         """Verify matching malicious source IP increases risk score and attaches evidence"""
