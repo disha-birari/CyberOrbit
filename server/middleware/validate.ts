@@ -22,12 +22,16 @@ function hasDangerousKeys(obj: unknown, depth = 0): boolean {
  *  - Ensures POST/PUT/PATCH bodies are JSON objects (or array on /wazuh/alerts)
  */
 export function validateApiBaseline(req: Request, res: Response, next: NextFunction) {
-  const rawQuery = req.originalUrl.split('?')[1] || '';
+  const [rawPath, rawQuery = ''] = req.originalUrl.split('?');
   if (rawQuery.length > 2048) {
     return res.status(400).json({ error: 'Query string exceeds maximum allowed length (2048 chars).' });
   }
 
-  if (/[\x00-\x1f\x7f]/.test(req.path) || req.path.includes('..')) {
+  if (
+    /[\x00-\x1f\x7f]/.test(req.path) ||
+    req.path.includes('..') ||
+    /%0[0-9a-f]|%1[0-9a-f]|%7f|%2e%2e/i.test(rawPath)
+  ) {
     return res.status(400).json({ error: 'Invalid characters or traversal sequence in API path.' });
   }
 

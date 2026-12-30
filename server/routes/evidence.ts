@@ -16,6 +16,8 @@ const VALID_EVIDENCE_KINDS = new Set([
   'screenshot_ref',
   'command_output',
 ]);
+const MAX_SUMMARY_LENGTH = 2000;
+const MAX_REFERENCE_LENGTH = 500;
 
 export interface EvidenceRouterDeps {
   supabaseServer: SupabaseClient | null;
@@ -95,6 +97,18 @@ export function createEvidenceRouter({ supabaseServer, requireApiAuth }: Evidenc
         if (!trimmedSummary) {
           return res.status(400).json({ error: 'summary is required.' });
         }
+        if (trimmedSummary.length > MAX_SUMMARY_LENGTH) {
+          return res.status(400).json({
+            error: `summary must be at most ${MAX_SUMMARY_LENGTH} characters.`,
+          });
+        }
+
+        const trimmedReference = typeof reference === 'string' ? reference.trim() : '';
+        if (trimmedReference.length > MAX_REFERENCE_LENGTH) {
+          return res.status(400).json({
+            error: `reference must be at most ${MAX_REFERENCE_LENGTH} characters.`,
+          });
+        }
 
         const normalizedKind = String(kind || 'note').trim().toLowerCase();
         if (!VALID_EVIDENCE_KINDS.has(normalizedKind)) {
@@ -120,7 +134,7 @@ export function createEvidenceRouter({ supabaseServer, requireApiAuth }: Evidenc
           owner_id: userId ?? owned.owner_id ?? null,
           kind: normalizedKind,
           summary: trimmedSummary,
-          reference: typeof reference === 'string' ? reference.trim() : '',
+          reference: trimmedReference,
           added_by: String(addedBy),
         };
 
@@ -134,6 +148,46 @@ export function createEvidenceRouter({ supabaseServer, requireApiAuth }: Evidenc
         return res.status(201).json({ ok: true, item: data });
       } catch (err: any) {
         return safeErrorResponse(res, 500, 'Failed to add incident evidence.', err);
+      }
+    },
+  );
+
+  router.delete(
+    '/incidents/:id/evidence/:evidenceId',
+    requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth),
+    async (req: AuthenticatedRequest, res) => {
+      if (!supabaseServer) {
+        return res.status(503).json({ error: 'Supabase server client not configured.' });
+      }
+      try {
+        const incidentId = String(req.params.id || '').trim();
+        const evidenceId = String(req.params.evidenceId || '').trim();
+        if (!incidentId || !evidenceId) {
+          return res.status(400).json({ error: 'Incident ID and evidence ID are required.' });
+        }
+
+        const userId = req.actor?.userId || null;
+        const orgId = userId ? await resolveActiveOrgId(supabaseServer, userId) : null;
+        const owned = await verifyIncidentOwnership(supabaseServer, incidentId, userId, orgId);
+        if (!owned) {
+          return res.status(404).json({ error: 'Incident not found for your team.' });
+        }
+
+        const { data, error } = await supabaseServer
+          .from('incident_evidence')
+          .delete()
+          .eq('id', evidenceId)
+          .eq('incident_id', incidentId)
+          .select('id');
+
+        if (error) throw error;
+        if (!Array.isArray(data) || data.length === 0) {
+          return res.status(404).json({ error: 'Evidence item not found.' });
+        }
+
+        return res.json({ ok: true, deleted: evidenceId });
+      } catch (err: any) {
+        return safeErrorResponse(res, 500, 'Failed to delete incident evidence.', err);
       }
     },
   );

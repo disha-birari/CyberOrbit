@@ -1,3 +1,5 @@
+import { ipMatchesCidr } from './cidr';
+
 export interface AssetRecord {
   id?: string;
   org_id?: string | null;
@@ -8,6 +10,12 @@ export interface AssetRecord {
 }
 
 const SEVERITY_ORDER = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const;
+const IMPORTANCE_RANK: Record<string, number> = {
+  low: 0,
+  normal: 1,
+  high: 2,
+  critical: 3,
+};
 
 function stepUpSeverity(severity: string | undefined | null): string {
   const upper = String(severity || 'LOW').trim().toUpperCase();
@@ -19,25 +27,39 @@ function stepUpSeverity(severity: string | undefined | null): string {
 /**
  * Raises alert severity by one level (capped at CRITICAL) and attaches
  * asset_importance metadata when the alert's source or destination IP
- * matches a critical/high-importance asset in the team's asset inventory.
+ * matches a critical/high-importance asset (exact IP or CIDR) in the
+ * team's asset inventory.
  */
 export function raiseForAsset<T extends Record<string, any>>(
   alert: T,
   assets: AssetRecord[],
-): T {
+): T & { asset?: string; asset_importance?: string } {
   if (!alert || !Array.isArray(assets) || assets.length === 0) return alert;
 
-  const candidateIps = new Set(
-    [alert.ip, alert.dest_ip, alert.destination_ip, alert.source_ip]
-      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-      .map((v) => v.trim()),
+  const candidateIps = Array.from(
+    new Set(
+      [alert.ip, alert.dest_ip, alert.destination_ip, alert.source_ip]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim()),
+    ),
   );
 
-  if (candidateIps.size === 0) return alert;
+  if (candidateIps.length === 0) return alert;
 
-  const matched = assets.find(
-    (asset) => typeof asset.ip === 'string' && candidateIps.has(asset.ip.trim()),
-  );
+  let matched: AssetRecord | null = null;
+  let bestRank = -1;
+  for (const asset of assets) {
+    if (typeof asset.ip !== 'string') continue;
+    const rule = asset.ip.trim();
+    if (!rule) continue;
+    const isMatch = candidateIps.some((ip) => ip === rule || ipMatchesCidr(ip, rule));
+    if (!isMatch) continue;
+    const rank = IMPORTANCE_RANK[String(asset.importance || 'normal').toLowerCase()] ?? 1;
+    if (rank > bestRank) {
+      bestRank = rank;
+      matched = asset;
+    }
+  }
 
   if (!matched) return alert;
 
