@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -9,6 +8,8 @@ import {
   resolveActiveOrgId,
 } from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
+import { fetchAllAuditLogsChronological } from '../lib/auditLog';
+import { countActionsLastHour, runFirewallAdapterCommand } from './responseHelpers';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 import { checkProtectedAsset, isContainmentAction, isValidContainmentTarget, type ProtectedAssetEntry } from '../lib/cidr';
 import {
@@ -52,53 +53,15 @@ export function createResponseRouter(options: {
   } = options;
   const router = Router();
 
-  /** Containment actions run for this tenant in the past hour. A failed lookup counts as over the cap. */
-  async function actionsLastHour(userId?: string | null): Promise<number> {
-    const since = new Date(Date.now() - 3_600_000).toISOString();
-    const kinds = ['BLOCK_IP', 'ISOLATE_HOST', 'RATE_LIMIT'];
-    const done = ['EXECUTED', 'SIMULATED'];
-    const orgId = supabaseServer ? await resolveActiveOrgId(supabaseServer, userId) : null;
-    if (!supabaseServer) {
-      return memoryResponseActions.filter(
-        (a) =>
-          (!userId || a.owner_id === userId) &&
-          kinds.includes(a.action) &&
-          done.includes(a.status) &&
-          a.timestamp >= since
-      ).length;
-    }
-    try {
-      let q: any = supabaseServer.from('response_actions').select('action, status, timestamp').gte('timestamp', since);
-      q = applyTenantOrOrgFilter(q, userId, orgId);
-      const { data, error } = await q;
-      if (error || !Array.isArray(data)) return Number.MAX_SAFE_INTEGER;
-      return data.filter((a: any) => kinds.includes(a.action) && done.includes(a.status)).length;
-    } catch {
-      return Number.MAX_SAFE_INTEGER;
-    }
-  }
+  const actionsLastHour = (userId?: string | null) =>
+    countActionsLastHour({ supabaseServer, memoryResponseActions, userId });
 
   router.get('/audit/verify', requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST', 'VIEWER'], requireApiAuth), async (req: AuthenticatedRequest, res) => {
     let rows: any[] = [];
     if (supabaseServer) {
       try {
         const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
-        // Read the whole trail page by page; a fixed limit would leave newer rows unchecked.
-        const pageSize = 1000;
-        for (let from = 0; ; from += pageSize) {
-          let q: any = supabaseServer
-            .from('audit_logs')
-            .select('*')
-            .order('timestamp', { ascending: true })
-            .order('id', { ascending: true });
-          q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
-          const paged = typeof q.range === 'function';
-          const { data, error } = await (paged ? q.range(from, from + pageSize - 1) : q);
-          if (error) throw error;
-          if (!Array.isArray(data)) break;
-          rows.push(...data);
-          if (!paged || data.length < pageSize) break;
-        }
+        rows = await fetchAllAuditLogsChronological(supabaseServer, req.actor?.userId, orgId);
       } catch (err) {
         return safeErrorResponse(res, 500, 'Audit verification could not read the audit log.', err);
       }
@@ -645,19 +608,11 @@ export function createResponseRouter(options: {
 
       if (enableActiveContainment && (act === 'BLOCK_IP' || act === 'UNBLOCK_IP')) {
         try {
-          const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
-          const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
-          const pyCmd = act === 'BLOCK_IP'
-            ? `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).block_ip(${JSON.stringify(String(record.target))}, duration_minutes=${ttlMin})))`
-            : `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(record.target))})))`;
-          const applied = await new Promise<boolean>((resolve) => {
-            const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
-            let out = '';
-            p.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
-            p.stderr.resume();
-            p.on('close', (code) => resolve(code === 0 && /"status": "EXECUTED"/.test(out)));
-            p.on('error', () => resolve(false));
-          });
+          const applied = await runFirewallAdapterCommand(
+            act === 'BLOCK_IP' ? 'block_ip' : 'unblock_ip',
+            String(record.target),
+            ttlMin
+          );
           nextStatus = applied ? 'EXECUTED' : 'FAILED';
         } catch {
           nextStatus = 'FAILED';
@@ -799,17 +754,7 @@ export function createResponseRouter(options: {
 
       if (enableActiveContainment) {
         try {
-          const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
-          const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
-          const pyCmd = `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(rec.target))})))`;
-          const removed = await new Promise<boolean>((resolve) => {
-            const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
-            let out = '';
-            p.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
-            p.stderr.resume();
-            p.on('close', (code) => resolve(code === 0 && /"status": "EXECUTED"/.test(out)));
-            p.on('error', () => resolve(false));
-          });
+          const removed = await runFirewallAdapterCommand('unblock_ip', String(rec.target));
           if (!removed) {
             // Leave the block record as it is so the next sweep retries.
             console.error(`[TTL Sweeper] Firewall unblock failed for ${rec.target}; will retry.`);
