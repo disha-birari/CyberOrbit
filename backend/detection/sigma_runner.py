@@ -176,7 +176,7 @@ def _eval_condition(condition: str, eval_map: Dict[str, bool]) -> bool:
     for quant, prefix in re.findall(r"\b(1|all)\s+of\s+([A-Za-z0-9_-]+)\*", expr):
         matched = [v for k, v in eval_map.items() if k.startswith(prefix)]
         val = (any(matched) if quant == "1" else (bool(matched) and all(matched)))
-        expr = expr.replace(f"{quant} of {prefix}*", "True" if val else "False", 1)
+        expr = expr.replace(f"{quant} of {prefix}*", "True" if val else "False")
 
     tokens = re.findall(r"\(|\)|\band\b|\bor\b|\bnot\b|[A-Za-z0-9_-]+", expr)
     py_tokens: List[str] = []

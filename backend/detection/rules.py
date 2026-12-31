@@ -4,6 +4,10 @@ from typing import List, Dict, Any, Optional, Set
 from dataclasses import dataclass
 
 
+# Flags a repeated group that itself contains a repeat, e.g. (a+)+
+_NESTED_QUANTIFIER = re.compile(r"\([^()]*[+*}][^()]*\)\s*[+*{]")
+
+
 @dataclass
 class DetectionAlert:
     rule_id: str
@@ -89,6 +93,10 @@ class DetectionRules:
             raw_pattern = str(row.get("pattern") or "").strip()
             if not raw_pattern:
                 continue
+            # Heuristic ReDoS guard: long patterns and quantified groups that contain quantifiers.
+            if len(raw_pattern) > 300 or _NESTED_QUANTIFIER.search(raw_pattern):
+                print(f"[DetectionRules] Skipped unsafe custom pattern on rule {row.get('rule_code') or row.get('id')}")
+                continue
             try:
                 clean_pattern = re.sub(r"^\(\?i\)", "", raw_pattern)
                 regex = re.compile(clean_pattern, re.IGNORECASE)
@@ -153,7 +161,7 @@ class DetectionRules:
             r_owner = rule.get("owner_id")
             if ev_owner and r_owner and ev_owner != r_owner:
                 continue
-            m = rule["regex"].search(haystack)
+            m = rule["regex"].search(haystack[:4096])
             if m:
                 hits.append(
                     DetectionAlert(
@@ -263,7 +271,9 @@ class DetectionRules:
             alerts.append(custom_alert.to_dict())
         return alerts
 
-    def evaluate_batch_events(self, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def evaluate_batch_events(
+        self, events: List[Dict[str, Any]], include_single: bool = True
+    ) -> List[Dict[str, Any]]:
         """
         Evaluates a batch/stream of canonical events against both single-event
         and aggregated multi-event rules (3. Port scanning, 4. Failed conns, 6. Repeated attempts).
@@ -278,8 +288,8 @@ class DetectionRules:
 
         for ev in events:
             # First run single event checks
-            single_alerts = self.evaluate_single_event(ev)
-            alerts.extend(single_alerts)
+            if include_single:
+                alerts.extend(self.evaluate_single_event(ev))
 
             src_ip = str(ev.get("source_ip") or "0.0.0.0")
             dest_ip = str(ev.get("destination_ip") or "0.0.0.0")

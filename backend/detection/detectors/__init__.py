@@ -38,4 +38,15 @@ class BehavioralDetectorSuite:
             hit = det.evaluate(event, ts=ts)
             if hit is not None:
                 matches.append(hit)
-        return matches
+        return self._merge_exfil(matches)
+
+    @staticmethod
+    def _merge_exfil(matches: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """One event should raise one exfiltration alert, even if both detectors fire."""
+        rank = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+        exfil = [m for m in matches if str(m.get("rule_id", "")).startswith(("BEHAV-EXFIL", "BEHAV-DEXFIL", "BEHAV-OUT", "BEHAV-DATA"))]
+        if len(exfil) < 2:
+            return matches
+        best = max(exfil, key=lambda m: (rank.get(str(m.get("severity")).upper(), 0), m.get("confidence", 0)))
+        best["also_matched"] = [m.get("rule_id") for m in exfil if m is not best]
+        return [m for m in matches if m is best or m not in exfil]

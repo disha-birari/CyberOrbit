@@ -108,6 +108,8 @@ def run_open_triage_harness(save: bool = True) -> Dict[str, Any]:
     cases = load_open_corpus()
     results = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "mode": "simulated_deterministic_stub",
+        "disclaimer": "Strategies are hand-written rules; no LLM or model is called.",
         "corpus_size": len(cases),
         "breakdown": {
             "true_attack": sum(1 for c in cases if c["category"] == "true_attack"),

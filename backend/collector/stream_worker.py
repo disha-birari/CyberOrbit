@@ -5,10 +5,13 @@ import os
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Dict, List, Optional
 
+from backend.detection.detectors.bounded import BoundedDict
 from backend.collector.stream_bus import TelemetryStreamBus
 from backend.collector.zeek_collector import ZeekCollector
 from backend.config.settings import settings
@@ -120,6 +123,13 @@ class StreamTelemetryWorker:
             "last_batch_timestamp": 0.0,
         }
         self._seen_event_hashes: OrderedDict[str, float] = OrderedDict()
+        self.batch_rules_enabled = os.getenv("STREAM_BATCH_RULES", "true").lower() != "false"
+        self.batch_window_sec = 60.0
+        self._batch_windows = BoundedDict(5_000)  # (owner, source_ip) -> recent events
+        self._batch_alerted = BoundedDict(20_000)  # suppresses repeats within one window
+        self._reputation_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="reputation")
+        self._reputation_pending: Dict[str, Any] = {}
+        self.reputation_wait_sec = 0.25
         self._last_rule_sync = 0.0
         self._last_reclaim_check = 0.0
         self._last_suppression_sync = 0.0
@@ -254,11 +264,55 @@ class StreamTelemetryWorker:
             except ValueError:
                 is_public_ip = False
             if is_public_ip:
-                rep = self.threat_intel.enrich_reputation(target_ind, "IP")
+                rep = self._reputation_without_blocking(target_ind)
                 if not isinstance(alert_rec.get("raw_event"), dict):
                     alert_rec["raw_event"] = {}
                 alert_rec["raw_event"]["reputation_enrichment"] = rep
         return alert_rec
+
+    def _reputation_without_blocking(self, ip: str) -> Dict[str, Any]:
+        """
+        Waits only briefly for slow providers. A lookup that is still running is left
+        to finish in the background and fills the matcher's cache for the next alert.
+        """
+        future = self._reputation_pending.get(ip)
+        if future is None:
+            if len(self._reputation_pending) >= 200:
+                return {"indicator": ip, "reputation_status": "unknown", "pending": True}
+            future = self._reputation_pool.submit(self.threat_intel.enrich_reputation, ip, "IP")
+            self._reputation_pending[ip] = future
+            wait = self.reputation_wait_sec
+        else:
+            wait = 0
+        try:
+            result = future.result(timeout=wait)
+        except FutureTimeout:
+            return {"indicator": ip, "reputation_status": "unknown", "pending": True}
+        except Exception as err:
+            logger.debug(f"Reputation lookup failed for {ip}: {err}")
+            result = {"indicator": ip, "reputation_status": "unknown"}
+        self._reputation_pending.pop(ip, None)
+        return result
+
+    def _aggregate_rule_matches(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Runs the multi-event rules (RL-2003/2004/2006) over this source's recent events."""
+        src = str(data.get("source_ip") or "")
+        if not self.batch_rules_enabled or not src:
+            return []
+        now = time.time()
+        key = (str(data.get("owner_id") or ""), src)
+        window = self._batch_windows.setdefault(key, deque(maxlen=200))
+        window.append((now, data))
+        while window and now - window[0][0] > self.batch_window_sec:
+            window.popleft()
+        fresh = []
+        for match in self.rules_engine.evaluate_batch_events([ev for _, ev in window], include_single=False):
+            dedupe = (*key, match.get("rule_id"), match.get("destination_ip"))
+            if now - self._batch_alerted.get(dedupe, 0.0) <= self.batch_window_sec:
+                continue
+            self._batch_alerted[dedupe] = now
+            fresh.append(match)
+        return fresh
 
     def ingest_zeek_logs(
         self, log_dir: Optional[str] = None, owner_id: Optional[str] = None
@@ -354,6 +408,7 @@ class StreamTelemetryWorker:
 
             ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
+            rule_matches = rule_matches + self._aggregate_rule_matches(data)
             behav_matches = self.behavioral_detectors.evaluate_event(data)
             sigma_matches = self.sigma_runner.evaluate_event(data)
             for match in rule_matches + behav_matches + sigma_matches:

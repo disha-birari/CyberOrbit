@@ -72,7 +72,9 @@ export function createHealthRouter(options: {
 
   router.get('/metrics', async (req, res) => {
     const token = process.env.METRICS_TOKEN;
-    if (token && !safeBearerMatch(req.headers.authorization, token)) {
+    const mustHaveToken =
+      process.env.NODE_ENV === 'production' && process.env.METRICS_ALLOW_ANONYMOUS !== 'true';
+    if (token ? !safeBearerMatch(req.headers.authorization, token) : mustHaveToken) {
       return res.status(401).json({ error: 'Metrics token required.' });
     }
     const { totalHttpRequests, totalApiErrors } = getMetrics();

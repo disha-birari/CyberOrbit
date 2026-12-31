@@ -2,6 +2,7 @@ import time
 import uuid
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from backend.detection.detectors.bounded import BoundedDict
 
 
 class SlidingWindowStore:
@@ -12,9 +13,9 @@ class SlidingWindowStore:
 
     def __init__(self, redis_client: Optional[Any] = None):
         self._redis = redis_client
-        self._mem_windows: Dict[str, Deque[Tuple[float, str, str]]] = {}
-        self._mem_seen: Dict[str, Tuple[float, Set[str]]] = {}
-        self._mem_flags: Dict[str, Tuple[float, int, List[str]]] = {}
+        self._mem_windows: Dict[str, Deque[Tuple[float, str, str]]] = BoundedDict()
+        self._mem_seen: Dict[str, Tuple[float, Set[str]]] = BoundedDict()
+        self._mem_flags: Dict[str, Tuple[float, int, List[str]]] = BoundedDict()
 
     def record_and_count(
         self,

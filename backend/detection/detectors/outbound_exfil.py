@@ -12,6 +12,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
+from backend.detection.detectors.bounded import BoundedDict
 from backend.config.settings import settings
 from backend.detection.detectors.window_store import SlidingWindowStore
 
@@ -91,8 +92,8 @@ class OutboundExfilDetector:
         self.window_sec = window_sec if window_sec is not None else settings.OUTBOUND_WINDOW_SEC
 
         self._known_external_dsts: Set[Tuple[str, str, str]] = set()
-        self._bytes_out_baseline: Dict[str, Deque[float]] = {}
-        self._beacon_timestamps: Dict[Tuple[str, str, str], Deque[float]] = {}
+        self._bytes_out_baseline: Dict[str, Deque[float]] = BoundedDict()
+        self._beacon_timestamps: Dict[Tuple[str, str, str], Deque[float]] = BoundedDict()
 
     def seed_baseline(self, events: List[Dict[str, Any]]) -> int:
         """Seed known benign external destinations & historical outbound byte baselines."""

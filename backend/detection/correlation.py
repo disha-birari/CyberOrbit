@@ -27,6 +27,7 @@ CLOSED_INCIDENT_STATUSES: Set[str] = {
     IncidentStatus.FALSE_POSITIVE.value,
 }
 
+from backend.detection.detectors.bounded import BoundedDict
 from backend.detection.scoring import RiskScorer
 
 DEFAULT_RELATED_RULE_GROUPS: List[Set[str]] = [
@@ -81,7 +82,7 @@ class IncidentCorrelator:
             if related_rule_groups is not None
             else DEFAULT_RELATED_RULE_GROUPS
         )
-        self.incidents: Dict[str, Dict[str, Any]] = {}
+        self.incidents: Dict[str, Dict[str, Any]] = BoundedDict(5_000)
 
     def _parse_timestamp(self, ts_val: Any) -> float:
         """Helper to convert string ISO timestamp or float epoch to epoch seconds float."""

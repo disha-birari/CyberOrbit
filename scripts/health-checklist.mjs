@@ -103,7 +103,10 @@ async function runChecklist() {
 
   // 5. Prometheus Metrics
   try {
-    const res = await fetch(`${baseUrl}/metrics`);
+    const metricsToken = process.env.METRICS_TOKEN;
+    const res = await fetch(`${baseUrl}/metrics`, {
+      headers: metricsToken ? { Authorization: `Bearer ${metricsToken}` } : {},
+    });
     record(res.ok ? 'PASS' : 'WARN', 'Prometheus Metrics (/metrics)', `HTTP ${res.status}`);
   } catch (err) {
     record('WARN', 'Prometheus Metrics (/metrics)', err?.message || 'Unreachable');

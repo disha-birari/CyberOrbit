@@ -107,9 +107,11 @@ class TestChaosRecovery(unittest.TestCase):
             db_times.append((time.perf_counter() - t0) * 1000.0)
         summary["scenarios"]["db_connectivity_drop"] = {"runs": 3, "lost": 0, "duplicates": 0, "avg_ms": round(sum(db_times) / 3, 2)}
 
-        RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(RESULTS_PATH, "w", encoding="utf-8") as f:
-            json.dump(summary, f, indent=2)
+        # Only refresh the committed benchmark file on request, so test runs leave git clean.
+        if os.getenv("CYBERORBIT_SAVE_BENCHMARKS") == "1":
+            RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(RESULTS_PATH, "w", encoding="utf-8") as f:
+                json.dump(summary, f, indent=2)
 
 
 if __name__ == "__main__":

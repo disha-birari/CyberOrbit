@@ -134,7 +134,15 @@ class InternalDatabaseProvider(ThreatIntelProvider):
                                     if re.fullmatch(r"[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", origin)
                                     else "DOMAIN"
                                 )
+                        row_owner = row.get("owner_id")
+                        previous = self.local_cache.get(origin)
+                        # None means visible to everyone (shared row).
+                        if not row_owner or (previous and previous.get("owners") is None):
+                            owners = None
+                        else:
+                            owners = set((previous or {}).get("owners") or ()) | {str(row_owner)}
                         self.local_cache[origin] = {
+                            "owners": owners,
                             "type": ind_type,
                             "risk_score": row.get("risk_score", 80),
                             "risk_label": row.get("risk_label", "HIGH"),
@@ -142,6 +150,12 @@ class InternalDatabaseProvider(ThreatIntelProvider):
                         }
         except Exception as err:
             print(f"[InternalDatabaseProvider Warning] Sync error: {err}")
+
+    def visible_to(self, indicator: str, owner_id: Optional[str]) -> bool:
+        """False when the indicator belongs only to other tenants than `owner_id`."""
+        entry = self.local_cache.get(indicator) or self.local_cache.get(indicator.lower())
+        owners = (entry or {}).get("owners")
+        return owners is None or not owner_id or str(owner_id) in owners
 
     def add_indicator(
         self,
@@ -661,6 +675,14 @@ class ThreatIntelMatcher:
                 m_hash = provider.lookup_hash(h)
                 if m_hash:
                     matches.append(m_hash)
+
+        # Never apply one tenant's private indicators to another tenant's event.
+        event_owner = event.get("owner_id")
+        internal = [p for p in self.providers if hasattr(p, "visible_to")]
+        matches = [
+            m for m in matches
+            if all(p.visible_to(m.indicator, event_owner) for p in internal if p.provider_name == m.provider_name)
+        ]
 
         # Build / Update Alert Dictionary
         alert = dict(event)

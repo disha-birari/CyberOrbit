@@ -17,6 +17,7 @@ from collections import deque
 from datetime import datetime
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
+from backend.detection.detectors.bounded import BoundedDict
 from backend.detection.detectors.dns_anomaly import shannon_entropy
 from backend.detection.detectors.window_store import SlidingWindowStore
 
@@ -60,8 +61,8 @@ class DataExfiltrationDetector:
         self.window_sec = window_sec
 
         self._known_destinations: Set[Tuple[str, str, str]] = set()
-        self._active_hours: Dict[str, Set[int]] = {}
-        self._baseline_bytes_out: Dict[str, Deque[float]] = {}
+        self._active_hours: Dict[str, Set[int]] = BoundedDict()
+        self._baseline_bytes_out: Dict[str, Deque[float]] = BoundedDict()
 
     def seed_baseline(self, events: List[Dict[str, Any]]) -> int:
         """Seed normal outbound bytes, known destinations, and active hours."""

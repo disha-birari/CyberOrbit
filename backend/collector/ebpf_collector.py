@@ -22,6 +22,9 @@ SUSPICIOUS_BINARIES = ("/tmp/", "/dev/shm/", "ncat", "/bin/nc", "python -c", "ba
 logger = logging.getLogger("EbpfTetragonCollector")
 
 
+HOST_IP = (os.getenv("CYBERORBIT_HOST_IP") or "").strip() or "127.0.0.1"
+
+
 class EbpfTetragonCollector:
     """
     Ingests Cilium Tetragon eBPF JSON telemetry (process_exec, process_kprobe)
@@ -129,7 +132,7 @@ class EbpfTetragonCollector:
                     "id": event_id,
                     "severity": "HIGH",
                     "event": f"eBPF Suspicious Process Execution: {binary}",
-                    "ip": "127.0.0.1",
+                    "ip": HOST_IP,
                     "dest_ip": None,
                     "asset": node_name,
                     "timestamp": ts,
@@ -152,7 +155,7 @@ class EbpfTetragonCollector:
             ev_data: Dict[str, Any] = {
                 "id": event_id,
                 "timestamp": ts,
-                "source_ip": "127.0.0.1",
+                "source_ip": HOST_IP,
                 "destination_ip": None,
                 "protocol": "SYSCALL",
                 "event_type": "process_exec",

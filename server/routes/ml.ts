@@ -10,6 +10,7 @@ import {
   evaluateConceptDriftFast,
   listRegistryModels,
   promoteRegistryModel,
+  registryPathFor,
   recordCalibrationFeedback,
   rollbackRegistryModel,
 } from '../lib/mlLocal';
@@ -150,7 +151,7 @@ export function createMlRouter(options: {
       verdict,
       tuningReason: tuningReason || undefined,
       actor,
-    });
+    }, registryPathFor(ownerId));
 
     let suppressionRule: Record<string, any> | null = null;
     if (createSuppression) {
@@ -381,7 +382,7 @@ export function createMlRouter(options: {
           if (Array.isArray(inserted) && inserted.length > 0) return res.json({ models: inserted });
         }
       }
-      const models = await listRegistryModels();
+      const models = await listRegistryModels(registryPathFor(req.actor?.userId));
       return res.json({ models });
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to load model registry.', err);
@@ -420,7 +421,7 @@ export function createMlRouter(options: {
           return res.json({ ok: true, promoted_id: candidateId, models: refreshed || [] });
         }
       }
-      const result = await promoteRegistryModel(candidateId, actor);
+      const result = await promoteRegistryModel(candidateId, actor, registryPathFor(ownerId));
       return res.status(result.ok === false && result.error ? 404 : 200).json(result);
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to promote model.', err);
@@ -455,7 +456,7 @@ export function createMlRouter(options: {
           return res.json({ ok: true, rolled_back_to: prev.id, models: refreshed || [] });
         }
       }
-      const result = await rollbackRegistryModel(actor);
+      const result = await rollbackRegistryModel(actor, registryPathFor(req.actor?.userId));
       return res.status(result.ok === false ? 409 : 200).json(result);
     } catch (err: any) {
       return safeErrorResponse(res, 500, 'Failed to roll back model.', err);

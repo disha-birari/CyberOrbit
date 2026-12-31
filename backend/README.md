@@ -1,100 +1,54 @@
-# CyberOrbit AI-Powered Mini-SOC Engine Backend
+# CyberOrbit Supabase Database Setup & Migration Guide
 
-CyberOrbit backend is a modular, high-performance Security Operations Center (SOC) telemetry processing and threat detection engine designed to integrate Suricata IDS/IPS, Machine Learning zero-day anomaly detection, rule matching, risk scoring, correlation, and Google Gemini AI incident triage.
-
----
-
-## 🏗️ Architecture & Module Directory
-
-```
-backend/
-├── collector/          # Suricata EVE log collector & PCAP ingestion engine
-│   ├── __init__.py
-│   └── suricata_collector.py
-├── normalizer/         # Telemetry parser & SOC AnomalyEvent standardizer
-│   ├── __init__.py
-│   └── normalizer.py
-├── detection/          # Multi-layer detection suite
-│   ├── __init__.py
-│   ├── engine.py       # Core orchestration & Supabase sync engine
-│   ├── rules.py        # WAF & Network signature rules engine
-│   ├── scoring.py      # Composite CVSS/Asset risk scoring algorithm
-│   └── correlation.py  # Multi-stage attack campaign correlation
-├── ml/                 # Machine Learning pipeline
-│   ├── __init__.py
-│   ├── features.py     # Flow telemetry feature engineering & entropy calculator
-│   ├── train.py        # IsolationForest model training pipeline
-│   └── detector.py     # Zero-day network anomaly detector
-├── ai/                 # AI Copilot & Triage
-│   ├── __init__.py
-│   └── gemini.py       # Google Gemini 3.6 Flash Orbit AI integration
-├── response/           # Automated Incident Response
-│   ├── __init__.py
-│   └── actions.py      # Containment policies, iptables bans & Suricata drop rules
-├── config/             # Environment & path configuration
-│   └── settings.py
-├── requirements.txt    # Python dependencies
-└── README.md           # Backend documentation
-```
+This directory contains the database schema migrations for the **CyberOrbit AI-Powered Mini-SOC** platform.
 
 ---
 
-## 🚀 Key Modules & Capabilities
+## 📋 Database Tables Overview
 
-### 1. Collector (`collector/suricata_collector.py`)
-- Reads and streams Suricata `eve.json` events in real-time or tail mode.
-- Supports PCAP file execution via WSL Suricata engine (`suricata -r <pcap> -l <out>`).
-
-### 2. Normalizer (`normalizer/normalizer.py`)
-- Standardizes raw Suricata alerts, flows, HTTP requests, and DNS events into `NormalizedEvent` structures matching CyberOrbit frontend TypeScript interfaces.
-- Resolves asset names (`auth-gateway-01`, `db-cluster-primary`) and GeoIP origins.
-
-### 3. Detection Suite (`detection/`)
-- **Signature Rules (`rules.py`)**: Checks payloads against SQL Injection, XSS, RCE, SYN Flood, and scanner signatures.
-- **Risk Scoring (`scoring.py`)**: Computes composite risk score (0-100) based on severity, asset criticality multiplier, confidence, and rule hits.
-- **Event Correlation (`correlation.py`)**: Correlates events by source IP or target asset to detect multi-stage attack campaigns.
-- **Master Engine (`engine.py`)**: Orchestrates detection pipeline and syncs alerts to Supabase `alerts` table.
-
-### 4. Machine Learning Engine (`ml/`)
-- Extracts 8-dimensional flow feature vectors (packet rates, byte sizes, port codes, payload entropy).
-- Fits `IsolationForest` to detect zero-day anomalies and traffic spikes.
-
-### 5. Orbit AI Copilot (`ai/gemini.py`)
-- Powered by `google-genai` and Gemini 3.6 Flash.
-- Produces executive incident briefings, deep packet payload triage, and containment action plans.
-
-### 6. Automated Response (`response/actions.py`)
-- Simulates or executes system containment policies: IP blocking via `iptables`, Suricata drop rule generation, and Supabase alert status updates (`MITIGATED`, `CONFIRMED`).
+| Table Name | Description | Key Indexes & Features |
+| :--- | :--- | :--- |
+| `alerts` | Stores normalized security anomalies and triage status | Severity, Status, DetectedAt DESC |
+| `network_events` | Raw & processed Suricata flow/packet telemetry | SrcIP, DestIP, Timestamp DESC |
+| `traffic_metrics` | Aggregate throughput & connection stats | Timestamp DESC |
+| `security_rules` | Dynamic WAF and SOC mitigation rules | Category, Status, Rule Code UNIQUE |
+| `incidents` | Correlated security incident tickets | FK to `alerts`, Severity, Status |
+| `ai_analyses` | Orbit AI Copilot analysis results & briefings | FK to `incidents` & `alerts` |
+| `threat_indicators` | Geolocation attack vectors & risk scores | Risk Score DESC, Origin |
+| `response_actions` | Automated mitigation audit trail (iptables/WAF) | Action Type, Target |
+| `audit_logs` | System audit trail for operator actions | CreatedAt DESC |
+| `notifications` | Live SOC alert notifications | IsRead status |
 
 ---
 
-## ⚙️ Installation & Usage
+## 🛠️ Step-by-Step Instructions: Apply Migration in Supabase
 
-### 1. Install Dependencies
-```bash
-pip install -r backend/requirements.txt
-```
+1. **Log in to Supabase Console**:
+   Go to [https://supabase.com/dashboard](https://supabase.com/dashboard) and select your CyberOrbit project.
 
-### 2. Set Up Environment Variables
-Ensure `.env` in the root directory contains:
-```env
-VITE_SUPABASE_URL="https://your-supabase-project.supabase.co"
-VITE_SUPABASE_ANON_KEY="your-supabase-anon-key"
-GEMINI_API_KEY="your-gemini-api-key"
-```
+2. **Open SQL Editor**:
+   In the left sidebar menu, click on **SQL Editor** (the `>_` icon).
 
-### 3. Run Detection Engine
-```bash
-python -m backend.detection.engine
-```
+3. **Create a New Query**:
+   Click **+ New Query** at the top.
 
-### 4. Train ML Model
-```bash
-python -m backend.ml.train
-```
+4. **Paste Migration Script**:
+   Copy the entire contents of [`database/migrations/001_security_monitoring.sql`](file:///d:/PROJECTS/final%20year%20project/cyberorbit/database/migrations/001_security_monitoring.sql) and paste it into the query editor.
+
+5. **Execute Script**:
+   Click the green **Run** button (or press `Ctrl + Enter` / `Cmd + Enter`).
+
+6. **Verify Table Creation**:
+   Go to **Table Editor** in the left sidebar to confirm that all 10 tables (`alerts`, `network_events`, `traffic_metrics`, `security_rules`, `incidents`, `ai_analyses`, `threat_indicators`, `response_actions`, `audit_logs`, `notifications`) are visible with RLS enabled.
 
 ---
 
-## 🔒 Security & Standards Compliance
-- Adheres to standard SOC incident response protocols (NIST SP 800-61).
-- Non-destructive execution: Default firewall actions run in SIMULATED mode.
+## 🔒 Security Best Practices & RLS Guidance
+
+- **Frontend Client Key Safety**: Only expose `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the browser (`.env`). **NEVER** expose `SUPABASE_SERVICE_ROLE_KEY` in frontend code or commit it to version control.
+- **Row Level Security (RLS)**: RLS is enabled on all 10 tables by default in `001_security_monitoring.sql`.
+- **Backend Admin Access**: High-privilege writes or automated system response logging from `backend/` should use `SUPABASE_SERVICE_ROLE_KEY` via server-side environment variables.
+
+## Order
+
+Apply **every** file in `migrations/` in filename order. `030` and `031` depend on functions and tables created by earlier files.

@@ -16,6 +16,13 @@ const FEATURE_NAMES = [
   'dns_request_count',
 ] as const;
 
+/** Local registry file for one tenant; the shared default is used only when there is no signed-in user. */
+export function registryPathFor(ownerId?: string | null): string {
+  if (!ownerId) return REGISTRY_PATH;
+  const dir = crypto.createHash('sha256').update(ownerId).digest('hex').slice(0, 24);
+  return path.join(MODEL_DIR, 'tenants', dir, 'registry.json');
+}
+
 export interface ModelRegistryRecord {
   id: string;
   version: string;

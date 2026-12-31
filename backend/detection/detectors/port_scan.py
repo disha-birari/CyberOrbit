@@ -8,6 +8,7 @@ configurable sliding time window while suppressing normal/ephemeral/baseline tra
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
+from backend.detection.detectors.bounded import BoundedDict
 from backend.config.settings import settings
 from backend.detection.detectors.window_store import SlidingWindowStore
 
@@ -67,7 +68,7 @@ class PortScanDetector:
             if open_port_threshold is not None
             else settings.PORT_SCAN_OPEN_PORT_THRESHOLD
         )
-        self._port_history: Dict[str, Deque[int]] = {}
+        self._port_history: Dict[str, Deque[int]] = BoundedDict()
         self._benign_baseline: Set[Tuple[str, str, str, int]] = set()
 
     def seed_baseline(self, events: List[Dict[str, Any]]) -> int:

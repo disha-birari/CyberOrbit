@@ -5,5 +5,8 @@ global:
 scrape_configs:
   - job_name: "cyberorbit-web"
     metrics_path: "/metrics"
+    # Production /metrics needs METRICS_TOKEN. Put the same value here.
+    # authorization:
+    #   credentials: "your-metrics-token"
     static_configs:
       - targets: ["cyberorbit-web:3000"]
