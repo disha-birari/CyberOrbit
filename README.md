@@ -319,6 +319,7 @@ doppler run -- docker compose --profile observability up -d
 ## Documentation
 
 - **Demo Walkthrough:** [DEMO_SCRIPT.md](DEMO_SCRIPT.md)
+- **Threat Model & Clean-Machine Install Guide:** [docs/THREAT_MODEL_AND_INSTALL.md](docs/THREAT_MODEL_AND_INSTALL.md)
 - **Backend Architecture:** [backend/README.md](backend/README.md)
 - **Pilot Study & Release Gate:** [docs/PILOT_STUDY_AND_RELEASE.md](docs/PILOT_STUDY_AND_RELEASE.md)
 - **Zeek Ingestion Guide:** [docs/ZEEK_INGESTION.md](docs/ZEEK_INGESTION.md)
