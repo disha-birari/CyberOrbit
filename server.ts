@@ -6,11 +6,11 @@ import dotenv from 'dotenv';
 import {
   AuthenticatedRequest,
   applyTenantOrOrgFilter,
-  createRateLimiter,
   createSupabaseAuthMiddleware,
   requireRole,
   resolveActiveOrgId,
 } from './server/lib/serverSecurity';
+import { createRedisSharedStore, createSharedRateLimiter } from './server/lib/redisStore';
 import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
 import { safeErrorResponse } from './server/lib/errors';
 import { validateApiBaseline } from './server/middleware/validate';
@@ -106,7 +106,12 @@ export function createApiApp() {
     supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
   const requireApiAuth = process.env.REQUIRE_API_AUTH !== 'false';
-  const apiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 120 });
+  const sharedStore = createRedisSharedStore();
+  const apiRateLimiter = createSharedRateLimiter({
+    store: sharedStore,
+    windowMs: 60_000,
+    maxRequests: 120,
+  });
   const verifySupabaseJwt = createSupabaseAuthMiddleware({
     supabaseClient: supabaseServer,
     requireAuth: requireApiAuth,
