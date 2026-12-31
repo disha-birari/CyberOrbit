@@ -99,8 +99,9 @@ def evaluate(csv_path: Path, max_rows: int = 50_000, events_per_day: int = 100_0
     )
 
     model = CalibratedStackDetector()
-    model.fit(x_train, y_train, val_flows=x_val, val_labels=y_val)
-    scores = model.predict_proba(x_test)
+    model.fit(x_train, y_train)
+    stacked_probs, _lgbm_probs, _iso_scores = model.predict_proba(x_test)
+    scores = [float(s) for s in stacked_probs]
     preds = [1 if s >= model.threshold else 0 for s in scores]
 
     tn = sum(1 for yt, yp in zip(y_test, preds) if yt == 0 and yp == 0)
