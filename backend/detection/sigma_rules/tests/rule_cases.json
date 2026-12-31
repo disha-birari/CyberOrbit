@@ -1,0 +1,65 @@
+{
+  "sigma-sqli-uri-001": {
+    "positives": [
+      {
+        "event_type": "http",
+        "uri": "/api/users?id=1",
+        "payload": "GET /api/users?id=1 UNION SELECT username,password FROM users"
+      }
+    ],
+    "negatives": [
+      {
+        "event_type": "http",
+        "uri": "/healthz",
+        "payload": "union select probe excluded by health filter"
+      },
+      {
+        "event_type": "http",
+        "uri": "/api/status",
+        "payload": "GET /api/status HTTP/1.1"
+      }
+    ]
+  },
+  "sigma-dns-long-label-001": {
+    "positives": [
+      {
+        "event_type": "dns",
+        "query": "a9f8e7d6c5b4a39281706f5e4d3c2b1a9f8e7d6c.evil.example"
+      }
+    ],
+    "negatives": [
+      {
+        "event_type": "dns",
+        "query": "www.example.com"
+      }
+    ]
+  },
+  "sigma-ssh-bruteforce-001": {
+    "positives": [
+      {
+        "event_type": "ssh_auth",
+        "payload": "Failed password for root from 198.51.100.10 port 51234 ssh2"
+      }
+    ],
+    "negatives": [
+      {
+        "event_type": "ssh_auth",
+        "payload": "Accepted publickey for deploy from 10.0.0.5"
+      }
+    ]
+  },
+  "sigma-shell-exec-001": {
+    "positives": [
+      {
+        "event_type": "process_exec",
+        "payload": "cat /etc/passwd"
+      }
+    ],
+    "negatives": [
+      {
+        "event_type": "process_exec",
+        "payload": "ls -la /var/log"
+      }
+    ]
+  }
+}
