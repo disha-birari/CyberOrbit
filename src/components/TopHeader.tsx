@@ -13,6 +13,7 @@ interface TopHeaderProps {
   onSearchChange: (q: string) => void;
   connectionState?: RealtimeConnectionState;
   isStale?: boolean;
+  dataSourceMode?: 'live' | 'simulated' | 'demo';
   notifications?: NotificationRecord[];
   onMarkNotificationRead?: (id: string) => void;
   onOpenMobileMenu?: () => void;
@@ -24,11 +25,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSearchChange,
   connectionState = 'connected',
   isStale = false,
+  dataSourceMode,
   notifications = [],
   onMarkNotificationRead,
   onOpenMobileMenu,
 }) => {
   const { profile, role, setIsLoginModalOpen, setIsProfileModalOpen, user } = useAuth();
+  const effectiveDataMode: 'live' | 'simulated' | 'demo' =
+    dataSourceMode ?? (user ? 'live' : 'demo');
   const { timezoneMode, toggleTimezoneMode } = useTimezone();
   const [notifOpen, setNotifOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -161,6 +165,31 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               : 'RECONNECTING'}
           </span>
         </div>
+
+        {/* Explicit Data Provenance Badge (Live vs Simulated vs Demo) */}
+        <span
+          data-testid="data-source-badge"
+          title={
+            effectiveDataMode === 'simulated'
+              ? 'Simulated attack or drift injection is currently active'
+              : effectiveDataMode === 'live'
+              ? 'Connected to live tenant-scoped Supabase telemetry'
+              : 'Local demo mode without authenticated Supabase session'
+          }
+          className={`px-3 py-1.5 rounded-full text-[10px] font-mono-code font-bold border shrink-0 uppercase tracking-wide ${
+            effectiveDataMode === 'simulated'
+              ? 'bg-[#fdf3e1] text-[#b8821a] border-[#f5d59c]'
+              : effectiveDataMode === 'live'
+              ? 'bg-[#e8f5e9] text-[#1b5e20] border-[#b7dfc0]'
+              : 'bg-[#eef2ff] text-[#3730a3] border-[#c7d2fe]'
+          }`}
+        >
+          {effectiveDataMode === 'simulated'
+            ? 'DATA: SIMULATED'
+            : effectiveDataMode === 'live'
+            ? 'DATA: LIVE'
+            : 'DATA: DEMO'}
+        </span>
 
         {/* Local / UTC Timezone Toggle */}
         <button

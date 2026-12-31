@@ -678,6 +678,7 @@ function CyberOrbitApp() {
           onSearchChange={setSearchQuery}
           connectionState={globalConnectionState}
           isStale={globalIsStale}
+          dataSourceMode={isSimulating ? 'simulated' : supabase && user ? 'live' : 'demo'}
           notifications={notificationsStream.notifications}
           onMarkNotificationRead={notificationsStream.markNotificationRead}
           onOpenMobileMenu={() => setMobileNavOpen(true)}
