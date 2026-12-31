@@ -1,0 +1,48 @@
+groups:
+  - name: cyberorbit_pipeline
+    interval: 15s
+    rules:
+      - alert: CyberOrbitWorkerStalled
+        expr: cyberorbit_worker_heartbeat_age_seconds > 60
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CyberOrbit stream worker heartbeat is stale"
+          description: "No worker heartbeat recorded in the last 60s (current: {{ $value }}s)."
+
+      - alert: CyberOrbitStreamLagHigh
+        expr: cyberorbit_stream_lag > 1000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CyberOrbit telemetry stream lag is high"
+          description: "telemetry.normalized stream length exceeds 1000 events (current: {{ $value }})."
+
+      - alert: CyberOrbitDroppedOrQuarantinedEvents
+        expr: increase(cyberorbit_quarantine_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CyberOrbit quarantined or dropped telemetry events"
+          description: "Quarantined event count increased in the last 5 minutes (delta: {{ $value }})."
+
+      - alert: CyberOrbitRedisDown
+        expr: cyberorbit_redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CyberOrbit Redis Streams is unreachable"
+          description: "The Express API cannot reach Redis; pipeline ingestion and shared state are degraded."
+
+      - alert: CyberOrbitHighApiErrorRate
+        expr: increase(cyberorbit_api_errors_total[5m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated CyberOrbit API 5xx error count"
+          description: "More than 5 HTTP 5xx responses recorded on /api/* in the last 5 minutes."

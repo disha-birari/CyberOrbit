@@ -12,6 +12,7 @@ import {
 } from './server/lib/serverSecurity';
 import { createRedisSharedStore, createSharedRateLimiter } from './server/lib/redisStore';
 import { securityHeadersAndCorsMiddleware } from './server/middleware/security';
+import { createStructuredRequestLogger } from './server/middleware/requestLogger';
 import { safeErrorResponse } from './server/lib/errors';
 import { validateApiBaseline } from './server/middleware/validate';
 import {
@@ -119,6 +120,7 @@ export function createApiApp() {
 
   let totalHttpRequests = 0;
   let totalApiErrors = 0;
+  app.use(createStructuredRequestLogger());
   app.use((req, res, next) => {
     totalHttpRequests += 1;
     res.on('finish', () => {
