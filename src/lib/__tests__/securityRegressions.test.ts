@@ -7,8 +7,6 @@ import { createInvestigationsRouter } from '../../../server/routes/investigation
 import { createHealthRouter } from '../../../server/routes/health';
 import { createResponseRouter } from '../../../server/routes/response';
 import { registryPathFor } from '../../../server/lib/mlLocal';
-import { createSupabaseTokenVerifier } from '../../../services/api/src/verifySupabaseToken';
-import { createFastifyApp } from '../../../services/api/src/app';
 
 function startTestServer(router: express.Router) {
   const app = express();
@@ -190,33 +188,4 @@ test('4. per-tenant registry: registryPathFor isolates tenant paths from each ot
   assert.ok(pathB.includes(`${path.sep}tenants${path.sep}`));
   assert.equal(path.basename(pathA), 'registry.json');
   assert.equal(registryPathFor('tenant-a'), pathA);
-});
-
-test('5. Fastify login: unconfigured Supabase verifier fails closed and rejects requests with 401', async () => {
-  const savedUrl = process.env.SUPABASE_URL;
-  const savedKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  delete process.env.SUPABASE_URL;
-  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-  try {
-    const verifier = createSupabaseTokenVerifier();
-    assert.equal(verifier, undefined);
-
-    const app = await createFastifyApp({ requireAuth: true, verifyToken: verifier });
-    try {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/api/alerts',
-        headers: { authorization: 'Bearer forged-token' },
-      });
-      assert.equal(res.statusCode, 401);
-    } finally {
-      await app.close();
-    }
-  } finally {
-    if (savedUrl === undefined) delete process.env.SUPABASE_URL;
-    else process.env.SUPABASE_URL = savedUrl;
-    if (savedKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    else process.env.SUPABASE_SERVICE_ROLE_KEY = savedKey;
-  }
 });

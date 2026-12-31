@@ -215,11 +215,8 @@ flowchart LR
         SRV <--> DB
     end
 
-    subgraph Optional["Modular / Experimental (Not Started by Default)"]
-        SVC["services/<br/>Fastify api · triage · detect · ingest"]
+    subgraph Shared["Shared Schemas"]
         PKG["packages/shared/<br/>Zod OCSF/Sigma schemas"]
-        APP["apps/web/<br/>Workspace package stub"]
-        SVC --> PKG
     end
 ```
 
@@ -230,9 +227,7 @@ flowchart LR
 | `backend/` | **Runs in prod/dev** | Python 3.12 collectors (Suricata, Wazuh, Zeek, eBPF), Redis stream worker, normalizer, detectors, Sigma runner, ML/XAI, SOAR, PDF reports |
 | `database/migrations/` | **Applied in Supabase** | Ordered PostgreSQL + `pgvector` + RLS SQL migrations (`001`–`033`) |
 | `observability/` | **Optional Docker profile** | Prometheus config & Grafana dashboards (`--profile observability`) |
-| `services/` | **Experimental / tested** | Standalone Fastify microservice wrappers (`api`, `triage`, `detect`, `ingest`) exercised by `monorepoFastifyServices.test.ts`; not started by default |
-| `packages/shared/` | **Experimental / tested** | Shared Zod schemas (`OcsfEventSchema`, `SigmaRuleSchema`) used by `services/api/` |
-| `apps/web/` | **Workspace stub** | Contains `package.json` only (active frontend lives in `src/`) |
+| `packages/shared/` | **Shared schemas** | Reusable Zod schemas (`OcsfEventSchema`, `SigmaRuleSchema`) |
 
 ```text
 cyberorbit/
@@ -241,9 +236,7 @@ cyberorbit/
 ├── server/               # Active API routes, LLM gateway, policy engine, security libs
 ├── backend/              # Active Python collectors, stream worker, detectors, ML/XAI, SOAR
 ├── database/             # Ordered Supabase Postgres + pgvector SQL migrations (001–033)
-├── services/             # Optional Fastify service packages (api, detect, ingest, triage)
-├── packages/shared/      # Optional shared Zod schemas (used by services/api)
-├── apps/web/             # Workspace stub (package.json only)
+├── packages/shared/      # Shared Zod schemas (OcsfEventSchema, SigmaRuleSchema)
 ├── observability/        # Prometheus config and Grafana provisioning/dashboards
 ├── scripts/              # Health checklist, demo runner, and readiness wait scripts
 ├── e2e/                  # Playwright end-to-end test suite
@@ -271,7 +264,7 @@ External actors can inject attacker-controlled strings into HTTP headers, DNS na
 ### Forged Alerts & Abuse
 | Attack Vector | Potential Impact | Mitigation |
 |---|---|---|
-| **Spoofed Tenant / Role** | Writing into another team's org, impersonating `ADMIN`, or mutating shared tables as `VIEWER`. | `REQUIRE_API_AUTH=true` enforces JWT checks; Supabase RLS enforces `owner_id`/`org_id` + role checks; Fastify API rejects unsigned tokens and untrusted `x-actor-role`/`x-tenant-id` headers. |
+| **Spoofed Tenant / Role** | Writing into another team's org, impersonating `ADMIN`, or mutating shared tables as `VIEWER`. | `REQUIRE_API_AUTH=true` enforces JWT checks; Supabase RLS enforces `owner_id`/`org_id` + role checks; Express API rejects unsigned/missing tokens on protected routes. |
 | **Spoofed Grounded Evidence** | Passing fake `context.evidenceRows` to the Copilot API to forge citations. | When the database is configured, `server/llm/copilotGrounded.ts` ignores client-supplied evidence rows and queries tenant-scoped records directly. |
 | **Self-DoS via Spoofed Source IP** | Triggering blocks on DNS resolvers, gateways, NAT egress, or internal servers. | Never-block `protected_assets` + CIDR safeguards and mandatory human approval before execution. |
 | **Unauthorized / Replayed Actions** | Self-approving high-risk blocks or re-deciding rejected actions. | Tiered policy engine (`server/policy/engine.ts`): T2 single approval, T3 **two-person approval** (`PENDING_SECOND_APPROVAL`), and `409 Conflict` guard against re-deciding finalized actions (`server/routes/response.ts`). |
