@@ -63,6 +63,50 @@ class ReviewFixTests(unittest.TestCase):
         self.assertLess(time.time() - started, 0.9)
         self.assertTrue(result["pending"])
 
+    def test_tenant_model_registry_isolates_paths(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from backend.ml import registry as reg_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(reg_mod.settings, "MODEL_DIR", Path(tmp)):
+                reg_a = reg_mod.ModelRegistry(tenant_id="tenant-alpha")
+                reg_b = reg_mod.ModelRegistry(tenant_id="tenant-beta")
+                self.assertNotEqual(reg_a.registry_path, reg_b.registry_path)
+                self.assertNotEqual(reg_a.model_dir, reg_b.model_dir)
+                self.assertIn("tenants", reg_a.registry_path.parts)
+                cand = reg_a.register_shadow(
+                    version="2.0.0",
+                    metrics_json={"pr_auc": 0.9, "recall": 0.9, "sanity_fp_rate": 0.01},
+                )
+                self.assertTrue(any(m["id"] == cand["id"] for m in reg_a.list_models()))
+                self.assertFalse(any(m["id"] == cand["id"] for m in reg_b.list_models()))
+
+    def test_behavioral_port_scan_suppresses_duplicate_rl2003(self):
+        worker = StreamTelemetryWorker(stream_bus=TelemetryStreamBus(redis_url=""))
+        worker.behavioral_detectors.evaluate_event = lambda _ev: [
+            {
+                "rule_id": "BEHAV-PORTSCAN-001",
+                "rule_name": "Port Scan Detected",
+                "alert_type": "port_scan",
+                "severity": "HIGH",
+                "confidence": 90,
+            }
+        ]
+        # Pre-populate the sliding window so RL-2003 would otherwise fire on the next event
+        emitted = []
+        for port in range(1, 25):
+            ev = {
+                "source_ip": "198.51.100.42",
+                "destination_ip": "10.0.0.10",
+                "destination_port": port,
+                "owner_id": "tenant-a",
+            }
+            res = worker.process_record({"target_table": "network_events", "data": ev})
+            emitted.extend(res.get("generated_alerts", []))
+        self.assertFalse(any(a.get("rule_id") == "RL-2003" for a in emitted))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -408,8 +408,24 @@ class StreamTelemetryWorker:
 
             ti_matches, ti_alert_base = self.threat_intel.match_event(data)
             rule_matches = self.rules_engine.evaluate_single_event(data)
-            rule_matches = rule_matches + self._aggregate_rule_matches(data)
             behav_matches = self.behavioral_detectors.evaluate_event(data)
+            src_ip = str(data.get("source_ip") or "")
+            owner_key = str(data.get("owner_id") or "")
+            now_ts = time.time()
+            has_behav_port_scan = any(
+                "port" in str(m.get("rule_id", "") + " " + m.get("rule_name", "") + " " + m.get("alert_type", "")).lower()
+                and "scan" in str(m.get("rule_id", "") + " " + m.get("rule_name", "") + " " + m.get("alert_type", "")).lower()
+                for m in behav_matches
+            )
+            if has_behav_port_scan and src_ip:
+                self._batch_alerted[(owner_key, src_ip, "BEHAV_PORT_SCAN")] = now_ts
+            agg_matches = self._aggregate_rule_matches(data)
+            if src_ip and (
+                has_behav_port_scan
+                or now_ts - self._batch_alerted.get((owner_key, src_ip, "BEHAV_PORT_SCAN"), 0.0) <= self.batch_window_sec
+            ):
+                agg_matches = [m for m in agg_matches if m.get("rule_id") != "RL-2003"]
+            rule_matches = rule_matches + agg_matches
             sigma_matches = self.sigma_runner.evaluate_event(data)
             for match in rule_matches + behav_matches + sigma_matches:
                 is_behav = str(match.get("rule_id") or "").startswith("BEHAV-")

@@ -1,6 +1,7 @@
 """Model Registry, Shadow Scoring & Promotion Gate (with poison-resistant checks and rollback)."""
 import json
 import os
+import re
 import tempfile
 import threading
 import uuid
@@ -13,11 +14,28 @@ from typing import Any, Dict, List, Optional
 from backend.config.settings import settings
 
 
+def tenant_model_dir(tenant_id: str) -> Path:
+    """Return an isolated model/registry directory for a specific tenant."""
+    safe_id = re.sub(r"[^a-zA-Z0-9._-]", "_", str(tenant_id).strip())
+    if not safe_id or safe_id in {".", ".."}:
+        raise ValueError("tenant_id must contain at least one safe identifier character")
+    return settings.MODEL_DIR / "tenants" / safe_id
+
+
 class ModelRegistry:
     """File-backed model registry (mirrors public.model_registry schema)."""
 
-    def __init__(self, registry_path: Optional[Path] = None):
-        self.registry_path = Path(registry_path) if registry_path else (settings.MODEL_DIR / "registry.json")
+    def __init__(self, registry_path: Optional[Path] = None, tenant_id: Optional[str] = None):
+        self.tenant_id = str(tenant_id).strip() if tenant_id else None
+        if registry_path:
+            self.registry_path = Path(registry_path)
+            self.model_dir = self.registry_path.parent
+        elif self.tenant_id:
+            self.model_dir = tenant_model_dir(self.tenant_id)
+            self.registry_path = self.model_dir / "registry.json"
+        else:
+            self.model_dir = settings.MODEL_DIR
+            self.registry_path = self.model_dir / "registry.json"
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.registry_path.exists():
             self._save_records([
@@ -28,7 +46,7 @@ class ModelRegistry:
                     "status": "active",
                     "metrics_json": {"pr_auc": 0.72, "recall": 0.85, "sanity_fp_rate": 0.01},
                     "threshold": 0.5,
-                    "artifact_path": str(settings.MODEL_DIR / "isolation_forest.pkl"),
+                    "artifact_path": str(self.model_dir / "isolation_forest.pkl"),
                     "gate_reason": "Initial baseline model",
                     "promoted_by": "system",
                     "promoted_at": datetime.now(timezone.utc).isoformat(),
