@@ -300,6 +300,20 @@ See [`.env.example`](.env.example) for the complete template.
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins for the API |
 | `EVE_JSON_PATH` | `security-data/suricata-output/eve.json` | Default Suricata EVE log path for the collector |
 
+### Secret Management (Production)
+Keep **server-only secrets** out of `.env` files on disk and inject them from a secret manager (**AWS Secrets Manager**, **GCP Secret Manager**, **HashiCorp Vault**, **Doppler**, or **Infisical**):
+- `SUPABASE_SERVICE_ROLE_KEY` *(never prefix with `VITE_`)*
+- `GEMINI_API_KEY`
+- `CYBERORBIT_COLLECTOR_TOKEN`
+- `METRICS_TOKEN`
+- `GRAFANA_ADMIN_PASSWORD` *(set to a strong random value; rotate if ever shared or defaulted)*
+
+Example with Doppler / Vault before launching:
+```bash
+doppler run -- docker compose --profile observability up -d
+# or: vault kv get -format=json secret/cyberorbit ...
+```
+
 ---
 
 ## Documentation
