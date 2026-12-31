@@ -1,5 +1,5 @@
 -- CyberOrbit SOC Database Migration
--- Migration: 012_fix_rls_isolation_and_recursion.sql
+-- Migration: 030_fix_rls_isolation_and_recursion.sql
 -- Description:
 --   1. Eliminates infinite recursion in organization_members RLS by introducing SECURITY DEFINER is_org_admin().
 --   2. Updates assets and incident_evidence policies to use user_org_ids() instead of querying organization_members directly.
