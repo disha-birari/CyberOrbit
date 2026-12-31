@@ -142,7 +142,7 @@ Authentication is **enabled by default** (`REQUIRE_API_AUTH="true"`). Choose one
 
 - **Supabase Auth (recommended for multi-tenant & team isolation):**
   1. Populate `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` in `.env` (and `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env`).
-  2. Apply the SQL migrations in `database/migrations/` (`001_...` through `028_...`) in order in your Supabase project.
+  2. Apply the SQL migrations in `database/migrations/` (`001_...` through `033_...`) in order in your Supabase project.
   3. New accounts start as `VIEWER`. Promote your initial admin account in the Supabase SQL Editor:
      ```sql
      ALTER TABLE public.user_profiles DISABLE TRIGGER trg_prevent_self_role_escalation;
@@ -211,7 +211,7 @@ flowchart LR
     subgraph Runtime["Active Runtime (npm run dev / docker compose up)"]
         SRC["src/<br/>React 19 + Vite UI"] <-->|"/api/* & SSE"| SRV["server.ts + server/<br/>Express 4 API"]
         PY["backend/<br/>Python Collectors, Worker, ML"] -->|"Redis Streams / HTTP"| SRV
-        PY --> DB["database/migrations/<br/>Supabase Postgres (001–032)"]
+        PY --> DB["database/migrations/<br/>Supabase Postgres (001–033)"]
         SRV <--> DB
     end
 
@@ -228,7 +228,7 @@ flowchart LR
 | `src/` | **Runs in prod/dev** | React 19 + Vite + Tailwind frontend (12 SOC views, hooks, contexts, tests) |
 | `server.ts` + `server/` | **Runs in prod/dev** | Express 4 API server, SSE, LLM gateway, policy engine, audit hash chain, server-only `serverSecurity.ts` & `pcapParser.ts` |
 | `backend/` | **Runs in prod/dev** | Python 3.12 collectors (Suricata, Wazuh, Zeek, eBPF), Redis stream worker, normalizer, detectors, Sigma runner, ML/XAI, SOAR, PDF reports |
-| `database/migrations/` | **Applied in Supabase** | Ordered PostgreSQL + `pgvector` + RLS SQL migrations (`001`–`032`) |
+| `database/migrations/` | **Applied in Supabase** | Ordered PostgreSQL + `pgvector` + RLS SQL migrations (`001`–`033`) |
 | `observability/` | **Optional Docker profile** | Prometheus config & Grafana dashboards (`--profile observability`) |
 | `services/` | **Experimental / tested** | Standalone Fastify microservice wrappers (`api`, `triage`, `detect`, `ingest`) exercised by `monorepoFastifyServices.test.ts`; not started by default |
 | `packages/shared/` | **Experimental / tested** | Shared Zod schemas (`OcsfEventSchema`, `SigmaRuleSchema`) used by `services/api/` |
@@ -240,7 +240,7 @@ cyberorbit/
 ├── server.ts             # Active Express + Vite server entry point
 ├── server/               # Active API routes, LLM gateway, policy engine, security libs
 ├── backend/              # Active Python collectors, stream worker, detectors, ML/XAI, SOAR
-├── database/             # Ordered Supabase Postgres + pgvector SQL migrations (001–032)
+├── database/             # Ordered Supabase Postgres + pgvector SQL migrations (001–033)
 ├── services/             # Optional Fastify service packages (api, detect, ingest, triage)
 ├── packages/shared/      # Optional shared Zod schemas (used by services/api)
 ├── apps/web/             # Workspace stub (package.json only)

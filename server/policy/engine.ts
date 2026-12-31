@@ -252,3 +252,24 @@ export function verifyAuditHashChain(rowsChronological: Array<Record<string, any
 
   return { intact: true, checked, broken_index: null, broken_id: null };
 }
+
+/**
+ * Verifies each tenant chain (team, or owner for users without a team) on its own.
+ * Rows must be in chronological order.
+ */
+export function verifyAuditHashChains(rows: Array<Record<string, any>>): ReturnType<typeof verifyAuditHashChain> {
+  const chains = new Map<string, Array<Record<string, any>>>();
+  for (const row of rows) {
+    const key = String(row.org_id || row.owner_id || '');
+    const chain = chains.get(key);
+    if (chain) chain.push(row);
+    else chains.set(key, [row]);
+  }
+  let checked = 0;
+  for (const chain of chains.values()) {
+    const result = verifyAuditHashChain(chain);
+    checked += result.checked;
+    if (!result.intact) return { ...result, checked, broken_index: rows.indexOf(chain[result.broken_index ?? 0]) };
+  }
+  return { intact: true, checked, broken_index: null, broken_id: null };
+}

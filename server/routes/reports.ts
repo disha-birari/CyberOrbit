@@ -13,6 +13,7 @@ import {
 } from '../lib/serverSecurity';
 import { safeErrorResponse } from '../lib/errors';
 import { verifyAuditHashChain } from '../policy/engine';
+import { fetchAllAuditLogsChronological } from '../lib/auditLog';
 import { ApiSchemas, validateRequest } from '../middleware/validate';
 
 const SLA_TARGET_MINUTES: Record<string, number> = {
@@ -508,16 +509,19 @@ export function createReportsRouter(options: {
         const orgId = await resolveActiveOrgId(supabaseServer, ownerId);
         let incQ = supabaseServer.from('incidents').select('id, title, severity, status, source_ip, created_at, updated_at').limit(200);
         let actQ = supabaseServer.from('response_actions').select('id, action, target, status, requested_by, approved_by, timestamp').limit(200);
-        let audQ = supabaseServer.from('audit_logs').select('*').order('timestamp', { ascending: true }).limit(500);
         let supQ = supabaseServer.from('alert_suppression_rules').select('id, rule_id, source_ip, reason, expires_at, is_active').limit(100);
         incQ = applyTenantOrOrgFilter(incQ, ownerId, orgId);
         actQ = applyTenantOrOrgFilter(actQ, ownerId, orgId);
-        audQ = applyTenantOrOrgFilter(audQ, ownerId, orgId);
         supQ = applyTenantOrOrgFilter(supQ, ownerId, orgId);
-        const [incRes, actRes, audRes, supRes] = await Promise.all([incQ, actQ, audQ, supQ]);
+        const [incRes, actRes, audAll, supRes] = await Promise.all([
+          incQ,
+          actQ,
+          fetchAllAuditLogsChronological(supabaseServer, ownerId, orgId),
+          supQ,
+        ]);
         if (Array.isArray(incRes.data)) incidents = incRes.data;
         if (Array.isArray(actRes.data)) responseActions = actRes.data;
-        if (Array.isArray(audRes.data)) auditRows = audRes.data;
+        auditRows = audAll;
         if (Array.isArray(supRes.data)) suppressionRules = supRes.data;
       } catch {
         // Non-fatal

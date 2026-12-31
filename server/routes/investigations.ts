@@ -7,6 +7,9 @@ import {
   resolveActiveOrgId,
 } from '../lib/serverSecurity';
 
+/** Treats %, _ and \ literally in ILIKE filters. */
+const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
+
 export interface SavedHuntQuery {
   id: string;
   owner_id: string | null;
@@ -284,7 +287,7 @@ export function createInvestigationsRouter(options: {
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
       if (supabaseServer) {
         try {
-          let checkQ = supabaseServer.from('pinned_entity_timelines').select('*').ilike('entity', entity).limit(1);
+          let checkQ = supabaseServer.from('pinned_entity_timelines').select('*').ilike('entity', escapeLike(entity)).limit(1);
           checkQ = applyTenantScope(checkQ, ownerId, orgId);
           const { data: existingDb } = await checkQ;
           if (Array.isArray(existingDb) && existingDb[0]) {
@@ -331,11 +334,11 @@ export function createInvestigationsRouter(options: {
     '/investigations/pins/:entity',
     requireRole(['ADMIN', 'SOC_LEAD', 'ANALYST'], requireApiAuth),
     async (req: AuthenticatedRequest, res) => {
-      const entity = decodeURIComponent(String(req.params.entity || '')).trim().toLowerCase();
+      const entity = String(req.params.entity || '').trim().toLowerCase();
       const ownerId = req.actor?.userId ?? null;
       const orgId = supabaseServer && ownerId ? await resolveActiveOrgId(supabaseServer, ownerId) : null;
       if (supabaseServer) {
-        let q = supabaseServer.from('pinned_entity_timelines').delete().ilike('entity', entity);
+        let q = supabaseServer.from('pinned_entity_timelines').delete().ilike('entity', escapeLike(entity));
         q = applyTenantScope(q, ownerId, orgId);
         const { data, error } = await q.select('id');
         if (!error && Array.isArray(data) && data.length > 0) return res.json({ ok: true });

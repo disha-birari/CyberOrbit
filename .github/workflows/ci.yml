@@ -33,6 +33,27 @@ jobs:
       - run: ruff check backend --select E9,F63,F7,F82
       - run: python -m unittest discover -s backend -p "test_*.py"
 
+  migration-checks:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -q -v ON_ERROR_STOP=1 -f database/ci_supabase_stub.sql
+      - name: Apply every migration to an empty database
+        run: for f in database/migrations/*.sql; do echo "$f"; psql -q -v ON_ERROR_STOP=1 --single-transaction -f "$f"; done
+      - run: psql -q -v ON_ERROR_STOP=1 -f database/test_028_roles.sql
+
   docker-checks:
     runs-on: ubuntu-latest
     steps:

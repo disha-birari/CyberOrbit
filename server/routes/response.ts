@@ -15,7 +15,7 @@ import {
   decidePolicy,
   deriveAutonomyFromDrift,
   inferActionTier,
-  verifyAuditHashChain,
+  verifyAuditHashChains,
 } from '../policy/engine';
 
 export function createResponseRouter(options: {
@@ -83,23 +83,31 @@ export function createResponseRouter(options: {
     if (supabaseServer) {
       try {
         const orgId = await resolveActiveOrgId(supabaseServer, req.actor?.userId);
-        let q = supabaseServer
-          .from('audit_logs')
-          .select('*')
-          .order('timestamp', { ascending: true })
-          .limit(500);
-        q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
-        const { data } = await q;
-        if (Array.isArray(data)) rows = data;
-      } catch {
-        rows = [];
+        // Read the whole trail page by page; a fixed limit would leave newer rows unchecked.
+        const pageSize = 1000;
+        for (let from = 0; ; from += pageSize) {
+          let q: any = supabaseServer
+            .from('audit_logs')
+            .select('*')
+            .order('timestamp', { ascending: true })
+            .order('id', { ascending: true });
+          q = applyTenantOrOrgFilter(q, req.actor?.userId, orgId);
+          const paged = typeof q.range === 'function';
+          const { data, error } = await (paged ? q.range(from, from + pageSize - 1) : q);
+          if (error) throw error;
+          if (!Array.isArray(data)) break;
+          rows.push(...data);
+          if (!paged || data.length < pageSize) break;
+        }
+      } catch (err) {
+        return safeErrorResponse(res, 500, 'Audit verification could not read the audit log.', err);
       }
     } else {
       rows = [...memoryAuditLogs]
         .filter((l) => !req.actor?.userId || l.owner_id === req.actor?.userId)
         .reverse();
     }
-    return res.json(verifyAuditHashChain(rows));
+    return res.json(verifyAuditHashChains(rows));
   });
 
   async function resolveTenantAutonomy(
@@ -794,14 +802,22 @@ export function createResponseRouter(options: {
           const defaultPyBin = process.platform === 'win32' ? 'python' : 'python3';
           const pythonBin = (process.env.PYTHON_EXECUTABLE || defaultPyBin).trim();
           const pyCmd = `import json; from backend.response.soar_adapters import NftablesFirewallAdapter; print(json.dumps(NftablesFirewallAdapter(active=True).unblock_ip(${JSON.stringify(String(rec.target))})))`;
-          await new Promise<void>((resolve) => {
+          const removed = await new Promise<boolean>((resolve) => {
             const p = spawn(pythonBin, ['-c', pyCmd], { cwd: process.cwd(), timeout: 5000 });
-            p.on('close', () => resolve());
-            p.on('error', () => resolve());
+            let out = '';
+            p.stdout.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+            p.stderr.resume();
+            p.on('close', (code) => resolve(code === 0 && /"status": "EXECUTED"/.test(out)));
+            p.on('error', () => resolve(false));
           });
+          if (!removed) {
+            // Leave the block record as it is so the next sweep retries.
+            console.error(`[TTL Sweeper] Firewall unblock failed for ${rec.target}; will retry.`);
+            continue;
+          }
           unblockStatus = 'EXECUTED';
         } catch {
-          unblockStatus = 'SIMULATED';
+          continue;
         }
       }
 

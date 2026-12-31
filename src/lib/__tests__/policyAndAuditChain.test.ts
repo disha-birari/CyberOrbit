@@ -165,3 +165,146 @@ test('4. createAuditPersister serializes concurrent writes per tenant without fo
   assert.equal(res.intact, true);
   assert.equal(res.checked, 3);
 });
+
+test('5. Two team members in the same org resolve org_id before hashing and serialize via DB lock RPC', async () => {
+  const { createAuditPersister } = await import('../../../server/lib/auditLog');
+  const dbRows: any[] = [];
+  const memberships: Record<string, string> = {
+    'member-a': 'org-team-1',
+    'member-b': 'org-team-1',
+  };
+
+  const fakeSupabase: any = {
+    from: (table: string) => {
+      if (table === 'user_profiles') {
+        const q: any = {
+          _uid: null as string | null,
+          select: () => q,
+          or: (expr: string) => {
+            const m = expr.match(/id\.eq\.([^,]+)/);
+            q._uid = m ? m[1] : null;
+            return q;
+          },
+          limit: () => q,
+          maybeSingle: async () => ({
+            data: q._uid && memberships[q._uid] ? { org_id: memberships[q._uid] } : null,
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === 'organization_members') {
+        const q: any = {
+          _uid: null as string | null,
+          select: () => q,
+          eq: (_col: string, val: string) => {
+            q._uid = val;
+            return q;
+          },
+          order: () => q,
+          limit: () => q,
+          maybeSingle: async () => ({
+            data: q._uid && memberships[q._uid] ? { org_id: memberships[q._uid] } : null,
+            error: null,
+          }),
+        };
+        return q;
+      }
+      const q: any = {
+        select: () => q,
+        not: () => q,
+        eq: () => q,
+        or: () => q,
+        order: () => q,
+        limit: () => q,
+        insert: async (rows: any[]) => {
+          for (const row of rows) {
+            const latest = dbRows.length ? dbRows[dbRows.length - 1].row_hash : null;
+            if (latest !== row.prev_hash) {
+              return {
+                error: {
+                  code: '23505',
+                  message: 'duplicate key value violates unique constraint "idx_audit_logs_chain_link"',
+                },
+              };
+            }
+            dbRows.push(row);
+          }
+          return { error: null };
+        },
+        then: (resolve: any, reject: any) =>
+          Promise.resolve({ data: dbRows.length ? [dbRows[dbRows.length - 1]] : [], error: null }).then(resolve, reject),
+      };
+      return q;
+    },
+    rpc: async (fn: string, args: Record<string, any>) => {
+      assert.equal(fn, 'append_audit_log_locked');
+      // Simulate DB advisory lock check on latest row_hash
+      const latest = dbRows.length ? dbRows[dbRows.length - 1].row_hash : null;
+      if (latest !== args.p_prev_hash) {
+        return { data: { ok: false, expected_prev_hash: latest }, error: null };
+      }
+      dbRows.push({
+        id: args.p_id,
+        owner_id: args.p_owner_id,
+        org_id: args.p_org_id,
+        user: args.p_user,
+        action: args.p_action,
+        entity: args.p_entity,
+        old_value: args.p_old_value,
+        new_value: args.p_new_value,
+        timestamp: args.p_timestamp,
+        prev_hash: args.p_prev_hash,
+        row_hash: args.p_row_hash,
+      });
+      return { data: { ok: true }, error: null };
+    },
+  };
+
+  // Two separate persister instances (simulating two servers / two team members)
+  const persistA = createAuditPersister(fakeSupabase, []);
+  const persistB = createAuditPersister(fakeSupabase, []);
+
+  await Promise.all([
+    persistA({
+      id: 'aud-team-1',
+      owner_id: 'member-a',
+      user: 'alice@team.sec',
+      action: 'LOGIN',
+      entity: 'sess-a',
+      timestamp: '2026-12-31T01:00:01Z',
+    }),
+    persistB({
+      id: 'aud-team-2',
+      owner_id: 'member-b',
+      user: 'bob@team.sec',
+      action: 'ALERT_ACKNOWLEDGED',
+      entity: 'al-1',
+      timestamp: '2026-12-31T01:00:02Z',
+    }),
+    persistA({
+      id: 'aud-team-3',
+      owner_id: 'member-a',
+      user: 'alice@team.sec',
+      action: 'RESPONSE_REQUESTED',
+      entity: 'act-1',
+      timestamp: '2026-12-31T01:00:03Z',
+    }),
+    persistB({
+      id: 'aud-team-4',
+      owner_id: 'member-b',
+      user: 'bob@team.sec',
+      action: 'RESPONSE_APPROVED',
+      entity: 'act-1',
+      timestamp: '2026-12-31T01:00:04Z',
+    }),
+  ]);
+
+  assert.equal(dbRows.length, 4);
+  for (const r of dbRows) {
+    assert.equal(r.org_id, 'org-team-1', 'org_id must be resolved before hashing');
+  }
+  const verification = verifyAuditHashChain(dbRows);
+  assert.equal(verification.intact, true);
+  assert.equal(verification.checked, 4);
+});

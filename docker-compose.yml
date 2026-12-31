@@ -23,6 +23,8 @@ services:
         required: false
     environment:
       - NODE_ENV=production
+      - METRICS_TOKEN=${METRICS_TOKEN:-}
+      - METRICS_ALLOW_ANONYMOUS=${METRICS_ALLOW_ANONYMOUS:-false}
       - REQUIRE_API_AUTH=${REQUIRE_API_AUTH:-true}
       - ALLOW_UNAUTH_LOCAL_DEV=${ALLOW_UNAUTH_LOCAL_DEV:-false}
       - CYBERORBIT_EARNED_AUTONOMY=${CYBERORBIT_EARNED_AUTONOMY:-false}

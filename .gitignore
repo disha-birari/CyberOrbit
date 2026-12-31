@@ -56,3 +56,6 @@ __pycache__/
 *.pyc
 *.pyo
 build/
+
+# Per-tenant local model registries (runtime data)
+backend/ml/models/tenants/

@@ -48,3 +48,7 @@ This directory contains the database schema migrations for the **CyberOrbit AI-P
 - **Frontend Client Key Safety**: Only expose `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to the browser (`.env`). **NEVER** expose `SUPABASE_SERVICE_ROLE_KEY` in frontend code or commit it to version control.
 - **Row Level Security (RLS)**: RLS is enabled on all 10 tables by default in `001_security_monitoring.sql`.
 - **Backend Admin Access**: High-privilege writes or automated system response logging from `backend/` should use `SUPABASE_SERVICE_ROLE_KEY` via server-side environment variables.
+
+## Order
+
+Apply **every** file in `migrations/` in filename order (`001` through `033`). `030`–`033` depend on functions and tables created by earlier files.
