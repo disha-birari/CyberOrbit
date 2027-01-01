@@ -53,7 +53,7 @@ test.describe('Accessibility & Phone-Width Layout Checks', () => {
   test('phone width (390x844) renders without horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByText('CyberOrbit', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('main#main-content')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('data-source-badge')).toBeVisible();
 
     const overflow = await page.evaluate(() => ({
