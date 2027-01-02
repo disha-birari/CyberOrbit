@@ -107,6 +107,9 @@ export function createApiApp() {
     supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
   const requireApiAuth = process.env.REQUIRE_API_AUTH !== 'false';
+  if (process.env.NODE_ENV === 'production' && !requireApiAuth) {
+    throw new Error('Refusing to start: API authentication is disabled in production.');
+  }
   const sharedStore = createRedisSharedStore();
   const apiRateLimiter = createSharedRateLimiter({
     store: sharedStore,
